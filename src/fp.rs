@@ -1,0 +1,528 @@
+pub const VSIZE: usize = 128;
+
+fn clz32(x: u32) -> u32 {
+    if x == 0 { return 32; }
+    x.leading_zeros()
+}
+
+fn clz64(x: u64) -> u32 {
+    if x == 0 { return 64; }
+    x.leading_zeros()
+}
+
+#[inline(always)]
+fn rbit32(x: u32) -> u32 {
+    x.reverse_bits()
+}
+
+#[inline(always)]
+fn rbit64(x: u64) -> u64 {
+    x.reverse_bits()
+}
+
+// ─── AVX2 XOR-delta encode (fpxenc32) ────────────────────────────────────────
+//
+// Process 8 u32 per SIMD iteration. The XOR-delta "previous value" chain means
+// element i depends on element i-1 as XOR predecessor. We break this into:
+//   prev_vec = [prev, v[0], v[1], ..., v[6]]   (shift-in previous value)
+//   xor_vec  = v ^ prev_vec
+// This is identical to delta_simd.rs's delta_encode approach.
+//
+// The OR-accumulation of all XOR values (to find the leading-zeros count) is
+// done with a vector OR across all 8 lanes.
+
+/// XOR-encode a full VSIZE=128 block: writes XOR deltas into `p`, ORs them into `b`.
+/// Returns updated (b, start_val).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn xor_encode_block32_avx2(
+    ip: *const u32,
+    p: *mut u32,
+    mut b_vec: core::arch::x86_64::__m256i,
+    mut prev_scalar: u32,
+) -> (core::arch::x86_64::__m256i, u32) {
+    use core::arch::x86_64::*;
+    let mut i = 0usize;
+    while i < VSIZE {
+        let v = _mm256_loadu_si256(ip.add(i) as *const __m256i);
+
+        // Build prev_vec = [prev_scalar, v[0], v[1], v[2], v[3], v[4], v[5], v[6]]
+        // Strategy: use _mm_alignr_epi8 within each 128-bit lane, stitching with the lane boundary.
+        //   lo_128 = [v[0], v[1], v[2], v[3]]
+        //   hi_128 = [v[4], v[5], v[6], v[7]]
+        //   prev_lo = alignr([v[0..3]], [prev_scalar, 0, 0, 0], 12) = [prev_scalar, v[0], v[1], v[2]]
+        //   prev_hi = alignr([v[4..7]], [v[0..3]], 12) = [v[3], v[4], v[5], v[6]]
+        let v_lo = _mm256_castsi256_si128(v);
+        let v_hi = _mm256_extracti128_si256(v, 1);
+        let prev_128 = _mm_cvtsi32_si128(prev_scalar as i32);
+        // _mm_alignr_epi8(a, b, imm8): result = concat(a, b)[imm8..imm8+16] bytes, b in low position.
+        // Move prev_scalar into the top 4 bytes of a 128-bit register so that
+        // _mm_alignr_epi8(v_lo, prev_high, 12) = bytes[12..28] of concat(v_lo, prev_high)
+        //   = [prev_high[12..15], v_lo[0..11]] = [prev, v0, v1, v2]  ✓
+        let prev_high = _mm_bslli_si128(prev_128, 12); // [0, 0, 0, prev] in 32-bit elements
+        let prev_lo = _mm_alignr_epi8(v_lo, prev_high, 12); // [prev, v0, v1, v2]
+        let prev_hi = _mm_alignr_epi8(v_hi, v_lo, 12);      // [v3, v4, v5, v6]
+        let prev_vec = _mm256_set_m128i(prev_hi, prev_lo);
+
+        let xor_val = _mm256_xor_si256(v, prev_vec);
+        b_vec = _mm256_or_si256(b_vec, xor_val);
+        _mm256_storeu_si256(p.add(i) as *mut __m256i, xor_val);
+
+        // prev_scalar for next group = last element of current group (v[7] = v_hi[3])
+        prev_scalar = _mm_extract_epi32(v_hi, 3) as u32;
+        i += 8;
+    }
+    (b_vec, prev_scalar)
+}
+
+/// Horizontal OR reduction of an __m256i to a single u32.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn hor256(v: core::arch::x86_64::__m256i) -> u32 {
+    use core::arch::x86_64::*;
+    let v128 = _mm_or_si128(_mm256_castsi256_si128(v), _mm256_extracti128_si256(v, 1));
+    let v64 = _mm_or_si128(v128, _mm_shuffle_epi32(v128, 0b_10_11_00_01));
+    let v32 = _mm_or_si128(v64, _mm_shuffle_epi32(v64, 0b_00_00_10_10));
+    _mm_cvtsi128_si32(v32) as u32
+}
+
+/// XOR-encode one VSIZE block: fills `p[0..VSIZE]` with XOR deltas, updates `*start`,
+/// and returns the OR of all XOR values (for leading-zero count).
+/// Uses AVX2 at runtime if available, scalar otherwise.
+#[inline]
+unsafe fn xor_encode_block32(ip: *const u32, p: *mut u32, start: &mut u32) -> u32 {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        use core::arch::x86_64::*;
+        let b_vec = _mm256_setzero_si256();
+        let (b_vec, new_start) = xor_encode_block32_avx2(ip, p, b_vec, *start);
+        *start = new_start;
+        return hor256(b_vec);
+    }
+    let mut b: u32 = 0;
+    for i in 0..VSIZE {
+        let u = *ip.add(i);
+        let xor_val = u ^ *start;
+        b |= xor_val;
+        *start = u;
+        *p.add(i) = xor_val;
+    }
+    b
+}
+
+#[inline(always)]
+pub unsafe fn fpxenc32(inp: *const u32, n: usize, out: *mut u8, start: u32) -> usize {
+    let mut op = out;
+    let mut ip = inp;
+    let mut start_val = start;
+    let end = inp.add(n & !(VSIZE - 1));
+
+    while ip != end {
+        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+
+        let b = xor_encode_block32(ip, p.as_mut_ptr(), &mut start_val);
+
+        let shift = clz32(b);
+        *op = shift as u8;
+        op = op.add(1);
+        if shift >= 32 {
+            for i in 0..VSIZE { p[i] = 0; }
+        } else {
+            for i in 0..VSIZE {
+                p[i] = rbit32(p[i] << shift);
+            }
+        }
+        let compressed = crate::vp4::p4enc128v32(p.as_ptr(), VSIZE as u32, op);
+        op = compressed;
+        ip = ip.add(VSIZE);
+    }
+
+    let remaining = (inp.add(n) as usize - ip as usize) / 4;
+    if remaining > 0 {
+        let mut b: u32 = 0;
+        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        for i in 0..remaining {
+            let u = *ip.add(i);
+            let xor_val = u ^ start_val;
+            b |= xor_val;
+            start_val = u;
+            p[i] = xor_val;
+        }
+        let shift = clz32(b);
+        *op = shift as u8;
+        op = op.add(1);
+        if shift >= 32 {
+            for i in 0..remaining { p[i] = 0; }
+        } else {
+            for i in 0..remaining {
+                p[i] = rbit32(p[i] << shift);
+            }
+        }
+        let compressed = crate::vp4::p4enc32(p.as_ptr(), remaining as u32, op);
+        op = compressed;
+    }
+
+    (op as usize) - (out as usize)
+}
+
+#[inline(always)]
+pub unsafe fn fpxdec32(inp: *const u8, n: usize, out: *mut u32, start: u32) -> usize {
+    let mut ip = inp;
+    let mut op = out;
+    let mut start_val = start;
+    let end = out.add(n & !(VSIZE - 1));
+
+    while op != end {
+        let shift = *ip as u32;
+        ip = ip.add(1);
+        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        ip = crate::vp4::p4dec128v32(ip, VSIZE as u32, p.as_mut_ptr());
+        if shift >= 32 {
+            for i in 0..VSIZE { *op.add(i) = start_val; }
+        } else {
+            for i in 0..VSIZE {
+                let u = rbit32(p[i]) >> shift;
+                let v = u ^ start_val;
+                *op.add(i) = v;
+                start_val = v;
+            }
+        }
+        op = op.add(VSIZE);
+    }
+
+    let remaining = ((out.add(n) as usize) - (op as usize)) / 4;
+    if remaining > 0 {
+        let shift = *ip as u32;
+        ip = ip.add(1);
+        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        ip = crate::vp4::p4dec32(ip, remaining as u32, p.as_mut_ptr());
+        if shift >= 32 {
+            for i in 0..remaining { *op.add(i) = start_val; }
+        } else {
+            for i in 0..remaining {
+                let u = rbit32(p[i]) >> shift;
+                let v = u ^ start_val;
+                *op.add(i) = v;
+                start_val = v;
+            }
+        }
+    }
+
+    (ip as usize) - (inp as usize)
+}
+
+#[inline(always)]
+pub unsafe fn fpxenc64(inp: *const u64, n: usize, out: *mut u8, start: u64) -> usize {
+    let mut op = out;
+    let mut ip = inp;
+    let mut start_val = start;
+    let end = inp.add(n & !(VSIZE - 1));
+
+    while ip != end {
+        let mut b: u64 = 0;
+        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        for i in 0..VSIZE {
+            let u = *ip.add(i);
+            let xor_val = u ^ start_val;
+            b |= xor_val;
+            start_val = u;
+            p[i] = xor_val;
+        }
+        let shift = clz64(b);
+        *op = shift as u8;
+        op = op.add(1);
+        if shift >= 64 {
+            for i in 0..VSIZE { p[i] = 0; }
+        } else {
+            for i in 0..VSIZE {
+                p[i] = rbit64(p[i] << shift);
+            }
+        }
+        let compressed = crate::vp4::p4enc128v64(p.as_ptr(), VSIZE as u32, op);
+        op = compressed;
+        ip = ip.add(VSIZE);
+    }
+
+    let remaining = (inp.add(n) as usize - ip as usize) / 8;
+    if remaining > 0 {
+        let mut b: u64 = 0;
+        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        for i in 0..remaining {
+            let u = *ip.add(i);
+            let xor_val = u ^ start_val;
+            b |= xor_val;
+            start_val = u;
+            p[i] = xor_val;
+        }
+        let shift = clz64(b);
+        *op = shift as u8;
+        op = op.add(1);
+        if shift >= 64 {
+            for i in 0..remaining { p[i] = 0; }
+        } else {
+            for i in 0..remaining {
+                p[i] = rbit64(p[i] << shift);
+            }
+        }
+        let compressed = crate::vp4::p4enc64(p.as_ptr(), remaining as u32, op);
+        op = compressed;
+    }
+
+    (op as usize) - (out as usize)
+}
+
+#[inline(always)]
+pub unsafe fn fpxdec64(inp: *const u8, n: usize, out: *mut u64, start: u64) -> usize {
+    let mut ip = inp;
+    let mut op = out;
+    let mut start_val = start;
+    let end = out.add(n & !(VSIZE - 1));
+
+    while op != end {
+        let shift = *ip as u32;
+        ip = ip.add(1);
+        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        ip = crate::vp4::p4dec128v64(ip, VSIZE as u32, p.as_mut_ptr());
+        if shift >= 64 {
+            for i in 0..VSIZE { *op.add(i) = start_val; }
+        } else {
+            for i in 0..VSIZE {
+                let u = rbit64(p[i]) >> shift;
+                let v = u ^ start_val;
+                *op.add(i) = v;
+                start_val = v;
+            }
+        }
+        op = op.add(VSIZE);
+    }
+
+    let remaining = ((out.add(n) as usize) - (op as usize)) / 8;
+    if remaining > 0 {
+        let shift = *ip as u32;
+        ip = ip.add(1);
+        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        ip = crate::vp4::p4dec64(ip, remaining as u32, p.as_mut_ptr());
+        if shift >= 64 {
+            for i in 0..remaining { *op.add(i) = start_val; }
+        } else {
+            for i in 0..remaining {
+                let u = rbit64(p[i]) >> shift;
+                let v = u ^ start_val;
+                *op.add(i) = v;
+                start_val = v;
+            }
+        }
+    }
+
+    (ip as usize) - (inp as usize)
+}
+
+// Stub implementations for other fp functions (not called by OM decoder/encoder)
+
+#[inline(always)]
+pub unsafe fn p4nzzenc128v32(inp: *const u32, n: usize, out: *mut u8, start: u32) -> usize {
+    let mut op = out;
+    let mut ip = inp;
+    let mut prev = start;
+    let mut pd: u32 = 0;
+    let end = inp.add(n & !(VSIZE - 1));
+
+    while ip != end {
+        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        for i in 0..VSIZE {
+            let u = *ip.add(i);
+            let d = u.wrapping_sub(prev);
+            let zz = ((d.wrapping_sub(pd) as i32) << 1 ^ ((d.wrapping_sub(pd) as i32) >> 31)) as u32;
+            p[i] = zz;
+            pd = d;
+            prev = u;
+        }
+        op = crate::vp4::p4enc32(p.as_ptr(), VSIZE as u32, op);
+        ip = ip.add(VSIZE);
+    }
+    let remaining = (inp.add(n) as usize - ip as usize) / 4;
+    if remaining > 0 {
+        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        for i in 0..remaining {
+            let u = *ip.add(i);
+            let d = u.wrapping_sub(prev);
+            let zz = ((d.wrapping_sub(pd) as i32) << 1 ^ ((d.wrapping_sub(pd) as i32) >> 31)) as u32;
+            p[i] = zz;
+            pd = d;
+            prev = u;
+        }
+        op = crate::vp4::p4enc32(p.as_ptr(), remaining as u32, op);
+    }
+    (op as usize) - (out as usize)
+}
+
+#[inline(always)]
+pub unsafe fn p4nzzdec128v32(inp: *const u8, n: usize, out: *mut u32, start: u32) -> usize {
+    let mut ip = inp;
+    let mut op = out;
+    let mut prev = start;
+    let mut pd: u32 = 0;
+    let end = out.add(n & !(VSIZE - 1));
+
+    while op != end {
+        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        ip = crate::vp4::p4dec32(ip, VSIZE as u32, p.as_mut_ptr());
+        for i in 0..VSIZE {
+            let zz = p[i];
+            let d = ((zz >> 1) ^ (!(zz & 1).wrapping_sub(1))) as i32 as u32;
+            let v = prev.wrapping_add(d.wrapping_add(pd));
+            *op.add(i) = v;
+            pd = d;
+            prev = v;
+        }
+        op = op.add(VSIZE);
+    }
+    let remaining = ((out.add(n) as usize) - (op as usize)) / 4;
+    if remaining > 0 {
+        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        ip = crate::vp4::p4dec32(ip, remaining as u32, p.as_mut_ptr());
+        for i in 0..remaining {
+            let zz = p[i];
+            let d = ((zz >> 1) ^ (!(zz & 1).wrapping_sub(1))) as i32 as u32;
+            let v = prev.wrapping_add(d.wrapping_add(pd));
+            *op.add(i) = v;
+            pd = d;
+            prev = v;
+        }
+    }
+    (ip as usize) - (inp as usize)
+}
+
+#[inline(always)]
+pub unsafe fn p4nzzenc128v64(inp: *const u64, n: usize, out: *mut u8, start: u64) -> usize {
+    let mut op = out;
+    let mut ip = inp;
+    let mut prev = start;
+    let mut pd: u64 = 0;
+    let end = inp.add(n & !(VSIZE - 1));
+
+    while ip != end {
+        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        for i in 0..VSIZE {
+            let u = *ip.add(i);
+            let d = u.wrapping_sub(prev);
+            let zz = ((d.wrapping_sub(pd) as i64) << 1 ^ ((d.wrapping_sub(pd) as i64) >> 63)) as u64;
+            p[i] = zz;
+            pd = d;
+            prev = u;
+        }
+        op = crate::vp4::p4enc64(p.as_ptr(), VSIZE as u32, op);
+        ip = ip.add(VSIZE);
+    }
+    let remaining = (inp.add(n) as usize - ip as usize) / 8;
+    if remaining > 0 {
+        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        for i in 0..remaining {
+            let u = *ip.add(i);
+            let d = u.wrapping_sub(prev);
+            let zz = ((d.wrapping_sub(pd) as i64) << 1 ^ ((d.wrapping_sub(pd) as i64) >> 63)) as u64;
+            p[i] = zz;
+            pd = d;
+            prev = u;
+        }
+        op = crate::vp4::p4enc64(p.as_ptr(), remaining as u32, op);
+    }
+    (op as usize) - (out as usize)
+}
+
+#[inline(always)]
+pub unsafe fn p4nzzdec128v64(inp: *const u8, n: usize, out: *mut u64, start: u64) -> usize {
+    let mut ip = inp;
+    let mut op = out;
+    let mut prev = start;
+    let mut pd: u64 = 0;
+    let end = out.add(n & !(VSIZE - 1));
+
+    while op != end {
+        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        ip = crate::vp4::p4dec64(ip, VSIZE as u32, p.as_mut_ptr());
+        for i in 0..VSIZE {
+            let zz = p[i];
+            let d = ((zz >> 1) ^ (!(zz & 1).wrapping_sub(1))) as i64 as u64;
+            let v = prev.wrapping_add(d.wrapping_add(pd));
+            *op.add(i) = v;
+            pd = d;
+            prev = v;
+        }
+        op = op.add(VSIZE);
+    }
+    let remaining = ((out.add(n) as usize) - (op as usize)) / 8;
+    if remaining > 0 {
+        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
+        let p = p.assume_init_mut();
+        ip = crate::vp4::p4dec64(ip, remaining as u32, p.as_mut_ptr());
+        for i in 0..remaining {
+            let zz = p[i];
+            let d = ((zz >> 1) ^ (!(zz & 1).wrapping_sub(1))) as i64 as u64;
+            let v = prev.wrapping_add(d.wrapping_add(pd));
+            *op.add(i) = v;
+            pd = d;
+            prev = v;
+        }
+    }
+    (ip as usize) - (inp as usize)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fpxenc32_dec32_rt() {
+        let floats: Vec<f32> = (0..256).map(|i| (i as f32) * 1.7 + 0.3).collect();
+        let input: Vec<u32> = floats.iter().map(|f| f.to_bits()).collect();
+        let start = input[0];
+
+        let mut c = vec![0u8; 4096];
+        let len = unsafe { fpxenc32(input.as_ptr(), input.len(), c.as_mut_ptr(), start) };
+        assert!(len > 0);
+        assert!(len <= 4096);
+
+        let mut out = vec![0u32; input.len()];
+        let consumed = unsafe { fpxdec32(c.as_ptr(), input.len(), out.as_mut_ptr(), start) };
+        assert!(consumed <= len);
+
+        assert_eq!(&out[..], &input[..], "fpxenc32→fpxdec32 round-trip failed");
+    }
+
+    #[test]
+    fn fpxenc64_dec64_rt() {
+        let floats: Vec<f64> = (0..256).map(|i| (i as f64) * 1.7 + 0.3).collect();
+        let input: Vec<u64> = floats.iter().map(|f| f.to_bits()).collect();
+        let start = input[0];
+
+        let mut c = vec![0u8; 8192];
+        let len = unsafe { fpxenc64(input.as_ptr(), input.len(), c.as_mut_ptr(), start) };
+        assert!(len > 0);
+        assert!(len <= 8192);
+
+        let mut out = vec![0u64; input.len()];
+        let consumed = unsafe { fpxdec64(c.as_ptr(), input.len(), out.as_mut_ptr(), start) };
+        assert!(consumed <= len);
+
+        assert_eq!(&out[..], &input[..], "fpxenc64→fpxdec64 round-trip failed");
+    }
+}

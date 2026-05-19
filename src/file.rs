@@ -1,0 +1,207 @@
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OmTrailer_t {
+    pub magic_number1: u8,
+    pub magic_number2: u8,
+    pub version: u8,
+    pub reserved: u8,
+    pub reserved2: u32,
+    pub root_offset: u64,
+    pub root_size: u64,
+}
+
+use core::ffi::c_void;
+use core::mem::size_of;
+use crate::variable::{OmHeaderV1_t, OmHeaderV3_t};
+
+const _: () = assert!(size_of::<OmHeaderV1_t>() == 40);
+const _: () = assert!(size_of::<OmHeaderV3_t>() == 3);
+const _: () = assert!(size_of::<OmTrailer_t>() == 24);
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OmHeaderType_t {
+    OM_HEADER_INVALID = 0,
+    OM_HEADER_LEGACY = 1,
+    OM_HEADER_READ_TRAILER = 2,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn om_header_size() -> usize {
+    size_of::<OmHeaderV1_t>()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn om_header_write_size() -> usize {
+    size_of::<OmHeaderV3_t>()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn om_trailer_size() -> usize {
+    size_of::<OmTrailer_t>()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn om_header_type(src: *const c_void) -> OmHeaderType_t {
+    if src.is_null() {
+        return OmHeaderType_t::OM_HEADER_INVALID;
+    }
+    let meta: OmHeaderV3_t = core::ptr::read_unaligned(src as *const OmHeaderV3_t);
+    let magic1 = meta.magic_number1;
+    let magic2 = meta.magic_number2;
+    let version = meta.version;
+    if magic1 == b'O' && magic2 == b'M' {
+        if version == 1 || version == 2 {
+            OmHeaderType_t::OM_HEADER_LEGACY
+        } else if version == 3 {
+            OmHeaderType_t::OM_HEADER_READ_TRAILER
+        } else {
+            OmHeaderType_t::OM_HEADER_INVALID
+        }
+    } else {
+        OmHeaderType_t::OM_HEADER_INVALID
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn om_trailer_read(
+    src: *const c_void,
+    offset: *mut u64,
+    size: *mut u64,
+) -> bool {
+    if src.is_null() || offset.is_null() || size.is_null() {
+        return false;
+    }
+    let trailer: OmTrailer_t = unsafe { core::ptr::read_unaligned(src as *const OmTrailer_t) };
+    let magic1 = trailer.magic_number1;
+    let magic2 = trailer.magic_number2;
+    let version = trailer.version;
+    if magic1 == b'O' && magic2 == b'M' && version == 3 {
+        *offset = trailer.root_offset;
+        *size = trailer.root_size;
+        true
+    } else {
+        *offset = 0;
+        *size = 0;
+        false
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn om_header_write(dest: *mut c_void) {
+    if dest.is_null() {
+        return;
+    }
+    core::ptr::write_unaligned(dest as *mut OmHeaderV3_t, OmHeaderV3_t {
+        magic_number1: b'O',
+        magic_number2: b'M',
+        version: 3,
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn om_trailer_write(dest: *mut c_void, trailer_offset: u64, trailer_size: u64) {
+    if dest.is_null() {
+        return;
+    }
+    core::ptr::write_unaligned(dest as *mut OmTrailer_t, OmTrailer_t {
+        magic_number1: b'O',
+        magic_number2: b'M',
+        version: 3,
+        reserved: 0,
+        reserved2: 0,
+        root_offset: trailer_offset,
+        root_size: trailer_size,
+    });
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::ffi::c_void;
+    use core::mem::size_of;
+
+    // --- size functions ---
+
+    #[test]
+    fn test_header_sizes() {
+        unsafe {
+            assert_eq!(om_header_size(), 40);       // OmHeaderV1_t
+            assert_eq!(om_header_write_size(), 3);  // OmHeaderV3_t
+            assert_eq!(om_trailer_size(), 24);      // OmTrailer_t
+        }
+    }
+
+    // --- header write → header_type detection ---
+
+    #[test]
+    fn test_header_write_and_detect() {
+        let mut buf = vec![0u8; 16];
+        unsafe {
+            om_header_write(buf.as_mut_ptr() as *mut c_void);
+            let htype = om_header_type(buf.as_ptr() as *const c_void);
+            assert!(matches!(htype, OmHeaderType_t::OM_HEADER_READ_TRAILER));
+        }
+    }
+
+    #[test]
+    fn test_header_type_invalid_magic() {
+        let buf = vec![0u8; 16];
+        unsafe {
+            let htype = om_header_type(buf.as_ptr() as *const c_void);
+            assert!(matches!(htype, OmHeaderType_t::OM_HEADER_INVALID));
+        }
+    }
+
+    #[test]
+    fn test_header_type_null() {
+        unsafe {
+            let htype = om_header_type(core::ptr::null());
+            assert!(matches!(htype, OmHeaderType_t::OM_HEADER_INVALID));
+        }
+    }
+
+    // --- trailer write → trailer read round-trip ---
+
+    #[test]
+    fn test_trailer_write_read_roundtrip() {
+        let mut buf = vec![0u8; size_of::<OmTrailer_t>()];
+        let offset_in  = 0x1234_5678_9ABC_DEF0u64;
+        let size_in    = 0x0000_0000_0000_4096u64;
+        unsafe {
+            om_trailer_write(buf.as_mut_ptr() as *mut c_void, offset_in, size_in);
+            let mut offset_out = 0u64;
+            let mut size_out   = 0u64;
+            let ok = om_trailer_read(
+                buf.as_ptr() as *const c_void,
+                &mut offset_out,
+                &mut size_out,
+            );
+            assert!(ok, "om_trailer_read should return true for valid trailer");
+            assert_eq!(offset_out, offset_in);
+            assert_eq!(size_out,   size_in);
+        }
+    }
+
+    #[test]
+    fn test_trailer_read_null() {
+        unsafe {
+            let mut off = 0u64;
+            let mut sz  = 0u64;
+            let ok = om_trailer_read(core::ptr::null(), &mut off, &mut sz);
+            assert!(!ok);
+        }
+    }
+
+    #[test]
+    fn test_trailer_read_bad_magic() {
+        let buf = vec![0u8; size_of::<OmTrailer_t>()];
+        let mut off = 0u64;
+        let mut sz  = 0u64;
+        unsafe {
+            let ok = om_trailer_read(buf.as_ptr() as *const c_void, &mut off, &mut sz);
+            assert!(!ok);
+            assert_eq!(off, 0);
+            assert_eq!(sz, 0);
+        }
+    }
+}
