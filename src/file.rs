@@ -26,22 +26,22 @@ pub enum OmHeaderType_t {
     OM_HEADER_READ_TRAILER = 2,
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_header_size() -> usize {
     size_of::<OmHeaderV1_t>()
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_header_write_size() -> usize {
     size_of::<OmHeaderV3_t>()
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_trailer_size() -> usize {
     size_of::<OmTrailer_t>()
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_header_type(src: *const c_void) -> OmHeaderType_t {
     if src.is_null() {
         return OmHeaderType_t::OM_HEADER_INVALID;
@@ -63,7 +63,7 @@ pub unsafe extern "C" fn om_header_type(src: *const c_void) -> OmHeaderType_t {
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_trailer_read(
     src: *const c_void,
     offset: *mut u64,
@@ -87,7 +87,7 @@ pub unsafe extern "C" fn om_trailer_read(
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_header_write(dest: *mut c_void) {
     if dest.is_null() {
         return;
@@ -99,7 +99,7 @@ pub unsafe extern "C" fn om_header_write(dest: *mut c_void) {
     });
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_trailer_write(dest: *mut c_void, trailer_offset: u64, trailer_size: u64) {
     if dest.is_null() {
         return;

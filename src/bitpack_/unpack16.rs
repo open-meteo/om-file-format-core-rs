@@ -790,7 +790,15 @@ pub unsafe fn bitunpack16(inp: *const u8, n: usize, out: *mut u16, b: u32) -> *c
     let mut ip = inp as *const u32;
 
     for block in 0..full_blocks {
-        ip = unpack16_block(ip, out.add(block * 32), b);
+        // VP4 headers are byte-sized, so a packed block is not necessarily
+        // u32-aligned. Keep the generated kernels aligned and load the exact
+        // input words explicitly here.
+        let mut aligned = [0u32; 16];
+        for (word, slot) in aligned.iter_mut().enumerate().take(b as usize) {
+            *slot = ip.add(word).read_unaligned();
+        }
+        unpack16_block(aligned.as_ptr(), out.add(block * 32), b);
+        ip = ip.add(b as usize);
     }
 
     if remainder > 0 {
@@ -3163,8 +3171,13 @@ pub unsafe fn bitunpack_zigzag16(inp: *const u8, n: usize, out: *mut u16, b: u32
     let mut ip = inp as *const u32;
 
     for block in 0..full_blocks {
-        let (new_ip, new_prev) = unpack_zigzag_block(ip, out.add(block * 32), prev, b);
-        ip = new_ip;
+        let mut aligned = [0u32; 16];
+        for (word, slot) in aligned.iter_mut().enumerate().take(b as usize) {
+            *slot = ip.add(word).read_unaligned();
+        }
+        let (_, new_prev) =
+            unpack_zigzag_block(aligned.as_ptr(), out.add(block * 32), prev, b);
+        ip = ip.add(b as usize);
         prev = new_prev;
     }
 

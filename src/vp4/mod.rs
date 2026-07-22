@@ -18,7 +18,9 @@ struct AlignedBufUninit<T: Copy, const N: usize>(core::mem::MaybeUninit<[T; N]>)
 
 impl<T: Copy, const N: usize> AlignedBufUninit<T, N> {
     #[inline(always)]
-    fn new() -> Self { Self(core::mem::MaybeUninit::uninit()) }
+    fn new() -> Self {
+        Self(core::mem::MaybeUninit::uninit())
+    }
 
     /// Returns a raw pointer to the first element.
     #[inline(always)]
@@ -238,16 +240,24 @@ unsafe fn store64(p: *mut u8, v: u64) {
 /// Extract the low `b` bits of `x`.  Returns `x` unchanged when `b == 64`.
 #[inline(always)]
 fn bzhi64(x: u64, b: u32) -> u64 {
-    if b == 0 { return 0; }
-    if b >= 64 { return x; }
+    if b == 0 {
+        return 0;
+    }
+    if b >= 64 {
+        return x;
+    }
     x & ((1u64 << b) - 1)
 }
 
 #[inline(always)]
-fn popcnt(x: u64) -> u32 { x.count_ones() }
+fn popcnt(x: u64) -> u32 {
+    x.count_ones()
+}
 
 #[inline(always)]
-fn ctz64(x: u64) -> u32 { x.trailing_zeros() }
+fn ctz64(x: u64) -> u32 {
+    x.trailing_zeros()
+}
 
 // ─── Scalar bit-pack / bit-unpack ─────────────────────────────────────────
 //
@@ -288,7 +298,7 @@ macro_rules! def_bitpack {
     };
 }
 
-def_bitpack!(bitpack8,  u8,  8);
+def_bitpack!(bitpack8, u8, 8);
 
 /// Pack 16-bit values using SIMD-accelerated bitpacking via the bitpack_ module.
 /// Zero-extends u16→u32 and delegates to `bitpack32` (which uses `bitpacking::BitPacker1x`).
@@ -339,6 +349,65 @@ unsafe fn bitpack128v32_block(inp: *const u32, _n: u32, out: *mut u8, b: u32) ->
 #[inline]
 unsafe fn bitunpack128v32_block(inp: *const u8, _n: u32, out: *mut u32, b: u32) -> *mut u8 {
     crate::bitpack_::bitunpack128v32(inp, out, b) as *mut u8
+}
+
+/// Pack 128 u16 values in C's eight-lane vertical layout. Each SIMD lane is
+/// an independent 16-value bit stream; output words are interleaved by lane.
+#[inline(always)]
+unsafe fn bitpack128v16_block(inp: *const u16, _n: u32, out: *mut u8, b: u32) -> *mut u8 {
+    if b == 0 {
+        return out;
+    }
+    debug_assert!(b <= 16);
+    let mut words = [0u16; 128];
+    for item in 0..16usize {
+        let bit = item * b as usize;
+        let word = bit / 16;
+        let shift = bit & 15;
+        for lane in 0..8usize {
+            let value = *inp.add(item * 8 + lane);
+            words[word * 8 + lane] |= value << shift;
+            if shift + b as usize > 16 {
+                words[(word + 1) * 8 + lane] |= value >> (16 - shift);
+            }
+        }
+    }
+    let bytes = 16 * b as usize;
+    for i in 0..bytes / 2 {
+        let value = words[i].to_le_bytes();
+        *out.add(i * 2) = value[0];
+        *out.add(i * 2 + 1) = value[1];
+    }
+    out.add(bytes)
+}
+
+/// Inverse of `bitpack128v16_block`.
+#[inline(always)]
+unsafe fn bitunpack128v16_block(inp: *const u8, _n: u32, out: *mut u16, b: u32) -> *mut u8 {
+    if b == 0 {
+        std::ptr::write_bytes(out, 0, CSIZE);
+        return inp as *mut u8;
+    }
+    debug_assert!(b <= 16);
+    let word_count = 8 * b as usize;
+    let mut words = [0u16; 128];
+    for i in 0..word_count {
+        words[i] = u16::from_le_bytes([*inp.add(i * 2), *inp.add(i * 2 + 1)]);
+    }
+    let mask = if b == 16 { u16::MAX } else { (1u16 << b) - 1 };
+    for item in 0..16usize {
+        let bit = item * b as usize;
+        let word = bit / 16;
+        let shift = bit & 15;
+        for lane in 0..8usize {
+            let mut value = words[word * 8 + lane] >> shift;
+            if shift + b as usize > 16 {
+                value |= words[(word + 1) * 8 + lane] << (16 - shift);
+            }
+            *out.add(item * 8 + lane) = value & mask;
+        }
+    }
+    inp.add(16 * b as usize) as *mut u8
 }
 
 // 64-bit needs special-case for `b == 64` (shift by 64 is UB in C, wrapping in Rust).
@@ -407,7 +476,9 @@ macro_rules! def_bitunpack {
         unsafe fn $name(inp: *const u8, n: u32, out: *mut $T, b: u32) -> *mut u8 {
             if b == 0 || n == 0 {
                 // Zero-fill output when b==0 (all values are zero).
-                for i in 0..n as usize { *out.add(i) = 0 as $T; }
+                for i in 0..n as usize {
+                    *out.add(i) = 0 as $T;
+                }
                 return inp as *mut u8;
             }
             let mask = bzhi64(u64::MAX, b);
@@ -450,7 +521,7 @@ macro_rules! def_bitunpack {
     };
 }
 
-def_bitunpack!(bitunpack8,  u8);
+def_bitunpack!(bitunpack8, u8);
 
 /// Unpack 16-bit values using SIMD-accelerated bitunpacking via the bitpack_ module.
 /// Unpack u16 values directly — no u32 scratch buffer.
@@ -468,7 +539,9 @@ unsafe fn bitunpack32(inp: *const u8, n: u32, out: *mut u32, b: u32) -> *mut u8 
 
 unsafe fn bitunpack64(inp: *const u8, n: u32, out: *mut u64, b: u32) -> *mut u8 {
     if b == 0 || n == 0 {
-        for i in 0..n as usize { *out.add(i) = 0; }
+        for i in 0..n as usize {
+            *out.add(i) = 0;
+        }
         return inp as *mut u8;
     }
     if b == 64 {
@@ -533,10 +606,12 @@ unsafe fn bitunpack128v64_block(inp: *const u8, n: u32, out: *mut u64, b: u32) -
 // These encode the block start value before each p4nd* block.
 
 unsafe fn vbxput8(op: &mut *mut u8, x: u8) {
-    **op = x; *op = op.add(1);
+    **op = x;
+    *op = op.add(1);
 }
 unsafe fn vbxget8(ip: &mut *const u8, x: &mut u8) {
-    *x = **ip; *ip = ip.add(1);
+    *x = **ip;
+    *ip = ip.add(1);
 }
 
 unsafe fn vbxput16(op: &mut *mut u8, x: u16) {
@@ -550,93 +625,125 @@ unsafe fn vbxget16(ip: &mut *const u8, x: &mut u16) {
 
 unsafe fn vbxput32(op: &mut *mut u8, x: u32) {
     if x < (1 << 7) {
-        **op = x as u8; *op = op.add(1);
+        **op = x as u8;
+        *op = op.add(1);
     } else if x < (1 << 14) {
-        stou16(*op, bswap16(((x | 0x8000)) as u16)); *op = op.add(2);
+        stou16(*op, bswap16((x | 0x8000) as u16));
+        *op = op.add(2);
     } else if x < (1 << 21) {
         **op = ((x >> 16) | 0xc0) as u8;
-        stou16(op.add(1), x as u16); *op = op.add(3);
+        stou16(op.add(1), x as u16);
+        *op = op.add(3);
     } else if x < (1 << 28) {
-        stou32(*op, bswap32(x | 0xe0000000)); *op = op.add(4);
+        stou32(*op, bswap32(x | 0xe0000000));
+        *op = op.add(4);
     } else {
         **op = 0xf0;
-        stou32(op.add(1), x); *op = op.add(5);
+        stou32(op.add(1), x);
+        *op = op.add(5);
     }
 }
 unsafe fn vbxget32(ip: &mut *const u8, x: &mut u32) {
-    let b0 = **ip; *ip = ip.add(1);
-    if b0 < 0x80 { *x = b0 as u32; }
-    else if b0 < 0xc0 {
-        let b1 = **ip; *ip = ip.add(1);
+    let b0 = **ip;
+    *ip = ip.add(1);
+    if b0 < 0x80 {
+        *x = b0 as u32;
+    } else if b0 < 0xc0 {
+        let b1 = **ip;
+        *ip = ip.add(1);
         *x = ((b0 as u32 & 0x3f) << 8) | b1 as u32;
     } else if b0 < 0xe0 {
-        let lo = ctou16(*ip); *ip = ip.add(2);
+        let lo = ctou16(*ip);
+        *ip = ip.add(2);
         *x = ((b0 as u32 & 0x1f) << 16) | lo as u32;
     } else if b0 < 0xf0 {
         // 4-byte big-endian with top nibble 0xe
         let v = bswap32(ctou32(ip.sub(1))) & 0x0fff_ffff;
-        *ip = ip.add(3); *x = v;
+        *ip = ip.add(3);
+        *x = v;
     } else {
-        *x = ctou32(*ip); *ip = ip.add(4);
+        *x = ctou32(*ip);
+        *ip = ip.add(4);
     }
 }
 
 unsafe fn vbxput64(op: &mut *mut u8, x: u64) {
     if x < (1 << 7) {
-        **op = x as u8; *op = op.add(1);
+        **op = x as u8;
+        *op = op.add(1);
     } else if x < (1u64 << 14) {
-        stou16(*op, bswap16(((x | 0x8000)) as u16)); *op = op.add(2);
+        stou16(*op, bswap16((x | 0x8000) as u16));
+        *op = op.add(2);
     } else if x < (1u64 << 21) {
         **op = ((x >> 16) | 0xc0) as u8;
-        stou16(op.add(1), x as u16); *op = op.add(3);
+        stou16(op.add(1), x as u16);
+        *op = op.add(3);
     } else if x < (1u64 << 28) {
-        stou32(*op, bswap32((x | 0xe000_0000) as u32)); *op = op.add(4);
+        stou32(*op, bswap32((x | 0xe000_0000) as u32));
+        *op = op.add(4);
     } else if x < (1u64 << 35) {
         **op = ((x >> 32) | 0xf0) as u8;
-        stou32(op.add(1), x as u32); *op = op.add(5);
+        stou32(op.add(1), x as u32);
+        *op = op.add(5);
     } else if x < (1u64 << 42) {
         stou16(*op, bswap16(((x >> 32) | 0xf800) as u16));
-        stou32(op.add(2), x as u32); *op = op.add(6);
+        stou32(op.add(2), x as u32);
+        *op = op.add(6);
     } else if x < (1u64 << 49) {
         **op = ((x >> 48) | 0xfc) as u8;
         stou16(op.add(1), (x >> 32) as u16);
-        stou32(op.add(3), x as u32); *op = op.add(7);
+        stou32(op.add(3), x as u32);
+        *op = op.add(7);
     } else if x < (1u64 << 56) {
-        stou64(*op, bswap64(x | 0xfe00_0000_0000_0000u64)); *op = op.add(8);
+        stou64(*op, bswap64(x | 0xfe00_0000_0000_0000u64));
+        *op = op.add(8);
     } else {
         **op = 0xff;
-        stou64(op.add(1), x); *op = op.add(9);
+        stou64(op.add(1), x);
+        *op = op.add(9);
     }
 }
 unsafe fn vbxget64(ip: &mut *const u8, x: &mut u64) {
-    let b0 = **ip; *ip = ip.add(1);
-    if b0 < 0x80 { *x = b0 as u64; }
-    else if b0 < 0xc0 {
-        let b1 = **ip; *ip = ip.add(1);
+    let b0 = **ip;
+    *ip = ip.add(1);
+    if b0 < 0x80 {
+        *x = b0 as u64;
+    } else if b0 < 0xc0 {
+        let b1 = **ip;
+        *ip = ip.add(1);
         *x = ((b0 as u64 & 0x3f) << 8) | b1 as u64;
     } else if b0 < 0xe0 {
-        let lo = ctou16(*ip); *ip = ip.add(2);
+        let lo = ctou16(*ip);
+        *ip = ip.add(2);
         *x = ((b0 as u64 & 0x1f) << 16) | lo as u64;
     } else if b0 < 0xf0 {
         let v = bswap32(ctou32(ip.sub(1))) & 0x0fff_ffff;
-        *ip = ip.add(3); *x = v as u64;
+        *ip = ip.add(3);
+        *x = v as u64;
     } else if b0 < 0xf8 {
-        let v = ctou32(*ip); *ip = ip.add(4);
+        let v = ctou32(*ip);
+        *ip = ip.add(4);
         *x = ((b0 as u64 & 0x07) << 32) | v as u64;
     } else if b0 < 0xfc {
-        let hi = ctou16(*ip); *ip = ip.add(2);
-        let lo = ctou32(*ip); *ip = ip.add(4);
+        let hi = ctou16(*ip);
+        *ip = ip.add(2);
+        let lo = ctou32(*ip);
+        *ip = ip.add(4);
         *x = ((b0 as u64 & 0x03) << 40) | ((hi as u64) << 24) | lo as u64;
     } else if b0 < 0xfe {
-        let hi = **ip as u64; *ip = ip.add(1);
-        let mid = ctou16(*ip) as u64; *ip = ip.add(2);
-        let lo  = ctou32(*ip) as u64; *ip = ip.add(4);
+        let hi = **ip as u64;
+        *ip = ip.add(1);
+        let mid = ctou16(*ip) as u64;
+        *ip = ip.add(2);
+        let lo = ctou32(*ip) as u64;
+        *ip = ip.add(4);
         *x = ((b0 as u64 & 0x01) << 48) | (hi << 40) | (mid << 24) | lo;
     } else if b0 < 0xff {
         *x = bswap64(load64(ip.sub(1))) & 0x00ff_ffff_ffff_ffff;
         *ip = ip.add(7);
     } else {
-        *x = load64(*ip); *ip = ip.add(8);
+        *x = load64(*ip);
+        *ip = ip.add(8);
     }
 }
 
@@ -681,14 +788,14 @@ macro_rules! def_bitdienc {
     };
 }
 
-def_bitdienc!(bitdienc8,   u8,  0u8);
-def_bitdienc!(bitdienc16,  u16, 0u16);
-def_bitdienc!(bitdienc32,  u32, 0u32);
-def_bitdienc!(bitdienc64,  u64, 0u64);
-def_bitdienc!(bitd1enc8,   u8,  1u8);
-def_bitdienc!(bitd1enc16,  u16, 1u16);
-def_bitdienc!(bitd1enc32,  u32, 1u32);
-def_bitdienc!(bitd1enc64,  u64, 1u64);
+def_bitdienc!(bitdienc8, u8, 0u8);
+def_bitdienc!(bitdienc16, u16, 0u16);
+def_bitdienc!(bitdienc32, u32, 0u32);
+def_bitdienc!(bitdienc64, u64, 0u64);
+def_bitdienc!(bitd1enc8, u8, 1u8);
+def_bitdienc!(bitd1enc16, u16, 1u16);
+def_bitdienc!(bitd1enc32, u32, 1u32);
+def_bitdienc!(bitd1enc64, u64, 1u64);
 
 macro_rules! def_bitzenc {
     ($name:ident, $T:ty, $S:ty, $zigzag:path) => {
@@ -720,7 +827,7 @@ macro_rules! def_bitzenc {
     };
 }
 
-def_bitzenc!(bitzenc8,  u8,  i8,  crate::bitutil::zigzagenc8);
+def_bitzenc!(bitzenc8, u8, i8, crate::bitutil::zigzagenc8);
 def_bitzenc!(bitzenc16, u16, i16, crate::bitutil::zigzagenc16);
 def_bitzenc!(bitzenc32, u32, i32, crate::bitutil::zigzagenc32);
 def_bitzenc!(bitzenc64, u64, i64, crate::bitutil::zigzagenc64);
@@ -762,11 +869,11 @@ macro_rules! def_bitdec {
     };
 }
 
-def_bitdec!(bitddec8,   u8,  0u8);
-def_bitdec!(bitddec16,  u16, 0u16);
-def_bitdec!(bitddec32,  u32, 0u32);
-def_bitdec!(bitddec64,  u64, 0u64);
-def_bitdec!(bitd1dec8,  u8,  1u8);
+def_bitdec!(bitddec8, u8, 0u8);
+def_bitdec!(bitddec16, u16, 0u16);
+def_bitdec!(bitddec32, u32, 0u32);
+def_bitdec!(bitddec64, u64, 0u64);
+def_bitdec!(bitd1dec8, u8, 1u8);
 def_bitdec!(bitd1dec16, u16, 1u16);
 def_bitdec!(bitd1dec32, u32, 1u32);
 def_bitdec!(bitd1dec64, u64, 1u64);
@@ -800,7 +907,7 @@ macro_rules! def_bitzdec {
     };
 }
 
-def_bitzdec!(bitzdec8,  u8,  i8,  crate::bitutil::zigzagdec8);
+def_bitzdec!(bitzdec8, u8, i8, crate::bitutil::zigzagdec8);
 def_bitzdec!(bitzdec16, u16, i16, crate::bitutil::zigzagdec16);
 def_bitzdec!(bitzdec32, u32, i32, crate::bitutil::zigzagdec32);
 def_bitzdec!(bitzdec64, u64, i64, crate::bitutil::zigzagdec64);
@@ -826,21 +933,26 @@ macro_rules! def_p4hve {
             // For 64-bit, b==64 is stored as b==63.
             let b_stored = if $USIZE == 64 && b == 64 { 63 } else { b };
             if bx == 0 {
-                **op = b_stored as u8; *op = op.add(1);
+                **op = b_stored as u8;
+                *op = op.add(1);
             } else if bx <= $USIZE {
-                **op = (0x80 | b_stored) as u8; *op = op.add(1);
-                **op = bx as u8; *op = op.add(1);
+                **op = (0x80 | b_stored) as u8;
+                *op = op.add(1);
+                **op = bx as u8;
+                *op = op.add(1);
             } else if bx == $USIZE + 1 {
-                **op = (0x40 | b_stored) as u8; *op = op.add(1);
+                **op = (0x40 | b_stored) as u8;
+                *op = op.add(1);
             } else {
                 // bx == USIZE+2: all-equal
-                **op = (0xc0 | b_stored) as u8; *op = op.add(1);
+                **op = (0xc0 | b_stored) as u8;
+                *op = op.add(1);
             }
         }
     };
 }
 
-def_p4hve!(p4hve8,  8u32);
+def_p4hve!(p4hve8, 8u32);
 def_p4hve!(p4hve16, 16u32);
 def_p4hve!(p4hve32, 32u32);
 def_p4hve!(p4hve64, 64u32);
@@ -887,10 +999,12 @@ unsafe fn _p4bits8(inp: *const u8, n: u32, pbx: *mut u32) -> u32 {
     let mut i = b as i32 - 1;
     while i >= 0 {
         // l = size of base pack at i bits + size of exception pack at (bx-i) bits
-        let l = pad8(n * i as u32)
-            .wrapping_add(pad8(x.wrapping_mul(bx.wrapping_sub(i as u32))));
+        let l = pad8(n * i as u32).wrapping_add(pad8(x.wrapping_mul(bx.wrapping_sub(i as u32))));
         x = x.wrapping_add(cnt[i as usize]);
-        if l < ml { ml = l; b = i as u32; }
+        if l < ml {
+            ml = l;
+            b = i as u32;
+        }
         i -= 1;
     }
     *pbx = bx.wrapping_sub(b);
@@ -912,7 +1026,9 @@ macro_rules! def_p4bits_hybrid {
                 let v = *inp.add(i);
                 cnt[$bsr(v as _) as usize] += 1;
                 u |= v;
-                if v != first { all_eq = false; }
+                if v != first {
+                    all_eq = false;
+                }
             }
 
             // All-equal shortcut (bx = USIZE+2).
@@ -921,7 +1037,11 @@ macro_rules! def_p4bits_hybrid {
                 *pbx = $USIZE + 2;
                 // For 64-bit: b==USIZE-1 is encoded as USIZE.
                 #[allow(unused_comparisons)]
-                let b = if $USIZE == 64 && b == $USIZE as u32 - 1 { $USIZE as u32 } else { b };
+                let b = if $USIZE == 64 && b == $USIZE as u32 - 1 {
+                    $USIZE as u32
+                } else {
+                    b
+                };
                 return b;
             }
 
@@ -940,14 +1060,22 @@ macro_rules! def_p4bits_hybrid {
             // Initialize VB accumulators.
             // vb[k] for k = b_max-7, b_max-15, b_max-19, b_max-25 (clamped to ≥0).
             let mut vb = [0i64; $USIZE + 2]; // indexed by bit position
-            // vb[i] = cumulative cost of VB-encoding n_exc exceptions.
-            // VBB(x, b) adds x to vb[b-7], x*2 to vb[b-15], x*3 to vb[b-19], x*4 to vb[b-25].
+                                             // vb[i] = cumulative cost of VB-encoding n_exc exceptions.
+                                             // VBB(x, b) adds x to vb[b-7], x*2 to vb[b-15], x*3 to vb[b-19], x*4 to vb[b-25].
             #[inline(always)]
             fn vbb(vb: &mut [i64], x: u32, b: usize) {
-                if b >= 7  { vb[b.wrapping_sub(7)]  += x as i64; }
-                if b >= 15 { vb[b.wrapping_sub(15)] += x as i64 * 2; }
-                if b >= 19 { vb[b.wrapping_sub(19)] += x as i64 * 3; }
-                if b >= 25 { vb[b.wrapping_sub(25)] += x as i64 * 4; }
+                if b >= 7 {
+                    vb[b.wrapping_sub(7)] += x as i64;
+                }
+                if b >= 15 {
+                    vb[b.wrapping_sub(15)] += x as i64 * 2;
+                }
+                if b >= 19 {
+                    vb[b.wrapping_sub(19)] += x as i64 * 3;
+                }
+                if b >= 25 {
+                    vb[b.wrapping_sub(25)] += x as i64 * 4;
+                }
             }
 
             let b_usize = b_max as usize;
@@ -984,22 +1112,34 @@ macro_rules! def_p4bits_hybrid {
                 vv += cnt[i as usize] as i64 + vb[i as usize];
                 vbb(&mut vb, cnt[i as usize], i as usize);
 
-                if l < ml { ml = l; b = iu; fx = 0; }
-                if v < ml { ml = v; b = iu; fx = 1; }
+                if l < ml {
+                    ml = l;
+                    b = iu;
+                    fx = 0;
+                }
+                if v < ml {
+                    ml = v;
+                    b = iu;
+                    fx = 1;
+                }
 
                 i -= 1;
             }
 
             // Set bx.
             let bx = if fx == 1 {
-                $USIZE as u32 + 1  // VB exceptions path
+                $USIZE as u32 + 1 // VB exceptions path
             } else {
-                bx_max.wrapping_sub(b)  // Regular bitmap exceptions
+                bx_max.wrapping_sub(b) // Regular bitmap exceptions
             };
 
             // 64-bit special: b == USIZE-1 encoded as USIZE.
             #[allow(unused_comparisons)]
-            let b = if $USIZE == 64 && b == $USIZE as u32 - 1 { $USIZE as u32 } else { b };
+            let b = if $USIZE == 64 && b == $USIZE as u32 - 1 {
+                $USIZE as u32
+            } else {
+                b
+            };
 
             *pbx = bx;
             b
@@ -1029,13 +1169,7 @@ macro_rules! def_p4enc {
         $vbenc:ident
     ) => {
         #[inline(always)]
-        unsafe fn $name(
-            inp: *const $T,
-            n: u32,
-            out: *mut u8,
-            b: u32,
-            bx: u32,
-        ) -> *mut u8 {
+        unsafe fn $name(inp: *const $T, n: u32, out: *mut u8, b: u32, bx: u32) -> *mut u8 {
             // All-equal shortcut.
             if bx == $USIZE + 2 {
                 let v = *inp;
@@ -1060,8 +1194,8 @@ macro_rules! def_p4enc {
 
             if bx <= $USIZE {
                 // Bitmap exceptions path.
-                let mut _in  = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
-                let mut xin  = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
+                let mut _in = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
+                let mut xin = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
                 let mut xmap = [0u64; 4];
                 let mut miss = [0u32; P4D_MAX];
                 let mut xn: u32 = 0;
@@ -1092,8 +1226,8 @@ macro_rules! def_p4enc {
                 $base_bitpack(_in.as_ptr(), n, out, b)
             } else {
                 // VB exceptions path (bx == USIZE+1).
-                let mut _in  = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
-                let mut xin  = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
+                let mut _in = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
+                let mut xin = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
                 let mut miss = [0u8; P4D_MAX];
                 let mut xn: u32 = 0;
 
@@ -1128,7 +1262,9 @@ macro_rules! def_p4enc {
 
 // vbenc wrappers that match the signature used in def_p4enc.
 // For 8-bit: no VB path (HYBRID disabled for USIZE=8), so we never call vbenc8.
-unsafe fn vbenc8_stub(_inp: *const u8, _n: u32, out: *mut u8) -> *mut u8 { out }
+unsafe fn vbenc8_stub(_inp: *const u8, _n: u32, out: *mut u8) -> *mut u8 {
+    out
+}
 
 // vbenc16/32/64: encode n values of type T using variable-byte encoding.
 // These come from vint.rs.
@@ -1142,21 +1278,45 @@ unsafe fn vbenc64(inp: *const u64, n: u32, out: *mut u8) -> *mut u8 {
     crate::vint::vbenc64(inp, n, out)
 }
 
-def_p4enc!(_p4enc8,  u8,  8,  bitpack8,  bitpack8,  vbenc8_stub);
+def_p4enc!(_p4enc8, u8, 8, bitpack8, bitpack8, vbenc8_stub);
 def_p4enc!(_p4enc16, u16, 16, bitpack16, bitpack16, vbenc16);
 def_p4enc!(_p4enc32, u32, 32, bitpack32, bitpack32, vbenc32);
 def_p4enc!(_p4enc64, u64, 64, bitpack64, bitpack64, vbenc64);
 
 // C keeps exception payloads horizontal and changes only the base-value layout.
-def_p4enc!(_p4enc128v32, u32, 32, bitpack128v32_block, bitpack32, vbenc32);
-def_p4enc!(_p4enc128v64, u64, 64, bitpack128v64_block, bitpack64, vbenc64);
+def_p4enc!(
+    _p4enc128v16,
+    u16,
+    16,
+    bitpack128v16_block,
+    bitpack16,
+    vbenc16
+);
+def_p4enc!(
+    _p4enc128v32,
+    u32,
+    32,
+    bitpack128v32_block,
+    bitpack32,
+    vbenc32
+);
+def_p4enc!(
+    _p4enc128v64,
+    u64,
+    64,
+    bitpack128v64_block,
+    bitpack64,
+    vbenc64
+);
 // ─── p4enc: single-block encode (public low-level API) ────────────────────
 
 macro_rules! def_p4enc_pub {
     ($name:ident, $T:ty, $bits_fn:ident, $hve:ident, $enc_fn:ident, $USIZE:expr) => {
         #[inline(always)]
         pub unsafe fn $name(inp: *const $T, n: u32, out: *mut u8) -> *mut u8 {
-            if n == 0 { return out; }
+            if n == 0 {
+                return out;
+            }
             let mut bx = 0u32;
             let b = $bits_fn(inp, n, &mut bx);
             let mut op = out;
@@ -1166,10 +1326,11 @@ macro_rules! def_p4enc_pub {
     };
 }
 
-def_p4enc_pub!(p4enc8,  u8,  _p4bits8,  p4hve8,  _p4enc8,  8);
+def_p4enc_pub!(p4enc8, u8, _p4bits8, p4hve8, _p4enc8, 8);
 def_p4enc_pub!(p4enc16, u16, _p4bits16, p4hve16, _p4enc16, 16);
 def_p4enc_pub!(p4enc32, u32, _p4bits32, p4hve32, _p4enc32, 32);
 def_p4enc_pub!(p4enc64, u64, _p4bits64, p4hve64, _p4enc64, 64);
+def_p4enc_pub!(p4enc128v16_inner, u16, _p4bits16, p4hve16, _p4enc128v16, 16);
 def_p4enc_pub!(p4enc128v32_inner, u32, _p4bits32, p4hve32, _p4enc128v32, 32);
 def_p4enc_pub!(p4enc128v64_inner, u64, _p4bits64, p4hve64, _p4enc128v64, 64);
 
@@ -1189,13 +1350,7 @@ macro_rules! def_p4dec {
         $vbdec:ident
     ) => {
         #[inline(always)]
-        unsafe fn $name(
-            inp: *const u8,
-            n: u32,
-            out: *mut $T,
-            b: u32,
-            bx: u32,
-        ) -> *mut u8 {
+        unsafe fn $name(inp: *const u8, n: u32, out: *mut $T, b: u32, bx: u32) -> *mut u8 {
             if bx == 0 {
                 // No exceptions: pure unpack.
                 return $base_bitunpack(inp, n, out, b);
@@ -1214,7 +1369,11 @@ macro_rules! def_p4dec {
                             n as usize - i * 64
                         };
                         let raw = load64(inp.add(i * 8));
-                        bb[i] = if bits_this < 64 { raw & ((1u64 << bits_this) - 1) } else { raw };
+                        bb[i] = if bits_this < 64 {
+                            raw & ((1u64 << bits_this) - 1)
+                        } else {
+                            raw
+                        };
                         num += popcnt(bb[i]);
                     }
                 }
@@ -1230,9 +1389,8 @@ macro_rules! def_p4dec {
                         let bit = ctz64(u) as usize;
                         let idx = i * 64 + bit;
                         if idx < n as usize {
-                            *out.add(idx) = (*out.add(idx)).wrapping_add(
-                                ex.read(k).wrapping_shl(b)
-                            );
+                            *out.add(idx) =
+                                (*out.add(idx)).wrapping_add(ex.read(k).wrapping_shl(b));
                         }
                         k += 1;
                         u &= u - 1;
@@ -1261,7 +1419,9 @@ macro_rules! def_p4dec {
 }
 
 // vbdec wrappers.
-unsafe fn vbdec8_stub(_inp: *const u8, _n: u32, _out: *mut u8) -> *const u8 { _inp }
+unsafe fn vbdec8_stub(_inp: *const u8, _n: u32, _out: *mut u8) -> *const u8 {
+    _inp
+}
 unsafe fn vbdec16(inp: *const u8, n: u32, out: *mut u16) -> *const u8 {
     crate::vint::vbdec16_simple(inp, n, out) as *const u8
 }
@@ -1272,11 +1432,26 @@ unsafe fn vbdec64(inp: *const u8, n: u32, out: *mut u64) -> *const u8 {
     crate::vint::vbdec64_simple(inp, n, out) as *const u8
 }
 
-def_p4dec!(_p4dec8,  u8,  8,  bitunpack8,  bitunpack8,  vbdec8_stub);
+def_p4dec!(_p4dec8, u8, 8, bitunpack8, bitunpack8, vbdec8_stub);
 def_p4dec!(_p4dec16, u16, 16, bitunpack16, bitunpack16, vbdec16);
 def_p4dec!(_p4dec32, u32, 32, bitunpack32, bitunpack32, vbdec32);
 def_p4dec!(_p4dec64, u64, 64, bitunpack64, bitunpack64, vbdec64);
-def_p4dec!(_p4dec128v64, u64, 64, bitunpack128v64_block, bitunpack64, vbdec64);
+def_p4dec!(
+    _p4dec128v16,
+    u16,
+    16,
+    bitunpack128v16_block,
+    bitunpack16,
+    vbdec16
+);
+def_p4dec!(
+    _p4dec128v64,
+    u64,
+    64,
+    bitunpack128v64_block,
+    bitunpack64,
+    vbdec64
+);
 
 // 128-element SIMD-compatible variant decoder.
 // Mirrors _p4enc128v32: exceptions use horizontal bitunpack32, base uses vertical bitunpack128v32_block.
@@ -1292,9 +1467,17 @@ unsafe fn _p4dec128v32(inp: *const u8, n: u32, out: *mut u32, b: u32, bx: u32) -
         let mut bb = [0u64; 4];
         let mut num = 0u32;
         for i in 0..bm_words {
-            let bits_this = if i * 64 + 64 <= n as usize { 64 } else { n as usize - i * 64 };
+            let bits_this = if i * 64 + 64 <= n as usize {
+                64
+            } else {
+                n as usize - i * 64
+            };
             let raw = load64(inp.add(i * 8));
-            bb[i] = if bits_this < 64 { raw & ((1u64 << bits_this) - 1) } else { raw };
+            bb[i] = if bits_this < 64 {
+                raw & ((1u64 << bits_this) - 1)
+            } else {
+                raw
+            };
             num += popcnt(bb[i]);
         }
         let bm_len = pad8(n) as usize;
@@ -1337,9 +1520,12 @@ macro_rules! def_p4dec_pub {
     ($name:ident, $T:ty, $USIZE:expr, $bitunpack:ident, $dec_fn:ident) => {
         #[inline(always)]
         pub unsafe fn $name(inp: *const u8, n: u32, out: *mut $T) -> *mut u8 {
-            if n == 0 { return inp as *mut u8; }
+            if n == 0 {
+                return inp as *mut u8;
+            }
             let mut ip = inp;
-            let hdr = *ip as u32; ip = ip.add(1);
+            let hdr = *ip as u32;
+            ip = ip.add(1);
 
             if hdr & 0xc0 == 0xc0 {
                 // All-equal.
@@ -1356,14 +1542,18 @@ macro_rules! def_p4dec_pub {
                 } else {
                     raw as $T
                 };
-                for i in 0..n as usize { *out.add(i) = v; }
+                for i in 0..n as usize {
+                    *out.add(i) = v;
+                }
                 ip.add(bytes) as *mut u8
             } else if hdr & 0x40 == 0 {
                 // Normal (no exceptions or bitmap exceptions).
                 let b = hdr & 0x7f;
                 let b = if $USIZE == 64 && b == 63 { 64 } else { b };
                 let bx = if hdr & 0x80 != 0 {
-                    let v = *ip as u32; ip = ip.add(1); v
+                    let v = *ip as u32;
+                    ip = ip.add(1);
+                    v
                 } else {
                     0u32
                 };
@@ -1381,14 +1571,33 @@ macro_rules! def_p4dec_pub {
     };
 }
 
-def_p4dec_pub!(p4dec8,  u8,  8,  bitunpack8,  _p4dec8);
+def_p4dec_pub!(p4dec8, u8, 8, bitunpack8, _p4dec8);
 def_p4dec_pub!(p4dec16, u16, 16, bitunpack16, _p4dec16);
 def_p4dec_pub!(p4dec32, u32, 32, bitunpack32, _p4dec32);
 def_p4dec_pub!(p4dec64, u64, 64, bitunpack64, _p4dec64);
 
 // 128-element SIMD-compatible decoder variant (reads vertical SSE-packed full blocks).
-def_p4dec_pub!(p4dec128v32_inner, u32, 32, bitunpack128v32_block, _p4dec128v32);
-def_p4dec_pub!(p4dec128v64_inner, u64, 64, bitunpack128v64_block, _p4dec128v64);
+def_p4dec_pub!(
+    p4dec128v16_inner,
+    u16,
+    16,
+    bitunpack128v16_block,
+    _p4dec128v16
+);
+def_p4dec_pub!(
+    p4dec128v32_inner,
+    u32,
+    32,
+    bitunpack128v32_block,
+    _p4dec128v32
+);
+def_p4dec_pub!(
+    p4dec128v64_inner,
+    u64,
+    64,
+    bitunpack128v64_block,
+    _p4dec128v64
+);
 
 // ─── p4nenc / p4ndec: high-level unlimited-n API ─────────────────────────
 //
@@ -1398,7 +1607,9 @@ macro_rules! def_p4nenc {
     ($name:ident, $T:ty, $bits_fn:ident, $hve:ident, $enc_fn:ident, $enc_pub:ident) => {
         #[inline]
         pub unsafe fn $name(inp: *const $T, n: usize, out: *mut u8) -> usize {
-            if n == 0 { return 0; }
+            if n == 0 {
+                return 0;
+            }
             let mut op = out;
             let mut ip = inp;
             let full_blocks = n / CSIZE;
@@ -1419,16 +1630,26 @@ macro_rules! def_p4nenc {
     };
 }
 
-def_p4nenc!(p4nenc8,  u8,  _p4bits8,  p4hve8,  _p4enc8,  p4enc8);
+def_p4nenc!(p4nenc8, u8, _p4bits8, p4hve8, _p4enc8, p4enc8);
 def_p4nenc!(p4nenc16, u16, _p4bits16, p4hve16, _p4enc16, p4enc16);
 def_p4nenc!(p4nenc32, u32, _p4bits32, p4hve32, _p4enc32, p4enc32);
 def_p4nenc!(p4nenc64, u64, _p4bits64, p4hve64, _p4enc64, p4enc64);
+def_p4nenc!(
+    p4nenc128v16_hl,
+    u16,
+    _p4bits16,
+    p4hve16,
+    _p4enc128v16,
+    p4enc16
+);
 
 macro_rules! def_p4ndec {
     ($name:ident, $T:ty, $USIZE:expr, $dec_pub:ident) => {
         #[inline]
         pub unsafe fn $name(inp: *const u8, n: usize, out: *mut $T) -> usize {
-            if n == 0 { return 0; }
+            if n == 0 {
+                return 0;
+            }
             let mut ip = inp;
             let mut op = out;
             let full_blocks = n / CSIZE;
@@ -1446,10 +1667,28 @@ macro_rules! def_p4ndec {
     };
 }
 
-def_p4ndec!(p4ndec8,  u8,  8,  p4dec8);
+def_p4ndec!(p4ndec8, u8, 8, p4dec8);
 def_p4ndec!(p4ndec16, u16, 16, p4dec16);
 def_p4ndec!(p4ndec32, u32, 32, p4dec32);
 def_p4ndec!(p4ndec64, u64, 64, p4dec64);
+
+#[inline]
+unsafe fn p4ndec128v16_hl(inp: *const u8, n: usize, out: *mut u16) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    let mut ip = inp;
+    let mut op = out;
+    for _ in 0..n / CSIZE {
+        ip = p4dec128v16_inner(ip, CSIZE as u32, op);
+        op = op.add(CSIZE);
+    }
+    let rem = n & (CSIZE - 1);
+    if rem > 0 {
+        ip = p4dec16(ip, rem as u32, op);
+    }
+    ip.offset_from(inp) as usize
+}
 
 // ─── Delta-0 variants (p4nd*) ─────────────────────────────────────────────
 //
@@ -1460,7 +1699,9 @@ macro_rules! def_p4denc_block {
     ($name:ident, $T:ty, $delta_enc:ident, $enc_pub:ident, $DELTA:expr) => {
         #[inline]
         pub unsafe fn $name(inp: *const $T, n: u32, out: *mut u8, start: $T) -> *mut u8 {
-            if n == 0 { return out; }
+            if n == 0 {
+                return out;
+            }
             let mut tmp = AlignedBufUninit::<$T, { P4D_MAX + 8 }>::new();
             $delta_enc(inp, n, tmp.as_mut_ptr(), start);
             $enc_pub(tmp.as_ptr(), n, out)
@@ -1479,32 +1720,32 @@ macro_rules! def_p4ddec_block {
     };
 }
 
-def_p4denc_block!(p4denc8,   u8,  bitdienc8,   p4enc8,  0);
-def_p4denc_block!(p4denc16,  u16, bitdienc16,  p4enc16, 0);
-def_p4denc_block!(p4denc32,  u32, bitdienc32,  p4enc32, 0);
-def_p4denc_block!(p4denc64,  u64, bitdienc64,  p4enc64, 0);
-def_p4denc_block!(p4d1enc8,  u8,  bitd1enc8,   p4enc8,  1);
-def_p4denc_block!(p4d1enc16, u16, bitd1enc16,  p4enc16, 1);
-def_p4denc_block!(p4d1enc32, u32, bitd1enc32,  p4enc32, 1);
-def_p4denc_block!(p4d1enc64, u64, bitd1enc64,  p4enc64, 1);
-def_p4denc_block!(p4zenc8,   u8,  bitzenc8,    p4enc8,  0);
-def_p4denc_block!(p4zenc16,  u16, bitzenc16,   p4enc16, 0);
-def_p4denc_block!(p4zenc32,  u32, bitzenc32,   p4enc32, 0);
-def_p4denc_block!(p4zenc64,  u64, bitzenc64,   p4enc64, 0);
+def_p4denc_block!(p4denc8, u8, bitdienc8, p4enc8, 0);
+def_p4denc_block!(p4denc16, u16, bitdienc16, p4enc16, 0);
+def_p4denc_block!(p4denc32, u32, bitdienc32, p4enc32, 0);
+def_p4denc_block!(p4denc64, u64, bitdienc64, p4enc64, 0);
+def_p4denc_block!(p4d1enc8, u8, bitd1enc8, p4enc8, 1);
+def_p4denc_block!(p4d1enc16, u16, bitd1enc16, p4enc16, 1);
+def_p4denc_block!(p4d1enc32, u32, bitd1enc32, p4enc32, 1);
+def_p4denc_block!(p4d1enc64, u64, bitd1enc64, p4enc64, 1);
+def_p4denc_block!(p4zenc8, u8, bitzenc8, p4enc8, 0);
+def_p4denc_block!(p4zenc16, u16, bitzenc16, p4enc16, 0);
+def_p4denc_block!(p4zenc32, u32, bitzenc32, p4enc32, 0);
+def_p4denc_block!(p4zenc64, u64, bitzenc64, p4enc64, 0);
 def_p4denc_block!(p4denc128v32, u32, bitdienc32, p4enc128v32_inner, 0);
 
-def_p4ddec_block!(p4ddec8,   u8,  bitddec8,   p4dec8);
-def_p4ddec_block!(p4ddec16,  u16, bitddec16,  p4dec16);
-def_p4ddec_block!(p4ddec32,  u32, bitddec32,  p4dec32);
-def_p4ddec_block!(p4ddec64,  u64, bitddec64,  p4dec64);
-def_p4ddec_block!(p4d1dec8,  u8,  bitd1dec8,  p4dec8);
+def_p4ddec_block!(p4ddec8, u8, bitddec8, p4dec8);
+def_p4ddec_block!(p4ddec16, u16, bitddec16, p4dec16);
+def_p4ddec_block!(p4ddec32, u32, bitddec32, p4dec32);
+def_p4ddec_block!(p4ddec64, u64, bitddec64, p4dec64);
+def_p4ddec_block!(p4d1dec8, u8, bitd1dec8, p4dec8);
 def_p4ddec_block!(p4d1dec16, u16, bitd1dec16, p4dec16);
 def_p4ddec_block!(p4d1dec32, u32, bitd1dec32, p4dec32);
 def_p4ddec_block!(p4d1dec64, u64, bitd1dec64, p4dec64);
-def_p4ddec_block!(p4zdec8,   u8,  bitzdec8,   p4dec8);
-def_p4ddec_block!(p4zdec16,  u16, bitzdec16,  p4dec16);
-def_p4ddec_block!(p4zdec32,  u32, bitzdec32,  p4dec32);
-def_p4ddec_block!(p4zdec64,  u64, bitzdec64,  p4dec64);
+def_p4ddec_block!(p4zdec8, u8, bitzdec8, p4dec8);
+def_p4ddec_block!(p4zdec16, u16, bitzdec16, p4dec16);
+def_p4ddec_block!(p4zdec32, u32, bitzdec32, p4dec32);
+def_p4ddec_block!(p4zdec64, u64, bitzdec64, p4dec64);
 def_p4ddec_block!(p4ddec128v32, u32, bitddec32, p4dec128v32_inner);
 
 // High-level p4ndenc / p4nddec: stores start via vbxput, then processes blocks.
@@ -1518,7 +1759,9 @@ macro_rules! def_p4ndenc_hl {
     ) => {
         #[inline]
         pub unsafe fn $name(inp: *const $T, n: usize, out: *mut u8) -> usize {
-            if n == 0 { return 0; }
+            if n == 0 {
+                return 0;
+            }
             let mut op = out;
             let mut start = *inp;
             $vbxput(&mut op, start);
@@ -1550,7 +1793,9 @@ macro_rules! def_p4nddec_hl {
     ($name:ident, $T:ty, $delta_dec:ident, $dec_pub:ident, $vbxget:ident) => {
         #[inline]
         pub unsafe fn $name(inp: *const u8, n: usize, out: *mut $T) -> usize {
-            if n == 0 { return 0; }
+            if n == 0 {
+                return 0;
+            }
             let mut ip = inp;
             let mut start: $T = 0 as $T;
             $vbxget(&mut ip, &mut start);
@@ -1581,7 +1826,9 @@ macro_rules! def_p4nddec128v_hl {
     ($name:ident, $T:ty, $delta_dec:ident, $dec_full:ident, $dec_partial:ident, $vbxget:ident) => {
         #[inline]
         pub unsafe fn $name(inp: *const u8, n: usize, out: *mut $T) -> usize {
-            if n == 0 { return 0; }
+            if n == 0 {
+                return 0;
+            }
             let mut ip = inp;
             let mut start: $T = 0 as $T;
             $vbxget(&mut ip, &mut start);
@@ -1605,45 +1852,147 @@ macro_rules! def_p4nddec128v_hl {
     };
 }
 
-def_p4ndenc_hl!(p4ndenc8,  u8,  bitdienc8,  p4denc8,  _p4bits8,  p4hve8,  _p4enc8,  vbxput8);
+def_p4ndenc_hl!(p4ndenc8, u8, bitdienc8, p4denc8, _p4bits8, p4hve8, _p4enc8, vbxput8);
 def_p4ndenc_hl!(p4ndenc16, u16, bitdienc16, p4denc16, _p4bits16, p4hve16, _p4enc16, vbxput16);
 def_p4ndenc_hl!(p4ndenc32, u32, bitdienc32, p4denc32, _p4bits32, p4hve32, _p4enc32, vbxput32);
 def_p4ndenc_hl!(p4ndenc64, u64, bitdienc64, p4denc64, _p4bits64, p4hve64, _p4enc64, vbxput64);
 
-def_p4nddec_hl!(p4nddec8,  u8,  bitddec8,  p4dec8,  vbxget8);
+def_p4nddec_hl!(p4nddec8, u8, bitddec8, p4dec8, vbxget8);
 def_p4nddec_hl!(p4nddec16, u16, bitddec16, p4dec16, vbxget16);
 def_p4nddec_hl!(p4nddec32, u32, bitddec32, p4dec32, vbxget32);
 def_p4nddec_hl!(p4nddec64, u64, bitddec64, p4dec64, vbxget64);
 
-def_p4ndenc_hl!(p4nd1enc8,  u8,  bitd1enc8,  p4d1enc8,  _p4bits8,  p4hve8,  _p4enc8,  vbxput8);
+def_p4ndenc_hl!(p4nd1enc8, u8, bitd1enc8, p4d1enc8, _p4bits8, p4hve8, _p4enc8, vbxput8);
 def_p4ndenc_hl!(p4nd1enc16, u16, bitd1enc16, p4d1enc16, _p4bits16, p4hve16, _p4enc16, vbxput16);
 def_p4ndenc_hl!(p4nd1enc32, u32, bitd1enc32, p4d1enc32, _p4bits32, p4hve32, _p4enc32, vbxput32);
 def_p4ndenc_hl!(p4nd1enc64, u64, bitd1enc64, p4d1enc64, _p4bits64, p4hve64, _p4enc64, vbxput64);
 
-def_p4nddec_hl!(p4nd1dec8,  u8,  bitd1dec8,  p4dec8,  vbxget8);
+def_p4nddec_hl!(p4nd1dec8, u8, bitd1dec8, p4dec8, vbxget8);
 def_p4nddec_hl!(p4nd1dec16, u16, bitd1dec16, p4dec16, vbxget16);
 def_p4nddec_hl!(p4nd1dec32, u32, bitd1dec32, p4dec32, vbxget32);
 def_p4nddec_hl!(p4nd1dec64, u64, bitd1dec64, p4dec64, vbxget64);
 
-def_p4ndenc_hl!(p4nzenc8,  u8,  bitzenc8,  p4zenc8,  _p4bits8,  p4hve8,  _p4enc8,  vbxput8);
+def_p4ndenc_hl!(p4nzenc8, u8, bitzenc8, p4zenc8, _p4bits8, p4hve8, _p4enc8, vbxput8);
 def_p4ndenc_hl!(p4nzenc16, u16, bitzenc16, p4zenc16, _p4bits16, p4hve16, _p4enc16, vbxput16);
 def_p4ndenc_hl!(p4nzenc32, u32, bitzenc32, p4zenc32, _p4bits32, p4hve32, _p4enc32, vbxput32);
 def_p4ndenc_hl!(p4nzenc64, u64, bitzenc64, p4zenc64, _p4bits64, p4hve64, _p4enc64, vbxput64);
 
 // 128v32 variants: use vertical SIMD layout for full CSIZE=128 blocks.
-def_p4ndenc_hl!(p4nzenc128v32_hl,  u32, bitzenc32,  p4zenc32,  _p4bits32, p4hve32, _p4enc128v32, vbxput32);
-def_p4ndenc_hl!(p4ndenc128v32_hl,  u32, bitdienc32, p4denc32,  _p4bits32, p4hve32, _p4enc128v32, vbxput32);
-def_p4ndenc_hl!(p4nd1enc128v32_hl, u32, bitd1enc32, p4d1enc32, _p4bits32, p4hve32, _p4enc128v32, vbxput32);
+def_p4ndenc_hl!(
+    p4nzenc128v16_hl,
+    u16,
+    bitzenc16,
+    p4zenc16,
+    _p4bits16,
+    p4hve16,
+    _p4enc128v16,
+    vbxput16
+);
+def_p4ndenc_hl!(
+    p4ndenc128v16_hl,
+    u16,
+    bitdienc16,
+    p4denc16,
+    _p4bits16,
+    p4hve16,
+    _p4enc128v16,
+    vbxput16
+);
+def_p4ndenc_hl!(
+    p4nd1enc128v16_hl,
+    u16,
+    bitd1enc16,
+    p4d1enc16,
+    _p4bits16,
+    p4hve16,
+    _p4enc128v16,
+    vbxput16
+);
+def_p4ndenc_hl!(
+    p4nzenc128v32_hl,
+    u32,
+    bitzenc32,
+    p4zenc32,
+    _p4bits32,
+    p4hve32,
+    _p4enc128v32,
+    vbxput32
+);
+def_p4ndenc_hl!(
+    p4ndenc128v32_hl,
+    u32,
+    bitdienc32,
+    p4denc32,
+    _p4bits32,
+    p4hve32,
+    _p4enc128v32,
+    vbxput32
+);
+def_p4ndenc_hl!(
+    p4nd1enc128v32_hl,
+    u32,
+    bitd1enc32,
+    p4d1enc32,
+    _p4bits32,
+    p4hve32,
+    _p4enc128v32,
+    vbxput32
+);
 
-def_p4nddec_hl!(p4nzdec8,  u8,  bitzdec8,  p4dec8,  vbxget8);
+def_p4nddec_hl!(p4nzdec8, u8, bitzdec8, p4dec8, vbxget8);
 def_p4nddec_hl!(p4nzdec16, u16, bitzdec16, p4dec16, vbxget16);
 def_p4nddec_hl!(p4nzdec32, u32, bitzdec32, p4dec32, vbxget32);
 def_p4nddec_hl!(p4nzdec64, u64, bitzdec64, p4dec64, vbxget64);
 
 // 128v32 decoders: use vertical SIMD layout for full CSIZE=128 blocks.
-def_p4nddec128v_hl!(p4nzdec128v32_hl,  u32, bitzdec32,  p4dec128v32_inner, p4dec32, vbxget32);
-def_p4nddec128v_hl!(p4nddec128v32_hl,  u32, bitddec32,  p4dec128v32_inner, p4dec32, vbxget32);
-def_p4nddec128v_hl!(p4nd1dec128v32_hl, u32, bitd1dec32, p4dec128v32_inner, p4dec32, vbxget32);
+def_p4nddec128v_hl!(
+    p4nzdec128v16_hl,
+    u16,
+    bitzdec16,
+    p4dec128v16_inner,
+    p4dec16,
+    vbxget16
+);
+def_p4nddec128v_hl!(
+    p4nddec128v16_delta_hl,
+    u16,
+    bitddec16,
+    p4dec128v16_inner,
+    p4dec16,
+    vbxget16
+);
+def_p4nddec128v_hl!(
+    p4nd1dec128v16_hl,
+    u16,
+    bitd1dec16,
+    p4dec128v16_inner,
+    p4dec16,
+    vbxget16
+);
+def_p4nddec128v_hl!(
+    p4nzdec128v32_hl,
+    u32,
+    bitzdec32,
+    p4dec128v32_inner,
+    p4dec32,
+    vbxget32
+);
+def_p4nddec128v_hl!(
+    p4nddec128v32_hl,
+    u32,
+    bitddec32,
+    p4dec128v32_inner,
+    p4dec32,
+    vbxget32
+);
+def_p4nddec128v_hl!(
+    p4nd1dec128v32_hl,
+    u32,
+    bitd1dec32,
+    p4dec128v32_inner,
+    p4dec32,
+    vbxget32
+);
 
 // ─── 128v / 256v entry points ────────────────────────────────────────────
 // The 32-bit single-block functions use the vertical four-lane wire layout.
@@ -1651,62 +2000,110 @@ def_p4nddec128v_hl!(p4nd1dec128v32_hl, u32, bitd1dec32, p4dec128v32_inner, p4dec
 // layout. Remaining aliases retain scalar implementations where wire layout
 // is unchanged; SIMD kernel optimization is tracked separately.
 
-pub unsafe fn p4enc128v16(inp: *const u16, n: u32, out: *mut u8) -> *mut u8 { p4enc16(inp, n, out) }
+pub unsafe fn p4enc128v16(inp: *const u16, n: u32, out: *mut u8) -> *mut u8 {
+    p4enc128v16_inner(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4enc128v32(inp: *const u32, n: u32, out: *mut u8) -> *mut u8 { p4enc128v32_inner(inp, n, out) }
+pub unsafe fn p4enc128v32(inp: *const u32, n: u32, out: *mut u8) -> *mut u8 {
+    p4enc128v32_inner(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4enc128v64(inp: *const u64, n: u32, out: *mut u8) -> *mut u8 { p4enc128v64_inner(inp, n, out) }
+pub unsafe fn p4enc128v64(inp: *const u64, n: u32, out: *mut u8) -> *mut u8 {
+    p4enc128v64_inner(inp, n, out)
+}
 
 #[inline(always)]
-pub unsafe fn p4dec128v16(inp: *const u8, n: u32, out: *mut u16) -> *mut u8 { p4dec16(inp, n, out) }
+pub unsafe fn p4dec128v16(inp: *const u8, n: u32, out: *mut u16) -> *mut u8 {
+    p4dec128v16_inner(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4dec128v32(inp: *const u8, n: u32, out: *mut u32) -> *mut u8 { p4dec128v32_inner(inp, n, out) }
+pub unsafe fn p4dec128v32(inp: *const u8, n: u32, out: *mut u32) -> *mut u8 {
+    p4dec128v32_inner(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4dec128v64(inp: *const u8, n: u32, out: *mut u64) -> *mut u8 { p4dec128v64_inner(inp, n, out) }
+pub unsafe fn p4dec128v64(inp: *const u8, n: u32, out: *mut u64) -> *mut u8 {
+    p4dec128v64_inner(inp, n, out)
+}
 
 #[inline(always)]
-pub unsafe fn p4nenc128v16(inp: *const u16, n: usize, out: *mut u8) -> usize { p4nenc16(inp, n, out) }
+pub unsafe fn p4nenc128v16(inp: *const u16, n: usize, out: *mut u8) -> usize {
+    p4nenc128v16_hl(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4nenc128v32(inp: *const u32, n: usize, out: *mut u8) -> usize { p4nenc32(inp, n, out) }
+pub unsafe fn p4nenc128v32(inp: *const u32, n: usize, out: *mut u8) -> usize {
+    p4nenc32(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4nenc128v64(inp: *const u64, n: usize, out: *mut u8) -> usize { p4nenc64(inp, n, out) }
+pub unsafe fn p4nenc128v64(inp: *const u64, n: usize, out: *mut u8) -> usize {
+    p4nenc64(inp, n, out)
+}
 
 #[inline(always)]
-pub unsafe fn p4ndec128v16(inp: *const u8, n: usize, out: *mut u16) -> usize { p4ndec16(inp, n, out) }
+pub unsafe fn p4ndec128v16(inp: *const u8, n: usize, out: *mut u16) -> usize {
+    p4ndec128v16_hl(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4ndec128v32(inp: *const u8, n: usize, out: *mut u32) -> usize { p4ndec32(inp, n, out) }
+pub unsafe fn p4ndec128v32(inp: *const u8, n: usize, out: *mut u32) -> usize {
+    p4ndec32(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4ndec128v64(inp: *const u8, n: usize, out: *mut u64) -> usize { p4ndec64(inp, n, out) }
+pub unsafe fn p4ndec128v64(inp: *const u8, n: usize, out: *mut u64) -> usize {
+    p4ndec64(inp, n, out)
+}
 
 #[inline(always)]
-pub unsafe fn p4ndenc128v16(inp: *const u16, n: usize, out: *mut u8) -> usize { p4ndenc16(inp, n, out) }
+pub unsafe fn p4ndenc128v16(inp: *const u16, n: usize, out: *mut u8) -> usize {
+    p4ndenc128v16_hl(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4ndenc128v32(inp: *const u32, n: usize, out: *mut u8) -> usize { p4ndenc128v32_hl(inp, n, out) }
+pub unsafe fn p4ndenc128v32(inp: *const u32, n: usize, out: *mut u8) -> usize {
+    p4ndenc128v32_hl(inp, n, out)
+}
 
 #[inline(always)]
-pub unsafe fn p4nddec128v16(inp: *const u8, n: usize, out: *mut u16) -> usize { p4nddec16(inp, n, out) }
+pub unsafe fn p4nddec128v16(inp: *const u8, n: usize, out: *mut u16) -> usize {
+    p4nddec128v16_delta_hl(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4nddec128v32(inp: *const u8, n: usize, out: *mut u32) -> usize { p4nddec128v32_hl(inp, n, out) }
+pub unsafe fn p4nddec128v32(inp: *const u8, n: usize, out: *mut u32) -> usize {
+    p4nddec128v32_hl(inp, n, out)
+}
 
 #[inline(always)]
-pub unsafe fn p4nd1enc128v16(inp: *const u16, n: usize, out: *mut u8) -> usize { p4nd1enc16(inp, n, out) }
+pub unsafe fn p4nd1enc128v16(inp: *const u16, n: usize, out: *mut u8) -> usize {
+    p4nd1enc128v16_hl(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4nd1enc128v32(inp: *const u32, n: usize, out: *mut u8) -> usize { p4nd1enc128v32_hl(inp, n, out) }
+pub unsafe fn p4nd1enc128v32(inp: *const u32, n: usize, out: *mut u8) -> usize {
+    p4nd1enc128v32_hl(inp, n, out)
+}
 
 #[inline(always)]
-pub unsafe fn p4nd1dec128v16(inp: *const u8, n: usize, out: *mut u16) -> usize { p4nd1dec16(inp, n, out) }
+pub unsafe fn p4nd1dec128v16(inp: *const u8, n: usize, out: *mut u16) -> usize {
+    p4nd1dec128v16_hl(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4nd1dec128v32(inp: *const u8, n: usize, out: *mut u32) -> usize { p4nd1dec128v32_hl(inp, n, out) }
+pub unsafe fn p4nd1dec128v32(inp: *const u8, n: usize, out: *mut u32) -> usize {
+    p4nd1dec128v32_hl(inp, n, out)
+}
 
 #[inline(always)]
-pub unsafe fn p4nzenc128v16(inp: *const u16, n: usize, out: *mut u8) -> usize { p4nzenc16(inp, n, out) }
+pub unsafe fn p4nzenc128v16(inp: *const u16, n: usize, out: *mut u8) -> usize {
+    p4nzenc128v16_hl(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4nzenc128v32(inp: *const u32, n: usize, out: *mut u8) -> usize { p4nzenc128v32_hl(inp, n, out) }
+pub unsafe fn p4nzenc128v32(inp: *const u32, n: usize, out: *mut u8) -> usize {
+    p4nzenc128v32_hl(inp, n, out)
+}
 
 #[inline(always)]
-pub unsafe fn p4nzdec128v16(inp: *const u8, n: usize, out: *mut u16) -> usize { p4nzdec16(inp, n, out) }
+pub unsafe fn p4nzdec128v16(inp: *const u8, n: usize, out: *mut u16) -> usize {
+    p4nzdec128v16_hl(inp, n, out)
+}
 #[inline(always)]
-pub unsafe fn p4nzdec128v32(inp: *const u8, n: usize, out: *mut u32) -> usize { p4nzdec128v32_hl(inp, n, out) }
+pub unsafe fn p4nzdec128v32(inp: *const u8, n: usize, out: *mut u32) -> usize {
+    p4nzdec128v32_hl(inp, n, out)
+}
 
 // ─── Tests ────────────────────────────────────────────────────────────────
 
@@ -1717,17 +2114,33 @@ mod tests {
     // ── Helpers ──────────────────────────────────────────────────────────
 
     fn gen32(n: usize) -> Vec<u32> {
-        (0..n).map(|i| ((i as u32).wrapping_mul(2654435761)).wrapping_add(i as u32)).collect()
+        (0..n)
+            .map(|i| ((i as u32).wrapping_mul(2654435761)).wrapping_add(i as u32))
+            .collect()
     }
     fn gen64(n: usize) -> Vec<u64> {
-        (0..n).map(|i| ((i as u64).wrapping_mul(6364136223846793005)).wrapping_add(i as u64)).collect()
+        (0..n)
+            .map(|i| ((i as u64).wrapping_mul(6364136223846793005)).wrapping_add(i as u64))
+            .collect()
     }
-    fn zero32(n: usize) -> Vec<u32> { vec![0u32; n] }
-    fn zero64(n: usize) -> Vec<u64> { vec![0u64; n] }
-    fn max32(n: usize) -> Vec<u32> { vec![u32::MAX; n] }
-    fn max64(n: usize) -> Vec<u64> { vec![u64::MAX; n] }
-    fn incr32(n: usize) -> Vec<u32> { (0..n as u32).collect() }
-    fn incr64(n: usize) -> Vec<u64> { (0..n as u64).collect() }
+    fn zero32(n: usize) -> Vec<u32> {
+        vec![0u32; n]
+    }
+    fn zero64(n: usize) -> Vec<u64> {
+        vec![0u64; n]
+    }
+    fn max32(n: usize) -> Vec<u32> {
+        vec![u32::MAX; n]
+    }
+    fn max64(n: usize) -> Vec<u64> {
+        vec![u64::MAX; n]
+    }
+    fn incr32(n: usize) -> Vec<u32> {
+        (0..n as u32).collect()
+    }
+    fn incr64(n: usize) -> Vec<u64> {
+        (0..n as u64).collect()
+    }
 
     /// Round-trip test for high-level usize-returning API.
     unsafe fn rt<T: Copy + PartialEq + std::fmt::Debug + Default>(
@@ -1738,63 +2151,239 @@ mod tests {
     ) {
         let mut compressed = vec![0u8; buf_size];
         let written = enc(src.as_ptr(), src.len(), compressed.as_mut_ptr());
-        assert!(written <= buf_size, "encoder overflowed buffer: wrote {written}");
+        assert!(
+            written <= buf_size,
+            "encoder overflowed buffer: wrote {written}"
+        );
 
         let mut recovered = vec![T::default(); src.len()];
         let read = dec(compressed.as_ptr(), src.len(), recovered.as_mut_ptr());
-        assert!(read <= written + 1, "decoder consumed more than encoder wrote: {read} > {written}");
+        assert!(
+            read <= written + 1,
+            "decoder consumed more than encoder wrote: {read} > {written}"
+        );
         assert_eq!(recovered, src, "round-trip mismatch");
     }
 
     // ── p4nenc / p4ndec (no delta) ────────────────────────────────────────
 
-    #[test] fn p4nenc32_normal()  { unsafe { rt(&gen32(256),  p4nenc32, p4ndec32, 4096); } }
-    #[test] fn p4nenc32_empty()   { unsafe { rt(&[] as &[u32], p4nenc32, p4ndec32, 16); } }
-    #[test] fn p4nenc32_single()  { unsafe { rt(&[42u32],      p4nenc32, p4ndec32, 1024); } }
-    #[test] fn p4nenc32_zeros()   { unsafe { rt(&zero32(256),  p4nenc32, p4ndec32, 4096); } }
-    #[test] fn p4nenc32_maxval()  { unsafe { rt(&max32(256),   p4nenc32, p4ndec32, 4096); } }
-    #[test] fn p4nenc32_odd_len() { unsafe { rt(&gen32(130),   p4nenc32, p4ndec32, 4096); } }
+    #[test]
+    fn p4nenc32_normal() {
+        unsafe {
+            rt(&gen32(256), p4nenc32, p4ndec32, 4096);
+        }
+    }
+    #[test]
+    fn p4nenc32_empty() {
+        unsafe {
+            rt(&[] as &[u32], p4nenc32, p4ndec32, 16);
+        }
+    }
+    #[test]
+    fn p4nenc32_single() {
+        unsafe {
+            rt(&[42u32], p4nenc32, p4ndec32, 1024);
+        }
+    }
+    #[test]
+    fn p4nenc32_zeros() {
+        unsafe {
+            rt(&zero32(256), p4nenc32, p4ndec32, 4096);
+        }
+    }
+    #[test]
+    fn p4nenc32_maxval() {
+        unsafe {
+            rt(&max32(256), p4nenc32, p4ndec32, 4096);
+        }
+    }
+    #[test]
+    fn p4nenc32_odd_len() {
+        unsafe {
+            rt(&gen32(130), p4nenc32, p4ndec32, 4096);
+        }
+    }
 
-    #[test] fn p4nenc64_normal()  { unsafe { rt(&gen64(256),   p4nenc64, p4ndec64, 8192); } }
-    #[test] fn p4nenc64_empty()   { unsafe { rt(&[] as &[u64], p4nenc64, p4ndec64, 16); } }
-    #[test] fn p4nenc64_single()  { unsafe { rt(&[42u64],      p4nenc64, p4ndec64, 1024); } }
-    #[test] fn p4nenc64_zeros()   { unsafe { rt(&zero64(256),  p4nenc64, p4ndec64, 8192); } }
-    #[test] fn p4nenc64_maxval()  { unsafe { rt(&max64(256),   p4nenc64, p4ndec64, 8192); } }
-    #[test] fn p4nenc64_odd_len() { unsafe { rt(&gen64(130),   p4nenc64, p4ndec64, 8192); } }
+    #[test]
+    fn p4nenc64_normal() {
+        unsafe {
+            rt(&gen64(256), p4nenc64, p4ndec64, 8192);
+        }
+    }
+    #[test]
+    fn p4nenc64_empty() {
+        unsafe {
+            rt(&[] as &[u64], p4nenc64, p4ndec64, 16);
+        }
+    }
+    #[test]
+    fn p4nenc64_single() {
+        unsafe {
+            rt(&[42u64], p4nenc64, p4ndec64, 1024);
+        }
+    }
+    #[test]
+    fn p4nenc64_zeros() {
+        unsafe {
+            rt(&zero64(256), p4nenc64, p4ndec64, 8192);
+        }
+    }
+    #[test]
+    fn p4nenc64_maxval() {
+        unsafe {
+            rt(&max64(256), p4nenc64, p4ndec64, 8192);
+        }
+    }
+    #[test]
+    fn p4nenc64_odd_len() {
+        unsafe {
+            rt(&gen64(130), p4nenc64, p4ndec64, 8192);
+        }
+    }
 
     // ── p4nzenc / p4nzdec (zigzag) ────────────────────────────────────────
 
-    #[test] fn p4nzenc32_normal() { unsafe { rt(&gen32(256),  p4nzenc32, p4nzdec32, 4096); } }
-    #[test] fn p4nzenc32_empty()  { unsafe { rt(&[] as &[u32], p4nzenc32, p4nzdec32, 16); } }
-    #[test] fn p4nzenc32_single() { unsafe { rt(&[42u32],      p4nzenc32, p4nzdec32, 1024); } }
-    #[test] fn p4nzenc32_zeros()  { unsafe { rt(&zero32(256),  p4nzenc32, p4nzdec32, 4096); } }
-    #[test] fn p4nzenc32_maxval() { unsafe { rt(&max32(256),   p4nzenc32, p4nzdec32, 4096); } }
+    #[test]
+    fn p4nzenc32_normal() {
+        unsafe {
+            rt(&gen32(256), p4nzenc32, p4nzdec32, 4096);
+        }
+    }
+    #[test]
+    fn p4nzenc32_empty() {
+        unsafe {
+            rt(&[] as &[u32], p4nzenc32, p4nzdec32, 16);
+        }
+    }
+    #[test]
+    fn p4nzenc32_single() {
+        unsafe {
+            rt(&[42u32], p4nzenc32, p4nzdec32, 1024);
+        }
+    }
+    #[test]
+    fn p4nzenc32_zeros() {
+        unsafe {
+            rt(&zero32(256), p4nzenc32, p4nzdec32, 4096);
+        }
+    }
+    #[test]
+    fn p4nzenc32_maxval() {
+        unsafe {
+            rt(&max32(256), p4nzenc32, p4nzdec32, 4096);
+        }
+    }
 
-    #[test] fn p4nzenc64_normal() { unsafe { rt(&gen64(256),   p4nzenc64, p4nzdec64, 8192); } }
-    #[test] fn p4nzenc64_empty()  { unsafe { rt(&[] as &[u64], p4nzenc64, p4nzdec64, 16); } }
-    #[test] fn p4nzenc64_single() { unsafe { rt(&[42u64],      p4nzenc64, p4nzdec64, 1024); } }
-    #[test] fn p4nzenc64_zeros()  { unsafe { rt(&zero64(256),  p4nzenc64, p4nzdec64, 8192); } }
-    #[test] fn p4nzenc64_maxval() { unsafe { rt(&max64(256),   p4nzenc64, p4nzdec64, 8192); } }
+    #[test]
+    fn p4nzenc64_normal() {
+        unsafe {
+            rt(&gen64(256), p4nzenc64, p4nzdec64, 8192);
+        }
+    }
+    #[test]
+    fn p4nzenc64_empty() {
+        unsafe {
+            rt(&[] as &[u64], p4nzenc64, p4nzdec64, 16);
+        }
+    }
+    #[test]
+    fn p4nzenc64_single() {
+        unsafe {
+            rt(&[42u64], p4nzenc64, p4nzdec64, 1024);
+        }
+    }
+    #[test]
+    fn p4nzenc64_zeros() {
+        unsafe {
+            rt(&zero64(256), p4nzenc64, p4nzdec64, 8192);
+        }
+    }
+    #[test]
+    fn p4nzenc64_maxval() {
+        unsafe {
+            rt(&max64(256), p4nzenc64, p4nzdec64, 8192);
+        }
+    }
 
     // ── p4ndenc / p4nddec (delta-0) ──────────────────────────────────────
 
-    #[test] fn p4ndenc32_normal() { unsafe { rt(&incr32(256), p4ndenc32, p4nddec32, 4096); } }
-    #[test] fn p4ndenc32_empty()  { unsafe { rt(&[] as &[u32], p4ndenc32, p4nddec32, 16); } }
-    #[test] fn p4ndenc32_single() { unsafe { rt(&[1u32],       p4ndenc32, p4nddec32, 1024); } }
+    #[test]
+    fn p4ndenc32_normal() {
+        unsafe {
+            rt(&incr32(256), p4ndenc32, p4nddec32, 4096);
+        }
+    }
+    #[test]
+    fn p4ndenc32_empty() {
+        unsafe {
+            rt(&[] as &[u32], p4ndenc32, p4nddec32, 16);
+        }
+    }
+    #[test]
+    fn p4ndenc32_single() {
+        unsafe {
+            rt(&[1u32], p4ndenc32, p4nddec32, 1024);
+        }
+    }
 
-    #[test] fn p4ndenc64_normal() { unsafe { rt(&incr64(256), p4ndenc64, p4nddec64, 8192); } }
-    #[test] fn p4ndenc64_empty()  { unsafe { rt(&[] as &[u64], p4ndenc64, p4nddec64, 16); } }
-    #[test] fn p4ndenc64_single() { unsafe { rt(&[1u64],       p4ndenc64, p4nddec64, 1024); } }
+    #[test]
+    fn p4ndenc64_normal() {
+        unsafe {
+            rt(&incr64(256), p4ndenc64, p4nddec64, 8192);
+        }
+    }
+    #[test]
+    fn p4ndenc64_empty() {
+        unsafe {
+            rt(&[] as &[u64], p4ndenc64, p4nddec64, 16);
+        }
+    }
+    #[test]
+    fn p4ndenc64_single() {
+        unsafe {
+            rt(&[1u64], p4ndenc64, p4nddec64, 1024);
+        }
+    }
 
     // ── p4nd1enc / p4nd1dec (delta-1) ────────────────────────────────────
 
-    #[test] fn p4nd1enc32_normal() { unsafe { rt(&incr32(256), p4nd1enc32, p4nd1dec32, 4096); } }
-    #[test] fn p4nd1enc32_empty()  { unsafe { rt(&[] as &[u32], p4nd1enc32, p4nd1dec32, 16); } }
-    #[test] fn p4nd1enc32_single() { unsafe { rt(&[1u32],       p4nd1enc32, p4nd1dec32, 1024); } }
+    #[test]
+    fn p4nd1enc32_normal() {
+        unsafe {
+            rt(&incr32(256), p4nd1enc32, p4nd1dec32, 4096);
+        }
+    }
+    #[test]
+    fn p4nd1enc32_empty() {
+        unsafe {
+            rt(&[] as &[u32], p4nd1enc32, p4nd1dec32, 16);
+        }
+    }
+    #[test]
+    fn p4nd1enc32_single() {
+        unsafe {
+            rt(&[1u32], p4nd1enc32, p4nd1dec32, 1024);
+        }
+    }
 
-    #[test] fn p4nd1enc64_normal() { unsafe { rt(&incr64(256), p4nd1enc64, p4nd1dec64, 8192); } }
-    #[test] fn p4nd1enc64_empty()  { unsafe { rt(&[] as &[u64], p4nd1enc64, p4nd1dec64, 16); } }
-    #[test] fn p4nd1enc64_single() { unsafe { rt(&[1u64],       p4nd1enc64, p4nd1dec64, 1024); } }
+    #[test]
+    fn p4nd1enc64_normal() {
+        unsafe {
+            rt(&incr64(256), p4nd1enc64, p4nd1dec64, 8192);
+        }
+    }
+    #[test]
+    fn p4nd1enc64_empty() {
+        unsafe {
+            rt(&[] as &[u64], p4nd1enc64, p4nd1dec64, 16);
+        }
+    }
+    #[test]
+    fn p4nd1enc64_single() {
+        unsafe {
+            rt(&[1u64], p4nd1enc64, p4nd1dec64, 1024);
+        }
+    }
 
     // ── 128v single-block round-trip ─────────────────────────────────────
 
@@ -1820,16 +2409,18 @@ mod tests {
             gen64(128),
         ] {
             let mut compressed = vec![0u8; 8192];
-            let end = unsafe {
-                p4enc128v64(input.as_ptr(), input.len() as u32, compressed.as_mut_ptr())
-            };
+            let end =
+                unsafe { p4enc128v64(input.as_ptr(), input.len() as u32, compressed.as_mut_ptr()) };
             let written = unsafe { end.offset_from(compressed.as_ptr()) as usize };
 
             let mut output = vec![0u64; input.len()];
             let end = unsafe {
                 p4dec128v64(compressed.as_ptr(), input.len() as u32, output.as_mut_ptr())
             };
-            assert_eq!(unsafe { end.offset_from(compressed.as_ptr()) as usize }, written);
+            assert_eq!(
+                unsafe { end.offset_from(compressed.as_ptr()) as usize },
+                written
+            );
             assert_eq!(output, input);
         }
     }
@@ -1839,21 +2430,31 @@ mod tests {
     #[test]
     fn p4nenc32_large_values() {
         // Values that need many bits, testing the bitmap exception path.
-        let src: Vec<u32> = (0..256).map(|i| if i % 3 == 0 { u32::MAX } else { i as u32 }).collect();
-        unsafe { rt(&src, p4nenc32, p4ndec32, 8192); }
+        let src: Vec<u32> = (0..256)
+            .map(|i| if i % 3 == 0 { u32::MAX } else { i as u32 })
+            .collect();
+        unsafe {
+            rt(&src, p4nenc32, p4ndec32, 8192);
+        }
     }
 
     #[test]
     fn p4nzenc32_alternating() {
         // Mix of small and large deltas.
-        let src: Vec<u32> = (0..256).map(|i| if i % 2 == 0 { 0u32 } else { 100 }).collect();
-        unsafe { rt(&src, p4nzenc32, p4nzdec32, 4096); }
+        let src: Vec<u32> = (0..256)
+            .map(|i| if i % 2 == 0 { 0u32 } else { 100 })
+            .collect();
+        unsafe {
+            rt(&src, p4nzenc32, p4nzdec32, 4096);
+        }
     }
 
     #[test]
     fn p4ndenc64_monotonic() {
         // Monotonically increasing, as used by LUT encoder.
         let src: Vec<u64> = (1000..1256).map(|i| i as u64 * 512).collect();
-        unsafe { rt(&src, p4ndenc64, p4nddec64, 8192); }
+        unsafe {
+            rt(&src, p4ndenc64, p4nddec64, 8192);
+        }
     }
 }

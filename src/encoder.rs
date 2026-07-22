@@ -199,7 +199,7 @@ unsafe fn om_encode_copy(
 
 // ─── Public extern "C" functions ─────────────────────────────────────────────
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_encoder_init(
     encoder: *mut OmEncoder_t,
     scale_factor: f32,
@@ -248,7 +248,7 @@ pub fn om_encoder_count_chunks(encoder: &OmEncoder_t) -> u64 {
     n
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_encoder_count_chunks_in_array(
     encoder: *const OmEncoder_t,
     array_count: *const u64,
@@ -283,7 +283,7 @@ pub fn om_encoder_compressed_chunk_buffer_size(encoder: &OmEncoder_t) -> u64 {
     chunk_len.div_ceil(256) + (chunk_len + 32) * encoder.bytes_per_element_compressed as u64
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_encoder_lut_buffer_size(
     look_up_table: *const u64,
     look_up_table_count: u64,
@@ -306,7 +306,7 @@ pub unsafe extern "C" fn om_encoder_lut_buffer_size(
     max_length * n_lut_chunks + 32 * size_of::<u64>() as u64
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_encoder_compress_lut(
     look_up_table: *const u64,
     look_up_table_count: u64,
@@ -337,7 +337,7 @@ pub unsafe extern "C" fn om_encoder_compress_lut(
     lut_size
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_encoder_compress_chunk(
     encoder: *const OmEncoder_t,
     array: *const c_void,

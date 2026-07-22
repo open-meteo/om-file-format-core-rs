@@ -107,7 +107,7 @@ impl TryFrom<u8> for OmCompression_t {
 
 pub const LUT_CHUNK_COUNT: u64 = 64;
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_error_string(error: OmError_t) -> *const i8 {
     match error {
         OmError_t::ERROR_OK => c"OK".as_ptr(),

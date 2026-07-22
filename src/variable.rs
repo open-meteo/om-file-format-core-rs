@@ -97,7 +97,7 @@ unsafe fn write_u64_unaligned(ptr: *mut u8, val: u64) {
     ptr::write_unaligned(ptr as *mut u64, val);
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_init(src: *const c_void) -> *const c_void {
     src
 }
@@ -121,7 +121,7 @@ pub unsafe fn _om_variable_memory_layout(variable: *const c_void) -> OmMemoryLay
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_get_name(
     variable: *const c_void,
     length: *mut u16,
@@ -185,7 +185,7 @@ pub unsafe extern "C" fn om_variable_get_name(
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_get_type(variable: *const c_void) -> OmDataType_t {
     if variable.is_null() {
         return OmDataType_t::DATA_TYPE_NONE;
@@ -199,7 +199,7 @@ pub unsafe extern "C" fn om_variable_get_type(variable: *const c_void) -> OmData
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_get_compression(variable: *const c_void) -> OmCompression_t {
     if variable.is_null() {
         return OmCompression_t::COMPRESSION_NONE;
@@ -222,7 +222,7 @@ pub unsafe extern "C" fn om_variable_get_compression(variable: *const c_void) ->
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_get_scale_factor(variable: *const c_void) -> f32 {
     if variable.is_null() {
         return 1.0;
@@ -238,7 +238,7 @@ pub unsafe extern "C" fn om_variable_get_scale_factor(variable: *const c_void) -
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_get_add_offset(variable: *const c_void) -> f32 {
     if variable.is_null() {
         return 0.0;
@@ -252,7 +252,7 @@ pub unsafe extern "C" fn om_variable_get_add_offset(variable: *const c_void) -> 
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_get_dimensions_count(variable: *const c_void) -> u64 {
     if variable.is_null() {
         return 0;
@@ -266,7 +266,7 @@ pub unsafe extern "C" fn om_variable_get_dimensions_count(variable: *const c_voi
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_get_dimensions(variable: *const c_void) -> *const u64 {
     if variable.is_null() {
         return ptr::null();
@@ -286,7 +286,7 @@ pub unsafe extern "C" fn om_variable_get_dimensions(variable: *const c_void) -> 
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_get_chunks(variable: *const c_void) -> *const u64 {
     if variable.is_null() {
         return ptr::null();
@@ -307,7 +307,7 @@ pub unsafe extern "C" fn om_variable_get_chunks(variable: *const c_void) -> *con
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_get_children_count(variable: *const c_void) -> u32 {
     if variable.is_null() {
         return 0;
@@ -320,7 +320,7 @@ pub unsafe extern "C" fn om_variable_get_children_count(variable: *const c_void)
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_get_children(
     variable: *const c_void,
     child_offset: u32,
@@ -350,7 +350,7 @@ pub unsafe extern "C" fn om_variable_get_children(
     true
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_get_scalar(
     variable: *const c_void,
     value: *mut *mut c_void,
@@ -399,7 +399,7 @@ pub unsafe extern "C" fn om_variable_get_scalar(
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_write_scalar_size(
     name_size: u16,
     children_count: u32,
@@ -447,7 +447,7 @@ unsafe fn _om_variable_write_children(
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_write_scalar(
     dst: *mut c_void,
     name_size: u16,
@@ -509,7 +509,7 @@ pub unsafe extern "C" fn om_variable_write_scalar(
     ptr::copy_nonoverlapping(name as *const u8, dest_name, name_size as usize);
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_write_numeric_array_size(
     name_size: u16,
     children_count: u32,
@@ -521,7 +521,7 @@ pub unsafe extern "C" fn om_variable_write_numeric_array_size(
         .wrapping_add((dimension_count as usize) * 16)
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_write_numeric_array(
     dst: *mut c_void,
     name_size: u16,
@@ -576,7 +576,7 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
     ptr::copy_nonoverlapping(name as *const u8, base_name, name_size as usize);
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_validate(
     src: *const c_void,
     buffer_size: u64,

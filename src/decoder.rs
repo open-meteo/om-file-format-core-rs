@@ -289,7 +289,7 @@ fn next_chunk_position(decoder: &OmDecoder_t, chunk_index: &mut OmRange_t) -> bo
 
 // ─── Public extern "C" functions ─────────────────────────────────────────────
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_decoder_init(
     decoder: *mut OmDecoder_t,
     variable: *const c_void,
@@ -419,7 +419,7 @@ pub unsafe extern "C" fn om_decoder_init(
     error
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_decoder_init_index_read(
     decoder: *const OmDecoder_t,
     index_read: *mut OmDecoder_indexRead_t,
@@ -461,7 +461,7 @@ pub unsafe extern "C" fn om_decoder_init_index_read(
     ir.nextChunk.upperBound  = chunk_end;
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_decoder_next_index_read(
     decoder: *const OmDecoder_t,
     index_read: *mut OmDecoder_indexRead_t,
@@ -521,7 +521,7 @@ pub unsafe extern "C" fn om_decoder_next_index_read(
     true
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_decoder_init_data_read(
     data_read: *mut OmDecoder_dataRead_t,
     index_read: *const OmDecoder_indexRead_t,
@@ -537,7 +537,7 @@ pub unsafe extern "C" fn om_decoder_init_data_read(
     dr.nextChunk = OmRange_t { lowerBound: ir.chunkIndex.lowerBound, upperBound: ir.chunkIndex.upperBound };
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_decoder_next_data_read(
     decoder: *const OmDecoder_t,
     data_read: *mut OmDecoder_dataRead_t,
@@ -681,7 +681,7 @@ pub unsafe extern "C" fn om_decoder_next_data_read(
     true
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_decoder_read_buffer_size(decoder: *const OmDecoder_t) -> u64 {
     if decoder.is_null() { return 0; }
     let dec = &*decoder;
@@ -845,7 +845,7 @@ fn decode_chunk(
     }
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_decoder_decode_chunks(
     decoder: *const OmDecoder_t,
     chunk: OmRange_t,
