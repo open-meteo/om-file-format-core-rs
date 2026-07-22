@@ -7,9 +7,6 @@ license = "GPL-2.0-only"
 [lib]
 crate-type = ["staticlib", "lib"]
 
-[dependencies]
-bitpacking = "0.9"
-
 [dev-dependencies]
 rand = "0.8"
 

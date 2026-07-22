@@ -7,16 +7,16 @@ pub unsafe fn unpack_b1(inp: *const u32, out: *mut u16) {
     let inp = core::slice::from_raw_parts(inp, 1);
     let out = core::slice::from_raw_parts_mut(out, 32);
     let w0 = inp[0];
-    out[ 0] = (w0 & 0x1) as u16;
-    out[ 1] = ((w0 >> 1) & 0x1) as u16;
-    out[ 2] = ((w0 >> 2) & 0x1) as u16;
-    out[ 3] = ((w0 >> 3) & 0x1) as u16;
-    out[ 4] = ((w0 >> 4) & 0x1) as u16;
-    out[ 5] = ((w0 >> 5) & 0x1) as u16;
-    out[ 6] = ((w0 >> 6) & 0x1) as u16;
-    out[ 7] = ((w0 >> 7) & 0x1) as u16;
-    out[ 8] = ((w0 >> 8) & 0x1) as u16;
-    out[ 9] = ((w0 >> 9) & 0x1) as u16;
+    out[0] = (w0 & 0x1) as u16;
+    out[1] = ((w0 >> 1) & 0x1) as u16;
+    out[2] = ((w0 >> 2) & 0x1) as u16;
+    out[3] = ((w0 >> 3) & 0x1) as u16;
+    out[4] = ((w0 >> 4) & 0x1) as u16;
+    out[5] = ((w0 >> 5) & 0x1) as u16;
+    out[6] = ((w0 >> 6) & 0x1) as u16;
+    out[7] = ((w0 >> 7) & 0x1) as u16;
+    out[8] = ((w0 >> 8) & 0x1) as u16;
+    out[9] = ((w0 >> 9) & 0x1) as u16;
     out[10] = ((w0 >> 10) & 0x1) as u16;
     out[11] = ((w0 >> 11) & 0x1) as u16;
     out[12] = ((w0 >> 12) & 0x1) as u16;
@@ -47,16 +47,16 @@ pub unsafe fn unpack_b2(inp: *const u32, out: *mut u16) {
     let out = core::slice::from_raw_parts_mut(out, 32);
     let w0 = inp[0];
     let w1 = inp[1];
-    out[ 0] = (w0 & 0x3) as u16;
-    out[ 1] = ((w0 >> 2) & 0x3) as u16;
-    out[ 2] = ((w0 >> 4) & 0x3) as u16;
-    out[ 3] = ((w0 >> 6) & 0x3) as u16;
-    out[ 4] = ((w0 >> 8) & 0x3) as u16;
-    out[ 5] = ((w0 >> 10) & 0x3) as u16;
-    out[ 6] = ((w0 >> 12) & 0x3) as u16;
-    out[ 7] = ((w0 >> 14) & 0x3) as u16;
-    out[ 8] = ((w0 >> 16) & 0x3) as u16;
-    out[ 9] = ((w0 >> 18) & 0x3) as u16;
+    out[0] = (w0 & 0x3) as u16;
+    out[1] = ((w0 >> 2) & 0x3) as u16;
+    out[2] = ((w0 >> 4) & 0x3) as u16;
+    out[3] = ((w0 >> 6) & 0x3) as u16;
+    out[4] = ((w0 >> 8) & 0x3) as u16;
+    out[5] = ((w0 >> 10) & 0x3) as u16;
+    out[6] = ((w0 >> 12) & 0x3) as u16;
+    out[7] = ((w0 >> 14) & 0x3) as u16;
+    out[8] = ((w0 >> 16) & 0x3) as u16;
+    out[9] = ((w0 >> 18) & 0x3) as u16;
     out[10] = ((w0 >> 20) & 0x3) as u16;
     out[11] = ((w0 >> 22) & 0x3) as u16;
     out[12] = ((w0 >> 24) & 0x3) as u16;
@@ -88,16 +88,16 @@ pub unsafe fn unpack_b3(inp: *const u32, out: *mut u16) {
     let w0 = inp[0];
     let w1 = inp[1];
     let w2 = inp[2];
-    out[ 0] = (w0 & 0x7) as u16;
-    out[ 1] = ((w0 >> 3) & 0x7) as u16;
-    out[ 2] = ((w0 >> 6) & 0x7) as u16;
-    out[ 3] = ((w0 >> 9) & 0x7) as u16;
-    out[ 4] = ((w0 >> 12) & 0x7) as u16;
-    out[ 5] = ((w0 >> 15) & 0x7) as u16;
-    out[ 6] = ((w0 >> 18) & 0x7) as u16;
-    out[ 7] = ((w0 >> 21) & 0x7) as u16;
-    out[ 8] = ((w0 >> 24) & 0x7) as u16;
-    out[ 9] = ((w0 >> 27) & 0x7) as u16;
+    out[0] = (w0 & 0x7) as u16;
+    out[1] = ((w0 >> 3) & 0x7) as u16;
+    out[2] = ((w0 >> 6) & 0x7) as u16;
+    out[3] = ((w0 >> 9) & 0x7) as u16;
+    out[4] = ((w0 >> 12) & 0x7) as u16;
+    out[5] = ((w0 >> 15) & 0x7) as u16;
+    out[6] = ((w0 >> 18) & 0x7) as u16;
+    out[7] = ((w0 >> 21) & 0x7) as u16;
+    out[8] = ((w0 >> 24) & 0x7) as u16;
+    out[9] = ((w0 >> 27) & 0x7) as u16;
     out[10] = (((w0 >> 30) | (w1 << 2)) & 0x7) as u16;
     out[11] = ((w1 >> 1) & 0x7) as u16;
     out[12] = ((w1 >> 4) & 0x7) as u16;
@@ -130,16 +130,16 @@ pub unsafe fn unpack_b4(inp: *const u32, out: *mut u16) {
     let w1 = inp[1];
     let w2 = inp[2];
     let w3 = inp[3];
-    out[ 0] = (w0 & 0xf) as u16;
-    out[ 1] = ((w0 >> 4) & 0xf) as u16;
-    out[ 2] = ((w0 >> 8) & 0xf) as u16;
-    out[ 3] = ((w0 >> 12) & 0xf) as u16;
-    out[ 4] = ((w0 >> 16) & 0xf) as u16;
-    out[ 5] = ((w0 >> 20) & 0xf) as u16;
-    out[ 6] = ((w0 >> 24) & 0xf) as u16;
-    out[ 7] = ((w0 >> 28) & 0xf) as u16;
-    out[ 8] = (w1 & 0xf) as u16;
-    out[ 9] = ((w1 >> 4) & 0xf) as u16;
+    out[0] = (w0 & 0xf) as u16;
+    out[1] = ((w0 >> 4) & 0xf) as u16;
+    out[2] = ((w0 >> 8) & 0xf) as u16;
+    out[3] = ((w0 >> 12) & 0xf) as u16;
+    out[4] = ((w0 >> 16) & 0xf) as u16;
+    out[5] = ((w0 >> 20) & 0xf) as u16;
+    out[6] = ((w0 >> 24) & 0xf) as u16;
+    out[7] = ((w0 >> 28) & 0xf) as u16;
+    out[8] = (w1 & 0xf) as u16;
+    out[9] = ((w1 >> 4) & 0xf) as u16;
     out[10] = ((w1 >> 8) & 0xf) as u16;
     out[11] = ((w1 >> 12) & 0xf) as u16;
     out[12] = ((w1 >> 16) & 0xf) as u16;
@@ -173,16 +173,16 @@ pub unsafe fn unpack_b5(inp: *const u32, out: *mut u16) {
     let w2 = inp[2];
     let w3 = inp[3];
     let w4 = inp[4];
-    out[ 0] = (w0 & 0x1f) as u16;
-    out[ 1] = ((w0 >> 5) & 0x1f) as u16;
-    out[ 2] = ((w0 >> 10) & 0x1f) as u16;
-    out[ 3] = ((w0 >> 15) & 0x1f) as u16;
-    out[ 4] = ((w0 >> 20) & 0x1f) as u16;
-    out[ 5] = ((w0 >> 25) & 0x1f) as u16;
-    out[ 6] = (((w0 >> 30) | (w1 << 2)) & 0x1f) as u16;
-    out[ 7] = ((w1 >> 3) & 0x1f) as u16;
-    out[ 8] = ((w1 >> 8) & 0x1f) as u16;
-    out[ 9] = ((w1 >> 13) & 0x1f) as u16;
+    out[0] = (w0 & 0x1f) as u16;
+    out[1] = ((w0 >> 5) & 0x1f) as u16;
+    out[2] = ((w0 >> 10) & 0x1f) as u16;
+    out[3] = ((w0 >> 15) & 0x1f) as u16;
+    out[4] = ((w0 >> 20) & 0x1f) as u16;
+    out[5] = ((w0 >> 25) & 0x1f) as u16;
+    out[6] = (((w0 >> 30) | (w1 << 2)) & 0x1f) as u16;
+    out[7] = ((w1 >> 3) & 0x1f) as u16;
+    out[8] = ((w1 >> 8) & 0x1f) as u16;
+    out[9] = ((w1 >> 13) & 0x1f) as u16;
     out[10] = ((w1 >> 18) & 0x1f) as u16;
     out[11] = ((w1 >> 23) & 0x1f) as u16;
     out[12] = (((w1 >> 28) | (w2 << 4)) & 0x1f) as u16;
@@ -217,16 +217,16 @@ pub unsafe fn unpack_b6(inp: *const u32, out: *mut u16) {
     let w3 = inp[3];
     let w4 = inp[4];
     let w5 = inp[5];
-    out[ 0] = (w0 & 0x3f) as u16;
-    out[ 1] = ((w0 >> 6) & 0x3f) as u16;
-    out[ 2] = ((w0 >> 12) & 0x3f) as u16;
-    out[ 3] = ((w0 >> 18) & 0x3f) as u16;
-    out[ 4] = ((w0 >> 24) & 0x3f) as u16;
-    out[ 5] = (((w0 >> 30) | (w1 << 2)) & 0x3f) as u16;
-    out[ 6] = ((w1 >> 4) & 0x3f) as u16;
-    out[ 7] = ((w1 >> 10) & 0x3f) as u16;
-    out[ 8] = ((w1 >> 16) & 0x3f) as u16;
-    out[ 9] = ((w1 >> 22) & 0x3f) as u16;
+    out[0] = (w0 & 0x3f) as u16;
+    out[1] = ((w0 >> 6) & 0x3f) as u16;
+    out[2] = ((w0 >> 12) & 0x3f) as u16;
+    out[3] = ((w0 >> 18) & 0x3f) as u16;
+    out[4] = ((w0 >> 24) & 0x3f) as u16;
+    out[5] = (((w0 >> 30) | (w1 << 2)) & 0x3f) as u16;
+    out[6] = ((w1 >> 4) & 0x3f) as u16;
+    out[7] = ((w1 >> 10) & 0x3f) as u16;
+    out[8] = ((w1 >> 16) & 0x3f) as u16;
+    out[9] = ((w1 >> 22) & 0x3f) as u16;
     out[10] = (((w1 >> 28) | (w2 << 4)) & 0x3f) as u16;
     out[11] = ((w2 >> 2) & 0x3f) as u16;
     out[12] = ((w2 >> 8) & 0x3f) as u16;
@@ -262,16 +262,16 @@ pub unsafe fn unpack_b7(inp: *const u32, out: *mut u16) {
     let w4 = inp[4];
     let w5 = inp[5];
     let w6 = inp[6];
-    out[ 0] = (w0 & 0x7f) as u16;
-    out[ 1] = ((w0 >> 7) & 0x7f) as u16;
-    out[ 2] = ((w0 >> 14) & 0x7f) as u16;
-    out[ 3] = ((w0 >> 21) & 0x7f) as u16;
-    out[ 4] = (((w0 >> 28) | (w1 << 4)) & 0x7f) as u16;
-    out[ 5] = ((w1 >> 3) & 0x7f) as u16;
-    out[ 6] = ((w1 >> 10) & 0x7f) as u16;
-    out[ 7] = ((w1 >> 17) & 0x7f) as u16;
-    out[ 8] = ((w1 >> 24) & 0x7f) as u16;
-    out[ 9] = (((w1 >> 31) | (w2 << 1)) & 0x7f) as u16;
+    out[0] = (w0 & 0x7f) as u16;
+    out[1] = ((w0 >> 7) & 0x7f) as u16;
+    out[2] = ((w0 >> 14) & 0x7f) as u16;
+    out[3] = ((w0 >> 21) & 0x7f) as u16;
+    out[4] = (((w0 >> 28) | (w1 << 4)) & 0x7f) as u16;
+    out[5] = ((w1 >> 3) & 0x7f) as u16;
+    out[6] = ((w1 >> 10) & 0x7f) as u16;
+    out[7] = ((w1 >> 17) & 0x7f) as u16;
+    out[8] = ((w1 >> 24) & 0x7f) as u16;
+    out[9] = (((w1 >> 31) | (w2 << 1)) & 0x7f) as u16;
     out[10] = ((w2 >> 6) & 0x7f) as u16;
     out[11] = ((w2 >> 13) & 0x7f) as u16;
     out[12] = ((w2 >> 20) & 0x7f) as u16;
@@ -308,16 +308,16 @@ pub unsafe fn unpack_b8(inp: *const u32, out: *mut u16) {
     let w5 = inp[5];
     let w6 = inp[6];
     let w7 = inp[7];
-    out[ 0] = (w0 & 0xff) as u16;
-    out[ 1] = ((w0 >> 8) & 0xff) as u16;
-    out[ 2] = ((w0 >> 16) & 0xff) as u16;
-    out[ 3] = ((w0 >> 24) & 0xff) as u16;
-    out[ 4] = (w1 & 0xff) as u16;
-    out[ 5] = ((w1 >> 8) & 0xff) as u16;
-    out[ 6] = ((w1 >> 16) & 0xff) as u16;
-    out[ 7] = ((w1 >> 24) & 0xff) as u16;
-    out[ 8] = (w2 & 0xff) as u16;
-    out[ 9] = ((w2 >> 8) & 0xff) as u16;
+    out[0] = (w0 & 0xff) as u16;
+    out[1] = ((w0 >> 8) & 0xff) as u16;
+    out[2] = ((w0 >> 16) & 0xff) as u16;
+    out[3] = ((w0 >> 24) & 0xff) as u16;
+    out[4] = (w1 & 0xff) as u16;
+    out[5] = ((w1 >> 8) & 0xff) as u16;
+    out[6] = ((w1 >> 16) & 0xff) as u16;
+    out[7] = ((w1 >> 24) & 0xff) as u16;
+    out[8] = (w2 & 0xff) as u16;
+    out[9] = ((w2 >> 8) & 0xff) as u16;
     out[10] = ((w2 >> 16) & 0xff) as u16;
     out[11] = ((w2 >> 24) & 0xff) as u16;
     out[12] = (w3 & 0xff) as u16;
@@ -355,16 +355,16 @@ pub unsafe fn unpack_b9(inp: *const u32, out: *mut u16) {
     let w6 = inp[6];
     let w7 = inp[7];
     let w8 = inp[8];
-    out[ 0] = (w0 & 0x1ff) as u16;
-    out[ 1] = ((w0 >> 9) & 0x1ff) as u16;
-    out[ 2] = ((w0 >> 18) & 0x1ff) as u16;
-    out[ 3] = (((w0 >> 27) | (w1 << 5)) & 0x1ff) as u16;
-    out[ 4] = ((w1 >> 4) & 0x1ff) as u16;
-    out[ 5] = ((w1 >> 13) & 0x1ff) as u16;
-    out[ 6] = ((w1 >> 22) & 0x1ff) as u16;
-    out[ 7] = (((w1 >> 31) | (w2 << 1)) & 0x1ff) as u16;
-    out[ 8] = ((w2 >> 8) & 0x1ff) as u16;
-    out[ 9] = ((w2 >> 17) & 0x1ff) as u16;
+    out[0] = (w0 & 0x1ff) as u16;
+    out[1] = ((w0 >> 9) & 0x1ff) as u16;
+    out[2] = ((w0 >> 18) & 0x1ff) as u16;
+    out[3] = (((w0 >> 27) | (w1 << 5)) & 0x1ff) as u16;
+    out[4] = ((w1 >> 4) & 0x1ff) as u16;
+    out[5] = ((w1 >> 13) & 0x1ff) as u16;
+    out[6] = ((w1 >> 22) & 0x1ff) as u16;
+    out[7] = (((w1 >> 31) | (w2 << 1)) & 0x1ff) as u16;
+    out[8] = ((w2 >> 8) & 0x1ff) as u16;
+    out[9] = ((w2 >> 17) & 0x1ff) as u16;
     out[10] = (((w2 >> 26) | (w3 << 6)) & 0x1ff) as u16;
     out[11] = ((w3 >> 3) & 0x1ff) as u16;
     out[12] = ((w3 >> 12) & 0x1ff) as u16;
@@ -403,16 +403,16 @@ pub unsafe fn unpack_b10(inp: *const u32, out: *mut u16) {
     let w7 = inp[7];
     let w8 = inp[8];
     let w9 = inp[9];
-    out[ 0] = (w0 & 0x3ff) as u16;
-    out[ 1] = ((w0 >> 10) & 0x3ff) as u16;
-    out[ 2] = ((w0 >> 20) & 0x3ff) as u16;
-    out[ 3] = (((w0 >> 30) | (w1 << 2)) & 0x3ff) as u16;
-    out[ 4] = ((w1 >> 8) & 0x3ff) as u16;
-    out[ 5] = ((w1 >> 18) & 0x3ff) as u16;
-    out[ 6] = (((w1 >> 28) | (w2 << 4)) & 0x3ff) as u16;
-    out[ 7] = ((w2 >> 6) & 0x3ff) as u16;
-    out[ 8] = ((w2 >> 16) & 0x3ff) as u16;
-    out[ 9] = (((w2 >> 26) | (w3 << 6)) & 0x3ff) as u16;
+    out[0] = (w0 & 0x3ff) as u16;
+    out[1] = ((w0 >> 10) & 0x3ff) as u16;
+    out[2] = ((w0 >> 20) & 0x3ff) as u16;
+    out[3] = (((w0 >> 30) | (w1 << 2)) & 0x3ff) as u16;
+    out[4] = ((w1 >> 8) & 0x3ff) as u16;
+    out[5] = ((w1 >> 18) & 0x3ff) as u16;
+    out[6] = (((w1 >> 28) | (w2 << 4)) & 0x3ff) as u16;
+    out[7] = ((w2 >> 6) & 0x3ff) as u16;
+    out[8] = ((w2 >> 16) & 0x3ff) as u16;
+    out[9] = (((w2 >> 26) | (w3 << 6)) & 0x3ff) as u16;
     out[10] = ((w3 >> 4) & 0x3ff) as u16;
     out[11] = ((w3 >> 14) & 0x3ff) as u16;
     out[12] = (((w3 >> 24) | (w4 << 8)) & 0x3ff) as u16;
@@ -452,16 +452,16 @@ pub unsafe fn unpack_b11(inp: *const u32, out: *mut u16) {
     let w8 = inp[8];
     let w9 = inp[9];
     let w10 = inp[10];
-    out[ 0] = (w0 & 0x7ff) as u16;
-    out[ 1] = ((w0 >> 11) & 0x7ff) as u16;
-    out[ 2] = (((w0 >> 22) | (w1 << 10)) & 0x7ff) as u16;
-    out[ 3] = ((w1 >> 1) & 0x7ff) as u16;
-    out[ 4] = ((w1 >> 12) & 0x7ff) as u16;
-    out[ 5] = (((w1 >> 23) | (w2 << 9)) & 0x7ff) as u16;
-    out[ 6] = ((w2 >> 2) & 0x7ff) as u16;
-    out[ 7] = ((w2 >> 13) & 0x7ff) as u16;
-    out[ 8] = (((w2 >> 24) | (w3 << 8)) & 0x7ff) as u16;
-    out[ 9] = ((w3 >> 3) & 0x7ff) as u16;
+    out[0] = (w0 & 0x7ff) as u16;
+    out[1] = ((w0 >> 11) & 0x7ff) as u16;
+    out[2] = (((w0 >> 22) | (w1 << 10)) & 0x7ff) as u16;
+    out[3] = ((w1 >> 1) & 0x7ff) as u16;
+    out[4] = ((w1 >> 12) & 0x7ff) as u16;
+    out[5] = (((w1 >> 23) | (w2 << 9)) & 0x7ff) as u16;
+    out[6] = ((w2 >> 2) & 0x7ff) as u16;
+    out[7] = ((w2 >> 13) & 0x7ff) as u16;
+    out[8] = (((w2 >> 24) | (w3 << 8)) & 0x7ff) as u16;
+    out[9] = ((w3 >> 3) & 0x7ff) as u16;
     out[10] = ((w3 >> 14) & 0x7ff) as u16;
     out[11] = (((w3 >> 25) | (w4 << 7)) & 0x7ff) as u16;
     out[12] = ((w4 >> 4) & 0x7ff) as u16;
@@ -502,16 +502,16 @@ pub unsafe fn unpack_b12(inp: *const u32, out: *mut u16) {
     let w9 = inp[9];
     let w10 = inp[10];
     let w11 = inp[11];
-    out[ 0] = (w0 & 0xfff) as u16;
-    out[ 1] = ((w0 >> 12) & 0xfff) as u16;
-    out[ 2] = (((w0 >> 24) | (w1 << 8)) & 0xfff) as u16;
-    out[ 3] = ((w1 >> 4) & 0xfff) as u16;
-    out[ 4] = ((w1 >> 16) & 0xfff) as u16;
-    out[ 5] = (((w1 >> 28) | (w2 << 4)) & 0xfff) as u16;
-    out[ 6] = ((w2 >> 8) & 0xfff) as u16;
-    out[ 7] = ((w2 >> 20) & 0xfff) as u16;
-    out[ 8] = (w3 & 0xfff) as u16;
-    out[ 9] = ((w3 >> 12) & 0xfff) as u16;
+    out[0] = (w0 & 0xfff) as u16;
+    out[1] = ((w0 >> 12) & 0xfff) as u16;
+    out[2] = (((w0 >> 24) | (w1 << 8)) & 0xfff) as u16;
+    out[3] = ((w1 >> 4) & 0xfff) as u16;
+    out[4] = ((w1 >> 16) & 0xfff) as u16;
+    out[5] = (((w1 >> 28) | (w2 << 4)) & 0xfff) as u16;
+    out[6] = ((w2 >> 8) & 0xfff) as u16;
+    out[7] = ((w2 >> 20) & 0xfff) as u16;
+    out[8] = (w3 & 0xfff) as u16;
+    out[9] = ((w3 >> 12) & 0xfff) as u16;
     out[10] = (((w3 >> 24) | (w4 << 8)) & 0xfff) as u16;
     out[11] = ((w4 >> 4) & 0xfff) as u16;
     out[12] = ((w4 >> 16) & 0xfff) as u16;
@@ -553,16 +553,16 @@ pub unsafe fn unpack_b13(inp: *const u32, out: *mut u16) {
     let w10 = inp[10];
     let w11 = inp[11];
     let w12 = inp[12];
-    out[ 0] = (w0 & 0x1fff) as u16;
-    out[ 1] = ((w0 >> 13) & 0x1fff) as u16;
-    out[ 2] = (((w0 >> 26) | (w1 << 6)) & 0x1fff) as u16;
-    out[ 3] = ((w1 >> 7) & 0x1fff) as u16;
-    out[ 4] = (((w1 >> 20) | (w2 << 12)) & 0x1fff) as u16;
-    out[ 5] = ((w2 >> 1) & 0x1fff) as u16;
-    out[ 6] = ((w2 >> 14) & 0x1fff) as u16;
-    out[ 7] = (((w2 >> 27) | (w3 << 5)) & 0x1fff) as u16;
-    out[ 8] = ((w3 >> 8) & 0x1fff) as u16;
-    out[ 9] = (((w3 >> 21) | (w4 << 11)) & 0x1fff) as u16;
+    out[0] = (w0 & 0x1fff) as u16;
+    out[1] = ((w0 >> 13) & 0x1fff) as u16;
+    out[2] = (((w0 >> 26) | (w1 << 6)) & 0x1fff) as u16;
+    out[3] = ((w1 >> 7) & 0x1fff) as u16;
+    out[4] = (((w1 >> 20) | (w2 << 12)) & 0x1fff) as u16;
+    out[5] = ((w2 >> 1) & 0x1fff) as u16;
+    out[6] = ((w2 >> 14) & 0x1fff) as u16;
+    out[7] = (((w2 >> 27) | (w3 << 5)) & 0x1fff) as u16;
+    out[8] = ((w3 >> 8) & 0x1fff) as u16;
+    out[9] = (((w3 >> 21) | (w4 << 11)) & 0x1fff) as u16;
     out[10] = ((w4 >> 2) & 0x1fff) as u16;
     out[11] = ((w4 >> 15) & 0x1fff) as u16;
     out[12] = (((w4 >> 28) | (w5 << 4)) & 0x1fff) as u16;
@@ -605,16 +605,16 @@ pub unsafe fn unpack_b14(inp: *const u32, out: *mut u16) {
     let w11 = inp[11];
     let w12 = inp[12];
     let w13 = inp[13];
-    out[ 0] = (w0 & 0x3fff) as u16;
-    out[ 1] = ((w0 >> 14) & 0x3fff) as u16;
-    out[ 2] = (((w0 >> 28) | (w1 << 4)) & 0x3fff) as u16;
-    out[ 3] = ((w1 >> 10) & 0x3fff) as u16;
-    out[ 4] = (((w1 >> 24) | (w2 << 8)) & 0x3fff) as u16;
-    out[ 5] = ((w2 >> 6) & 0x3fff) as u16;
-    out[ 6] = (((w2 >> 20) | (w3 << 12)) & 0x3fff) as u16;
-    out[ 7] = ((w3 >> 2) & 0x3fff) as u16;
-    out[ 8] = ((w3 >> 16) & 0x3fff) as u16;
-    out[ 9] = (((w3 >> 30) | (w4 << 2)) & 0x3fff) as u16;
+    out[0] = (w0 & 0x3fff) as u16;
+    out[1] = ((w0 >> 14) & 0x3fff) as u16;
+    out[2] = (((w0 >> 28) | (w1 << 4)) & 0x3fff) as u16;
+    out[3] = ((w1 >> 10) & 0x3fff) as u16;
+    out[4] = (((w1 >> 24) | (w2 << 8)) & 0x3fff) as u16;
+    out[5] = ((w2 >> 6) & 0x3fff) as u16;
+    out[6] = (((w2 >> 20) | (w3 << 12)) & 0x3fff) as u16;
+    out[7] = ((w3 >> 2) & 0x3fff) as u16;
+    out[8] = ((w3 >> 16) & 0x3fff) as u16;
+    out[9] = (((w3 >> 30) | (w4 << 2)) & 0x3fff) as u16;
     out[10] = ((w4 >> 12) & 0x3fff) as u16;
     out[11] = (((w4 >> 26) | (w5 << 6)) & 0x3fff) as u16;
     out[12] = ((w5 >> 8) & 0x3fff) as u16;
@@ -658,16 +658,16 @@ pub unsafe fn unpack_b15(inp: *const u32, out: *mut u16) {
     let w12 = inp[12];
     let w13 = inp[13];
     let w14 = inp[14];
-    out[ 0] = (w0 & 0x7fff) as u16;
-    out[ 1] = ((w0 >> 15) & 0x7fff) as u16;
-    out[ 2] = (((w0 >> 30) | (w1 << 2)) & 0x7fff) as u16;
-    out[ 3] = ((w1 >> 13) & 0x7fff) as u16;
-    out[ 4] = (((w1 >> 28) | (w2 << 4)) & 0x7fff) as u16;
-    out[ 5] = ((w2 >> 11) & 0x7fff) as u16;
-    out[ 6] = (((w2 >> 26) | (w3 << 6)) & 0x7fff) as u16;
-    out[ 7] = ((w3 >> 9) & 0x7fff) as u16;
-    out[ 8] = (((w3 >> 24) | (w4 << 8)) & 0x7fff) as u16;
-    out[ 9] = ((w4 >> 7) & 0x7fff) as u16;
+    out[0] = (w0 & 0x7fff) as u16;
+    out[1] = ((w0 >> 15) & 0x7fff) as u16;
+    out[2] = (((w0 >> 30) | (w1 << 2)) & 0x7fff) as u16;
+    out[3] = ((w1 >> 13) & 0x7fff) as u16;
+    out[4] = (((w1 >> 28) | (w2 << 4)) & 0x7fff) as u16;
+    out[5] = ((w2 >> 11) & 0x7fff) as u16;
+    out[6] = (((w2 >> 26) | (w3 << 6)) & 0x7fff) as u16;
+    out[7] = ((w3 >> 9) & 0x7fff) as u16;
+    out[8] = (((w3 >> 24) | (w4 << 8)) & 0x7fff) as u16;
+    out[9] = ((w4 >> 7) & 0x7fff) as u16;
     out[10] = (((w4 >> 22) | (w5 << 10)) & 0x7fff) as u16;
     out[11] = ((w5 >> 5) & 0x7fff) as u16;
     out[12] = (((w5 >> 20) | (w6 << 12)) & 0x7fff) as u16;
@@ -712,16 +712,16 @@ pub unsafe fn unpack_b16(inp: *const u32, out: *mut u16) {
     let w13 = inp[13];
     let w14 = inp[14];
     let w15 = inp[15];
-    out[ 0] = (w0 & 0xffff) as u16;
-    out[ 1] = ((w0 >> 16) & 0xffff) as u16;
-    out[ 2] = (w1 & 0xffff) as u16;
-    out[ 3] = ((w1 >> 16) & 0xffff) as u16;
-    out[ 4] = (w2 & 0xffff) as u16;
-    out[ 5] = ((w2 >> 16) & 0xffff) as u16;
-    out[ 6] = (w3 & 0xffff) as u16;
-    out[ 7] = ((w3 >> 16) & 0xffff) as u16;
-    out[ 8] = (w4 & 0xffff) as u16;
-    out[ 9] = ((w4 >> 16) & 0xffff) as u16;
+    out[0] = (w0 & 0xffff) as u16;
+    out[1] = ((w0 >> 16) & 0xffff) as u16;
+    out[2] = (w1 & 0xffff) as u16;
+    out[3] = ((w1 >> 16) & 0xffff) as u16;
+    out[4] = (w2 & 0xffff) as u16;
+    out[5] = ((w2 >> 16) & 0xffff) as u16;
+    out[6] = (w3 & 0xffff) as u16;
+    out[7] = ((w3 >> 16) & 0xffff) as u16;
+    out[8] = (w4 & 0xffff) as u16;
+    out[9] = ((w4 >> 16) & 0xffff) as u16;
     out[10] = (w5 & 0xffff) as u16;
     out[11] = ((w5 >> 16) & 0xffff) as u16;
     out[12] = (w6 & 0xffff) as u16;
@@ -752,15 +752,15 @@ pub unsafe fn unpack_b16(inp: *const u32, out: *mut u16) {
 #[inline(always)]
 pub unsafe fn unpack16_block(inp: *const u32, out: *mut u16, b: u32) -> *const u32 {
     match b {
-        1  => unpack_b1(inp, out),
-        2  => unpack_b2(inp, out),
-        3  => unpack_b3(inp, out),
-        4  => unpack_b4(inp, out),
-        5  => unpack_b5(inp, out),
-        6  => unpack_b6(inp, out),
-        7  => unpack_b7(inp, out),
-        8  => unpack_b8(inp, out),
-        9  => unpack_b9(inp, out),
+        1 => unpack_b1(inp, out),
+        2 => unpack_b2(inp, out),
+        3 => unpack_b3(inp, out),
+        4 => unpack_b4(inp, out),
+        5 => unpack_b5(inp, out),
+        6 => unpack_b6(inp, out),
+        7 => unpack_b7(inp, out),
+        8 => unpack_b8(inp, out),
+        9 => unpack_b9(inp, out),
         10 => unpack_b10(inp, out),
         11 => unpack_b11(inp, out),
         12 => unpack_b12(inp, out),
@@ -768,7 +768,7 @@ pub unsafe fn unpack16_block(inp: *const u32, out: *mut u16, b: u32) -> *const u
         14 => unpack_b14(inp, out),
         15 => unpack_b15(inp, out),
         16 => unpack_b16(inp, out),
-        _  => unreachable!("unpack16_block: b must be 1..=16"),
+        _ => unreachable!("unpack16_block: b must be 1..=16"),
     }
     inp.add(b as usize)
 }
@@ -781,7 +781,9 @@ pub unsafe fn unpack16_block(inp: *const u32, out: *mut u16, b: u32) -> *const u
 /// `inp` valid for `ceil(n*b/8)` bytes; `out` valid for `n` u16 writes.
 pub unsafe fn bitunpack16(inp: *const u8, n: usize, out: *mut u16, b: u32) -> *const u8 {
     if b == 0 {
-        for j in 0..n { out.add(j).write_unaligned(0); }
+        for j in 0..n {
+            out.add(j).write_unaligned(0);
+        }
         return inp;
     }
     debug_assert!(b <= 16);
@@ -806,7 +808,9 @@ pub unsafe fn bitunpack16(inp: *const u8, n: usize, out: *mut u16, b: u32) -> *c
         let bytes_needed = bits_consumed.div_ceil(8);
         let words_to_read = bytes_needed.div_ceil(4);
         let mut tmp_in = [0u32; 17];
-        for w in 0..words_to_read { tmp_in[w] = ip.add(w).read_unaligned(); }
+        for w in 0..words_to_read {
+            tmp_in[w] = ip.add(w).read_unaligned();
+        }
         let mut tmp_out = [0u16; 32];
         unpack16_block(tmp_in.as_ptr(), tmp_out.as_mut_ptr(), b);
         core::ptr::copy_nonoverlapping(tmp_out.as_ptr(), out.add(full_blocks * 32), remainder);
@@ -3132,7 +3136,12 @@ pub unsafe fn unpack_zigzag_b16(inp: *const u32, out: *mut u16, prev: u16) -> u1
 /// Dispatch to the appropriate fused unpack+zigzag+delta function.
 /// Returns the updated prev value (last prefix-sum result).
 #[inline(always)]
-pub unsafe fn unpack_zigzag_block(inp: *const u32, out: *mut u16, prev: u16, b: u32) -> (*const u32, u16) {
+pub unsafe fn unpack_zigzag_block(
+    inp: *const u32,
+    out: *mut u16,
+    prev: u16,
+    b: u32,
+) -> (*const u32, u16) {
     let new_prev = match b {
         1 => unpack_zigzag_b1(inp, out, prev),
         2 => unpack_zigzag_b2(inp, out, prev),
@@ -3160,9 +3169,17 @@ pub unsafe fn unpack_zigzag_block(inp: *const u32, out: *mut u16, prev: u16, b: 
 ///
 /// # Safety
 /// `inp` valid for `ceil(n*b/8)` bytes; `out` valid for `n` u16 writes.
-pub unsafe fn bitunpack_zigzag16(inp: *const u8, n: usize, out: *mut u16, b: u32, mut prev: u16) -> (*const u8, u16) {
+pub unsafe fn bitunpack_zigzag16(
+    inp: *const u8,
+    n: usize,
+    out: *mut u16,
+    b: u32,
+    mut prev: u16,
+) -> (*const u8, u16) {
     if b == 0 {
-        for j in 0..n { out.add(j).write_unaligned(0); }
+        for j in 0..n {
+            out.add(j).write_unaligned(0);
+        }
         return (inp, prev);
     }
     debug_assert!(b <= 16);
@@ -3175,8 +3192,7 @@ pub unsafe fn bitunpack_zigzag16(inp: *const u8, n: usize, out: *mut u16, b: u32
         for (word, slot) in aligned.iter_mut().enumerate().take(b as usize) {
             *slot = ip.add(word).read_unaligned();
         }
-        let (_, new_prev) =
-            unpack_zigzag_block(aligned.as_ptr(), out.add(block * 32), prev, b);
+        let (_, new_prev) = unpack_zigzag_block(aligned.as_ptr(), out.add(block * 32), prev, b);
         ip = ip.add(b as usize);
         prev = new_prev;
     }
@@ -3186,7 +3202,9 @@ pub unsafe fn bitunpack_zigzag16(inp: *const u8, n: usize, out: *mut u16, b: u32
         let bytes_needed = bits_consumed.div_ceil(8);
         let words_to_read = bytes_needed.div_ceil(4);
         let mut tmp_in = [0u32; 17];
-        for w in 0..words_to_read { tmp_in[w] = ip.add(w).read_unaligned(); }
+        for w in 0..words_to_read {
+            tmp_in[w] = ip.add(w).read_unaligned();
+        }
         let mut tmp_out = [0u16; 32];
         let _ = unpack_zigzag_block(tmp_in.as_ptr(), tmp_out.as_mut_ptr(), prev, b);
         core::ptr::copy_nonoverlapping(tmp_out.as_ptr(), out.add(full_blocks * 32), remainder);

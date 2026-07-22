@@ -3,22 +3,20 @@ use core::slice;
 use std::ffi::c_void;
 
 use crate::common::{
-    om_get_bytes_per_element, om_get_bytes_per_element_compressed, divide_round_up, om_min,
-    LUT_CHUNK_COUNT, OmCompression_t, OmDataType_t, OmError_t,
-    om_common_copy8, om_common_copy16, om_common_copy32, om_common_copy64,
-    om_common_copy_float_to_int16, om_common_copy_float_to_int16_log10,
-    om_common_copy_float_to_int32, om_common_copy_double_to_int64,
+    divide_round_up, om_common_copy16, om_common_copy32, om_common_copy64, om_common_copy8,
+    om_common_copy_double_to_int64, om_common_copy_float_to_int16,
+    om_common_copy_float_to_int16_log10, om_common_copy_float_to_int32, om_get_bytes_per_element,
+    om_get_bytes_per_element_compressed, om_min, OmCompression_t, OmDataType_t, OmError_t,
+    LUT_CHUNK_COUNT,
 };
 use crate::delta2d::{
-    delta2d_encode8, delta2d_encode16, delta2d_encode32, delta2d_encode64,
-    delta2d_encode_xor, delta2d_encode_xor_double,
+    delta2d_encode16, delta2d_encode32, delta2d_encode64, delta2d_encode8, delta2d_encode_xor,
+    delta2d_encode_xor_double,
 };
 use crate::fp::{fpxenc32, fpxenc64};
 use crate::vp4::{
-    p4nzenc8, p4ndenc8,
-    p4nzenc128v16, p4ndenc128v16,
-    p4nzenc128v32, p4ndenc128v32,
-    p4nzenc64, p4ndenc64,
+    p4ndenc128v16, p4ndenc128v32, p4ndenc64, p4ndenc8, p4nzenc128v16, p4nzenc128v32, p4nzenc64,
+    p4nzenc8,
 };
 
 // ─── Struct layout ───────────────────────────────────────────────────────────
@@ -38,14 +36,14 @@ use crate::vp4::{
 
 #[repr(C)]
 pub struct OmEncoder_t {
-    pub dimensions:                   *const u64,
-    pub chunks:                       *const u64,
-    pub dimension_count:              u64,
-    pub scale_factor:                 f32,
-    pub add_offset:                   f32,
-    pub data_type:                    u8,
-    pub compression:                  u8,
-    pub bytes_per_element:            u8,
+    pub dimensions: *const u64,
+    pub chunks: *const u64,
+    pub dimension_count: u64,
+    pub scale_factor: f32,
+    pub add_offset: f32,
+    pub data_type: u8,
+    pub compression: u8,
+    pub bytes_per_element: u8,
     pub bytes_per_element_compressed: u8,
 }
 
@@ -69,20 +67,20 @@ unsafe fn om_encode_compress(
             p4nzenc128v16(input as *const u16, n, output) as u64
         }
         COMPRESSION_FPX_XOR2D => match data_type {
-            DATA_TYPE_FLOAT_ARRAY  => fpxenc32(input as *const u32, n, output, 0) as u64,
+            DATA_TYPE_FLOAT_ARRAY => fpxenc32(input as *const u32, n, output, 0) as u64,
             DATA_TYPE_DOUBLE_ARRAY => fpxenc64(input as *const u64, n, output, 0) as u64,
             _ => 0,
         },
         COMPRESSION_PFOR_DELTA2D => match data_type {
-            DATA_TYPE_INT8_ARRAY   => p4nzenc8(input, n, output) as u64,
-            DATA_TYPE_UINT8_ARRAY  => p4ndenc8(input, n, output) as u64,
-            DATA_TYPE_INT16_ARRAY  => p4nzenc128v16(input as *const u16, n, output) as u64,
+            DATA_TYPE_INT8_ARRAY => p4nzenc8(input, n, output) as u64,
+            DATA_TYPE_UINT8_ARRAY => p4ndenc8(input, n, output) as u64,
+            DATA_TYPE_INT16_ARRAY => p4nzenc128v16(input as *const u16, n, output) as u64,
             DATA_TYPE_UINT16_ARRAY => p4ndenc128v16(input as *const u16, n, output) as u64,
-            DATA_TYPE_INT32_ARRAY  => p4nzenc128v32(input as *const u32, n, output) as u64,
+            DATA_TYPE_INT32_ARRAY => p4nzenc128v32(input as *const u32, n, output) as u64,
             DATA_TYPE_UINT32_ARRAY => p4ndenc128v32(input as *const u32, n, output) as u64,
-            DATA_TYPE_INT64_ARRAY  => p4nzenc64(input as *const u64, n, output) as u64,
+            DATA_TYPE_INT64_ARRAY => p4nzenc64(input as *const u64, n, output) as u64,
             DATA_TYPE_UINT64_ARRAY => p4ndenc64(input as *const u64, n, output) as u64,
-            DATA_TYPE_FLOAT_ARRAY  => p4nzenc128v32(input as *const u32, n, output) as u64,
+            DATA_TYPE_FLOAT_ARRAY => p4nzenc128v32(input as *const u32, n, output) as u64,
             DATA_TYPE_DOUBLE_ARRAY => p4nzenc64(input as *const u64, n, output) as u64,
             _ => 0,
         },
@@ -100,23 +98,55 @@ unsafe fn om_encode_filter(
 ) {
     use OmCompression_t::*;
     use OmDataType_t::*;
-    let len0  = (length_in_chunk / length_last) as usize;
-    let len1  = length_last as usize;
+    let len0 = (length_in_chunk / length_last) as usize;
+    let len1 = length_last as usize;
     let total = length_in_chunk as usize;
     match compression_type {
         COMPRESSION_PFOR_DELTA2D_INT16 | COMPRESSION_PFOR_DELTA2D_INT16_LOGARITHMIC => {
-            delta2d_encode16(len0, len1, slice::from_raw_parts_mut(data as *mut i16, total));
+            delta2d_encode16(
+                len0,
+                len1,
+                slice::from_raw_parts_mut(data as *mut i16, total),
+            );
         }
         COMPRESSION_FPX_XOR2D => match data_type {
-            DATA_TYPE_FLOAT_ARRAY  => delta2d_encode_xor(len0, len1, slice::from_raw_parts_mut(data as *mut f32, total)),
-            DATA_TYPE_DOUBLE_ARRAY => delta2d_encode_xor_double(len0, len1, slice::from_raw_parts_mut(data as *mut f64, total)),
+            DATA_TYPE_FLOAT_ARRAY => delta2d_encode_xor(
+                len0,
+                len1,
+                slice::from_raw_parts_mut(data as *mut f32, total),
+            ),
+            DATA_TYPE_DOUBLE_ARRAY => delta2d_encode_xor_double(
+                len0,
+                len1,
+                slice::from_raw_parts_mut(data as *mut f64, total),
+            ),
             _ => {}
         },
         COMPRESSION_PFOR_DELTA2D => match data_type {
-            DATA_TYPE_INT8_ARRAY | DATA_TYPE_UINT8_ARRAY    => delta2d_encode8(len0, len1, slice::from_raw_parts_mut(data as *mut i8, total)),
-            DATA_TYPE_INT16_ARRAY | DATA_TYPE_UINT16_ARRAY  => delta2d_encode16(len0, len1, slice::from_raw_parts_mut(data as *mut i16, total)),
-            DATA_TYPE_INT32_ARRAY | DATA_TYPE_UINT32_ARRAY | DATA_TYPE_FLOAT_ARRAY  => delta2d_encode32(len0, len1, slice::from_raw_parts_mut(data as *mut i32, total)),
-            DATA_TYPE_INT64_ARRAY | DATA_TYPE_UINT64_ARRAY | DATA_TYPE_DOUBLE_ARRAY => delta2d_encode64(len0, len1, slice::from_raw_parts_mut(data as *mut i64, total)),
+            DATA_TYPE_INT8_ARRAY | DATA_TYPE_UINT8_ARRAY => delta2d_encode8(
+                len0,
+                len1,
+                slice::from_raw_parts_mut(data as *mut i8, total),
+            ),
+            DATA_TYPE_INT16_ARRAY | DATA_TYPE_UINT16_ARRAY => delta2d_encode16(
+                len0,
+                len1,
+                slice::from_raw_parts_mut(data as *mut i16, total),
+            ),
+            DATA_TYPE_INT32_ARRAY | DATA_TYPE_UINT32_ARRAY | DATA_TYPE_FLOAT_ARRAY => {
+                delta2d_encode32(
+                    len0,
+                    len1,
+                    slice::from_raw_parts_mut(data as *mut i32, total),
+                )
+            }
+            DATA_TYPE_INT64_ARRAY | DATA_TYPE_UINT64_ARRAY | DATA_TYPE_DOUBLE_ARRAY => {
+                delta2d_encode64(
+                    len0,
+                    len1,
+                    slice::from_raw_parts_mut(data as *mut i64, total),
+                )
+            }
             _ => {}
         },
         COMPRESSION_NONE => {}
@@ -148,7 +178,7 @@ unsafe fn om_encode_copy(
             om_common_copy_float_to_int16_log10(in_slice, out_slice, scale_factor);
         }
         COMPRESSION_FPX_XOR2D => match data_type {
-            DATA_TYPE_FLOAT_ARRAY  => {
+            DATA_TYPE_FLOAT_ARRAY => {
                 let in_slice = slice::from_raw_parts(input, n * 4);
                 let out_slice = slice::from_raw_parts_mut(output, n * 4);
                 om_common_copy32(in_slice, out_slice);
@@ -161,7 +191,7 @@ unsafe fn om_encode_copy(
             _ => {}
         },
         COMPRESSION_PFOR_DELTA2D => match data_type {
-            DATA_TYPE_INT8_ARRAY | DATA_TYPE_UINT8_ARRAY   => {
+            DATA_TYPE_INT8_ARRAY | DATA_TYPE_UINT8_ARRAY => {
                 let in_slice = slice::from_raw_parts(input, n);
                 let out_slice = slice::from_raw_parts_mut(output, n);
                 om_common_copy8(in_slice, out_slice);
@@ -176,7 +206,7 @@ unsafe fn om_encode_copy(
                 let out_slice = slice::from_raw_parts_mut(output, n * 4);
                 om_common_copy32(in_slice, out_slice);
             }
-            DATA_TYPE_FLOAT_ARRAY  => {
+            DATA_TYPE_FLOAT_ARRAY => {
                 let in_slice = slice::from_raw_parts(input as *const f32, n);
                 let out_slice = slice::from_raw_parts_mut(output as *mut i32, n);
                 om_common_copy_float_to_int32(in_slice, out_slice, scale_factor, add_offset);
@@ -216,22 +246,27 @@ pub unsafe extern "C" fn om_encoder_init(
     for i in 0..dimension_count as usize {
         let dim = *dimensions.add(i);
         let chk = *chunks.add(i);
-        if dim == 0       { return OmError_t::ERROR_INVALID_DIMENSIONS; }
-        if chk == 0 || chk > dim { return OmError_t::ERROR_INVALID_CHUNK_DIMENSIONS; }
+        if dim == 0 {
+            return OmError_t::ERROR_INVALID_DIMENSIONS;
+        }
+        if chk == 0 || chk > dim {
+            return OmError_t::ERROR_INVALID_CHUNK_DIMENSIONS;
+        }
     }
 
     let enc = &mut *encoder;
-    enc.scale_factor    = scale_factor;
-    enc.add_offset      = add_offset;
-    enc.dimensions      = dimensions;
-    enc.chunks          = chunks;
+    enc.scale_factor = scale_factor;
+    enc.add_offset = add_offset;
+    enc.dimensions = dimensions;
+    enc.chunks = chunks;
     enc.dimension_count = dimension_count;
-    enc.data_type       = data_type as u8;
-    enc.compression     = compression as u8;
+    enc.data_type = data_type as u8;
+    enc.compression = compression as u8;
 
     let mut error = OmError_t::ERROR_OK;
-    enc.bytes_per_element            = om_get_bytes_per_element(data_type, &mut error);
-    enc.bytes_per_element_compressed = om_get_bytes_per_element_compressed(data_type, compression, &mut error);
+    enc.bytes_per_element = om_get_bytes_per_element(data_type, &mut error);
+    enc.bytes_per_element_compressed =
+        om_get_bytes_per_element_compressed(data_type, compression, &mut error);
     error
 }
 
@@ -253,7 +288,9 @@ pub unsafe extern "C" fn om_encoder_count_chunks_in_array(
     encoder: *const OmEncoder_t,
     array_count: *const u64,
 ) -> u64 {
-    if encoder.is_null() || array_count.is_null() { return 0; }
+    if encoder.is_null() || array_count.is_null() {
+        return 0;
+    }
     let enc = &*encoder;
     let mut n: u64 = 1;
     for i in 0..enc.dimension_count as usize {
@@ -288,20 +325,24 @@ pub unsafe extern "C" fn om_encoder_lut_buffer_size(
     look_up_table: *const u64,
     look_up_table_count: u64,
 ) -> u64 {
-    if look_up_table.is_null() { return 0; }
+    if look_up_table.is_null() {
+        return 0;
+    }
     let mut tmp = [0u64; 64 + 32]; // LUT_CHUNK_COUNT + headroom
     let n_lut_chunks = divide_round_up(look_up_table_count, LUT_CHUNK_COUNT);
     let mut max_length: u64 = 0;
     for i in 0..n_lut_chunks as usize {
         let range_start = i as u64 * LUT_CHUNK_COUNT;
-        let range_end   = om_min(range_start + LUT_CHUNK_COUNT, look_up_table_count);
+        let range_end = om_min(range_start + LUT_CHUNK_COUNT, look_up_table_count);
         let count = (range_end - range_start) as usize;
         let len = crate::vp4::p4ndenc64(
             look_up_table.add(range_start as usize),
             count,
             tmp.as_mut_ptr() as *mut u8,
         ) as u64;
-        if len > max_length { max_length = len; }
+        if len > max_length {
+            max_length = len;
+        }
     }
     max_length * n_lut_chunks + 32 * size_of::<u64>() as u64
 }
@@ -313,21 +354,19 @@ pub unsafe extern "C" fn om_encoder_compress_lut(
     out: *mut u8,
     compressed_lut_buffer_size: u64,
 ) -> u64 {
-    if look_up_table.is_null() || out.is_null() { return 0; }
-    let n_lut_chunks    = divide_round_up(look_up_table_count, LUT_CHUNK_COUNT) as usize;
-    let lut_size        = compressed_lut_buffer_size - 32 * size_of::<u64>() as u64;
+    if look_up_table.is_null() || out.is_null() {
+        return 0;
+    }
+    let n_lut_chunks = divide_round_up(look_up_table_count, LUT_CHUNK_COUNT) as usize;
+    let lut_size = compressed_lut_buffer_size - 32 * size_of::<u64>() as u64;
     let lut_chunk_length = (lut_size / n_lut_chunks as u64) as usize;
 
     for i in 0..n_lut_chunks {
         let range_start = i as u64 * LUT_CHUNK_COUNT;
-        let range_end   = (range_start + LUT_CHUNK_COUNT).min(look_up_table_count);
-        let count       = (range_end - range_start) as usize;
-        let chunk_out   = out.add(i * lut_chunk_length);
-        let len = crate::vp4::p4ndenc64(
-            look_up_table.add(range_start as usize),
-            count,
-            chunk_out,
-        );
+        let range_end = (range_start + LUT_CHUNK_COUNT).min(look_up_table_count);
+        let count = (range_end - range_start) as usize;
+        let chunk_out = out.add(i * lut_chunk_length);
+        let len = crate::vp4::p4ndenc64(look_up_table.add(range_start as usize), count, chunk_out);
         // Zero-fill remaining bytes in this chunk slot
         let fill_end = (i + 1) * lut_chunk_length;
         for j in (i * lut_chunk_length + len)..fill_end {
@@ -349,7 +388,9 @@ pub unsafe extern "C" fn om_encoder_compress_chunk(
     out: *mut u8,
     chunk_buffer: *mut u8,
 ) -> u64 {
-    if encoder.is_null() { return 0; }
+    if encoder.is_null() {
+        return 0;
+    }
     let enc = &*encoder;
     let dims = enc.dimension_count as usize;
 
@@ -369,21 +410,25 @@ pub unsafe extern "C" fn om_encoder_compress_chunk(
 
     for i_fwd in 0..dims {
         let i = dims - i_fwd - 1;
-        let dimension  = *enc.dimensions.add(i);
-        let chunk      = *enc.chunks.add(i);
-        let arr_dim    = *array_dimensions.add(i);
-        let arr_off    = *array_offset.add(i);
-        let arr_cnt    = *array_count.add(i);
+        let dimension = *enc.dimensions.add(i);
+        let chunk = *enc.chunks.add(i);
+        let arr_dim = *array_dimensions.add(i);
+        let arr_off = *array_offset.add(i);
+        let arr_cnt = *array_count.add(i);
 
         let n_chunks = divide_round_up(dimension, chunk);
-        let c0       = (chunk_index / rolling_multiply) % n_chunks;
-        let c0_off   = (chunk_index_offset_in_this_array / rolling_multiply) % n_chunks;
-        let length0  = om_min((c0 + 1) * chunk, dimension) - c0 * chunk;
+        let c0 = (chunk_index / rolling_multiply) % n_chunks;
+        let c0_off = (chunk_index_offset_in_this_array / rolling_multiply) % n_chunks;
+        let length0 = om_min((c0 + 1) * chunk, dimension) - c0 * chunk;
 
-        if i == dims - 1 { length_last = length0; }
+        if i == dims - 1 {
+            length_last = length0;
+        }
 
         // readCoordinate += rollingMultiplyTargetCube * (c0Offset * encoder->chunks[i] + arrayOffset[i])
-        read_coord = read_coord.wrapping_add(rolling_multiply_cube.wrapping_mul(c0_off.wrapping_mul(chunk).wrapping_add(arr_off)));
+        read_coord = read_coord.wrapping_add(
+            rolling_multiply_cube.wrapping_mul(c0_off.wrapping_mul(chunk).wrapping_add(arr_off)),
+        );
 
         if i == dims - 1 && !(arr_cnt == length0 && arr_dim == length0) {
             linear_read_count = length0;
@@ -395,14 +440,14 @@ pub unsafe extern "C" fn om_encoder_compress_chunk(
             linear_read = false;
         }
 
-        rolling_multiply       = rolling_multiply.wrapping_mul(n_chunks);
-        rolling_multiply_cube  = rolling_multiply_cube.wrapping_mul(arr_dim);
+        rolling_multiply = rolling_multiply.wrapping_mul(n_chunks);
+        rolling_multiply_cube = rolling_multiply_cube.wrapping_mul(arr_dim);
         rolling_multiply_chunk = rolling_multiply_chunk.wrapping_mul(length0);
     }
 
     let length_in_chunk = rolling_multiply_chunk;
     let bpe_c = enc.bytes_per_element_compressed as usize;
-    let bpe   = enc.bytes_per_element as usize;
+    let bpe = enc.bytes_per_element as usize;
     let dt = match OmDataType_t::try_from(enc.data_type) {
         Ok(value) => value,
         Err(()) => return 0,
@@ -415,14 +460,16 @@ pub unsafe extern "C" fn om_encoder_compress_chunk(
     // Copy loop
     loop {
         om_encode_copy(
-            dt, ct,
+            dt,
+            ct,
             linear_read_count,
-            enc.scale_factor, enc.add_offset,
+            enc.scale_factor,
+            enc.add_offset,
             (array as *const u8).add(bpe * read_coord as usize),
             chunk_buffer.add(bpe_c * write_coord as usize),
         );
 
-        read_coord  = read_coord.wrapping_add(linear_read_count - 1);
+        read_coord = read_coord.wrapping_add(linear_read_count - 1);
         write_coord = write_coord.wrapping_add(linear_read_count);
 
         rolling_multiply_cube = 1;
@@ -432,14 +479,14 @@ pub unsafe extern "C" fn om_encoder_compress_chunk(
         let mut broke = false;
         for i_fwd in 0..dims {
             let i = dims - i_fwd - 1;
-            let arr_dim  = *array_dimensions.add(i);
-            let arr_off  = *array_offset.add(i);
-            let arr_cnt  = *array_count.add(i);
-            let enc_chk  = *enc.chunks.add(i);
+            let arr_dim = *array_dimensions.add(i);
+            let arr_off = *array_offset.add(i);
+            let arr_cnt = *array_count.add(i);
+            let enc_chk = *enc.chunks.add(i);
 
-            let q_pos   = ((read_coord / rolling_multiply_cube) % arr_dim - arr_off) / enc_chk;
+            let q_pos = ((read_coord / rolling_multiply_cube) % arr_dim - arr_off) / enc_chk;
             let length0 = om_min((q_pos + 1) * enc_chk, arr_cnt) - q_pos * enc_chk;
-            read_coord  = read_coord.wrapping_add(rolling_multiply_cube);
+            read_coord = read_coord.wrapping_add(rolling_multiply_cube);
 
             if i == dims - 1 && !(arr_cnt == length0 && arr_dim == length0) {
                 linear_read_count = length0;
@@ -488,53 +535,62 @@ mod tests {
     #[test]
     fn test_encoder_init_basic() {
         let dims = [100u64, 200u64];
-        let chks = [10u64,  20u64];
+        let chks = [10u64, 20u64];
         let mut enc = OmEncoder_t {
             dimensions: core::ptr::null(),
-            chunks:     core::ptr::null(),
+            chunks: core::ptr::null(),
             dimension_count: 0,
             scale_factor: 0.0,
-            add_offset:   0.0,
-            data_type:    0,
-            compression:  0,
-            bytes_per_element:            0,
+            add_offset: 0.0,
+            data_type: 0,
+            compression: 0,
+            bytes_per_element: 0,
             bytes_per_element_compressed: 0,
         };
         let err = unsafe {
             om_encoder_init(
                 &mut enc,
-                1.0, 0.0,
+                1.0,
+                0.0,
                 OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16,
                 OmDataType_t::DATA_TYPE_FLOAT_ARRAY,
-                dims.as_ptr(), chks.as_ptr(), 2,
+                dims.as_ptr(),
+                chks.as_ptr(),
+                2,
             )
         };
         assert_eq!(err as u32, OmError_t::ERROR_OK as u32);
         assert_eq!(enc.dimension_count, 2);
-        assert_eq!(enc.bytes_per_element, 4);            // f32
+        assert_eq!(enc.bytes_per_element, 4); // f32
         assert_eq!(enc.bytes_per_element_compressed, 2); // i16
     }
 
     #[test]
     fn test_encoder_count_chunks() {
         let dims = [100u64, 200u64];
-        let chks = [10u64,  20u64];
+        let chks = [10u64, 20u64];
         let mut enc = OmEncoder_t {
             dimensions: core::ptr::null(),
-            chunks:     core::ptr::null(),
+            chunks: core::ptr::null(),
             dimension_count: 0,
             scale_factor: 0.0,
-            add_offset:   0.0,
-            data_type:    0,
-            compression:  0,
-            bytes_per_element:            0,
+            add_offset: 0.0,
+            data_type: 0,
+            compression: 0,
+            bytes_per_element: 0,
             bytes_per_element_compressed: 0,
         };
         unsafe {
-            om_encoder_init(&mut enc, 1.0, 0.0,
+            om_encoder_init(
+                &mut enc,
+                1.0,
+                0.0,
                 OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16,
                 OmDataType_t::DATA_TYPE_FLOAT_ARRAY,
-                dims.as_ptr(), chks.as_ptr(), 2);
+                dims.as_ptr(),
+                chks.as_ptr(),
+                2,
+            );
         }
         let n = om_encoder_count_chunks(&enc);
         assert_eq!(n, 10 * 10); // (100/10) * (200/20) = 10 * 10

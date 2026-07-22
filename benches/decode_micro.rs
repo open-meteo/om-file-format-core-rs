@@ -99,30 +99,6 @@ fn bench_scalar_bitunpack16_b4(bh: &mut Bencher) {
     bh.bytes = (n * 2) as u64;
 }
 
-use bitpacking::{BitPacker, BitPacker1x};
-
-#[bench]
-fn bench_bitpacker1x_then_narrow_b4(bh: &mut Bencher) {
-    let n = 10_000 * 128usize;
-    let n_blocks = n / 32;
-    let inp: Vec<u8> = vec![0x55u8; n_blocks * 16 + 4];
-    let mut out = vec![0u16; n + 32];
-    let bp = BitPacker1x::new();
-    bh.iter(|| {
-        let mut ip = inp.as_ptr();
-        for block in 0..n_blocks {
-            let mut tmp = [0u32; 32];
-            let in_slice = unsafe { core::slice::from_raw_parts(ip, 16) };
-            bp.decompress(in_slice, &mut tmp, 4);
-            let out_slice = &mut out[block*32..block*32+32];
-            for i in 0..32 { out_slice[i] = tmp[i] as u16; }
-            ip = unsafe { ip.add(16) };
-        }
-        test::black_box(out[0]);
-    });
-    bh.bytes = (n * 2) as u64;
-}
-
 #[bench]
 fn bench_scalar_bitunpack16_b3(bh: &mut Bencher) {
     let n = 10_000 * 128usize;

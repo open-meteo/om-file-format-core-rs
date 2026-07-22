@@ -1,10 +1,8 @@
 use core::ffi::c_void;
-use core::ptr;
 use core::mem::size_of;
+use core::ptr;
 
-use crate::common::{
-    OmCompression_t, OmDataType_t, OmError_t,
-};
+use crate::common::{OmCompression_t, OmDataType_t, OmError_t};
 
 /// The C structs have NO packed attribute and no internal padding gaps —
 /// all fields happen to be naturally aligned within each struct.
@@ -108,7 +106,10 @@ pub unsafe fn _om_variable_memory_layout(variable: *const c_void) -> OmMemoryLay
         return OmMemoryLayout_t::OM_MEMORY_LAYOUT_SCALAR;
     }
     let meta: OmHeaderV3_t = read_struct(variable as *const u8);
-    if meta.magic_number1 == b'O' && meta.magic_number2 == b'M' && (meta.version == 1 || meta.version == 2) {
+    if meta.magic_number1 == b'O'
+        && meta.magic_number2 == b'M'
+        && (meta.version == 1 || meta.version == 2)
+    {
         return OmMemoryLayout_t::OM_MEMORY_LAYOUT_LEGACY;
     }
     let var: OmVariableV3_t = read_struct(variable as *const u8);
@@ -344,8 +345,10 @@ pub unsafe extern "C" fn om_variable_get_children(
     let sizes_ptr = base;
     let offsets_ptr = base.add(meta.children_count as usize * size_of::<u64>());
     for n in 0..child_count as usize {
-        *child_offsets.add(n) = read_u64_unaligned(offsets_ptr.add((n + child_offset as usize) * size_of::<u64>()));
-        *child_sizes.add(n) = read_u64_unaligned(sizes_ptr.add((n + child_offset as usize) * size_of::<u64>()));
+        *child_offsets.add(n) =
+            read_u64_unaligned(offsets_ptr.add((n + child_offset as usize) * size_of::<u64>()));
+        *child_sizes.add(n) =
+            read_u64_unaligned(sizes_ptr.add((n + child_offset as usize) * size_of::<u64>()));
     }
     true
 }
@@ -371,7 +374,9 @@ pub unsafe extern "C" fn om_variable_get_scalar(
         *value = src as *mut c_void;
         *size = 1;
         OmError_t::ERROR_OK
-    } else if dt == OmDataType_t::DATA_TYPE_INT16 as u8 || dt == OmDataType_t::DATA_TYPE_UINT16 as u8 {
+    } else if dt == OmDataType_t::DATA_TYPE_INT16 as u8
+        || dt == OmDataType_t::DATA_TYPE_UINT16 as u8
+    {
         *value = src as *mut c_void;
         *size = 2;
         OmError_t::ERROR_OK
@@ -412,9 +417,12 @@ pub unsafe extern "C" fn om_variable_write_scalar_size(
     let dt = data_type as u8;
     if dt == OmDataType_t::DATA_TYPE_NONE as u8 {
         base
-    } else if dt == OmDataType_t::DATA_TYPE_INT8 as u8 || dt == OmDataType_t::DATA_TYPE_UINT8 as u8 {
+    } else if dt == OmDataType_t::DATA_TYPE_INT8 as u8 || dt == OmDataType_t::DATA_TYPE_UINT8 as u8
+    {
         base.wrapping_add(1)
-    } else if dt == OmDataType_t::DATA_TYPE_INT16 as u8 || dt == OmDataType_t::DATA_TYPE_UINT16 as u8 {
+    } else if dt == OmDataType_t::DATA_TYPE_INT16 as u8
+        || dt == OmDataType_t::DATA_TYPE_UINT16 as u8
+    {
         base.wrapping_add(2)
     } else if dt == OmDataType_t::DATA_TYPE_INT32 as u8
         || dt == OmDataType_t::DATA_TYPE_UINT32 as u8
@@ -427,7 +435,8 @@ pub unsafe extern "C" fn om_variable_write_scalar_size(
     {
         base.wrapping_add(8)
     } else if dt == OmDataType_t::DATA_TYPE_STRING as u8 {
-        base.wrapping_add(size_of::<u64>()).wrapping_add(string_size as usize)
+        base.wrapping_add(size_of::<u64>())
+            .wrapping_add(string_size as usize)
     } else {
         0
     }
@@ -442,8 +451,14 @@ unsafe fn _om_variable_write_children(
     let sizes_ptr = dst;
     let offsets_ptr = dst.add((children_count as usize) * size_of::<u64>());
     for i in 0..children_count as usize {
-        write_u64_unaligned(sizes_ptr.add(i * size_of::<u64>()), ptr::read_unaligned(children_sizes.add(i)));
-        write_u64_unaligned(offsets_ptr.add(i * size_of::<u64>()), ptr::read_unaligned(children_offsets.add(i)));
+        write_u64_unaligned(
+            sizes_ptr.add(i * size_of::<u64>()),
+            ptr::read_unaligned(children_sizes.add(i)),
+        );
+        write_u64_unaligned(
+            offsets_ptr.add(i * size_of::<u64>()),
+            ptr::read_unaligned(children_offsets.add(i)),
+        );
     }
 }
 
@@ -461,12 +476,15 @@ pub unsafe extern "C" fn om_variable_write_scalar(
 ) {
     let dst_ptr = dst as *mut u8;
     // Write header into potentially-unaligned byte buffer
-    ptr::write_unaligned(dst_ptr as *mut OmVariableV3_t, OmVariableV3_t {
-        data_type: data_type as u8,
-        compression_type: OmCompression_t::COMPRESSION_NONE as u8,
-        name_size,
-        children_count,
-    });
+    ptr::write_unaligned(
+        dst_ptr as *mut OmVariableV3_t,
+        OmVariableV3_t {
+            data_type: data_type as u8,
+            compression_type: OmCompression_t::COMPRESSION_NONE as u8,
+            name_size,
+            children_count,
+        },
+    );
     _om_variable_write_children(
         dst_ptr.add(size_of::<OmVariableV3_t>()),
         children_count,
@@ -480,23 +498,35 @@ pub unsafe extern "C" fn om_variable_write_scalar(
     let dt = data_type as u8;
     if dt == OmDataType_t::DATA_TYPE_NONE as u8 {
         value_size = 0;
-    } else if dt == OmDataType_t::DATA_TYPE_INT8 as u8 || dt == OmDataType_t::DATA_TYPE_UINT8 as u8 {
+    } else if dt == OmDataType_t::DATA_TYPE_INT8 as u8 || dt == OmDataType_t::DATA_TYPE_UINT8 as u8
+    {
         *dest_value = *(value as *const u8);
         value_size = 1;
-    } else if dt == OmDataType_t::DATA_TYPE_INT16 as u8 || dt == OmDataType_t::DATA_TYPE_UINT16 as u8 {
-        ptr::write_unaligned(dest_value as *mut i16, ptr::read_unaligned(value as *const i16));
+    } else if dt == OmDataType_t::DATA_TYPE_INT16 as u8
+        || dt == OmDataType_t::DATA_TYPE_UINT16 as u8
+    {
+        ptr::write_unaligned(
+            dest_value as *mut i16,
+            ptr::read_unaligned(value as *const i16),
+        );
         value_size = 2;
     } else if dt == OmDataType_t::DATA_TYPE_INT32 as u8
         || dt == OmDataType_t::DATA_TYPE_UINT32 as u8
         || dt == OmDataType_t::DATA_TYPE_FLOAT as u8
     {
-        ptr::write_unaligned(dest_value as *mut i32, ptr::read_unaligned(value as *const i32));
+        ptr::write_unaligned(
+            dest_value as *mut i32,
+            ptr::read_unaligned(value as *const i32),
+        );
         value_size = 4;
     } else if dt == OmDataType_t::DATA_TYPE_INT64 as u8
         || dt == OmDataType_t::DATA_TYPE_UINT64 as u8
         || dt == OmDataType_t::DATA_TYPE_DOUBLE as u8
     {
-        ptr::write_unaligned(dest_value as *mut i64, ptr::read_unaligned(value as *const i64));
+        ptr::write_unaligned(
+            dest_value as *mut i64,
+            ptr::read_unaligned(value as *const i64),
+        );
         value_size = 8;
     } else if dt == OmDataType_t::DATA_TYPE_STRING as u8 {
         let string = value as *const u8;
@@ -541,17 +571,20 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
 ) {
     let dst_ptr = dst as *mut u8;
     // Write header into potentially-unaligned byte buffer
-    ptr::write_unaligned(dst_ptr as *mut OmVariableArrayV3_t, OmVariableArrayV3_t {
-        data_type: data_type as u8,
-        compression_type: compression_type as u8,
-        name_size,
-        children_count,
-        lut_size,
-        lut_offset,
-        dimension_count,
-        scale_factor,
-        add_offset,
-    });
+    ptr::write_unaligned(
+        dst_ptr as *mut OmVariableArrayV3_t,
+        OmVariableArrayV3_t {
+            data_type: data_type as u8,
+            compression_type: compression_type as u8,
+            name_size,
+            children_count,
+            lut_size,
+            lut_offset,
+            dimension_count,
+            scale_factor,
+            add_offset,
+        },
+    );
     _om_variable_write_children(
         dst_ptr.add(size_of::<OmVariableArrayV3_t>()),
         children_count,
@@ -577,10 +610,7 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_variable_validate(
-    src: *const c_void,
-    buffer_size: u64,
-) -> OmError_t {
+pub unsafe extern "C" fn om_variable_validate(src: *const c_void, buffer_size: u64) -> OmError_t {
     if src.is_null() {
         return OmError_t::ERROR_NOT_AN_OM_FILE;
     }

@@ -6,19 +6,27 @@ struct AlignedBuf<T, const N: usize>([T; N]);
 
 impl<T: Copy, const N: usize> AlignedBuf<T, N> {
     #[inline(always)]
-    fn filled(value: T) -> Self { Self([value; N]) }
+    fn filled(value: T) -> Self {
+        Self([value; N])
+    }
 
     #[inline(always)]
-    fn as_mut_slice(&mut self) -> &mut [T; N] { &mut self.0 }
+    fn as_mut_slice(&mut self) -> &mut [T; N] {
+        &mut self.0
+    }
 }
 
 fn clz32(x: u32) -> u32 {
-    if x == 0 { return 32; }
+    if x == 0 {
+        return 32;
+    }
     x.leading_zeros()
 }
 
 fn clz64(x: u64) -> u32 {
-    if x == 0 { return 64; }
+    if x == 0 {
+        return 64;
+    }
     x.leading_zeros()
 }
 
@@ -74,7 +82,7 @@ unsafe fn xor_encode_block32_avx2(
         //   = [prev_high[12..15], v_lo[0..11]] = [prev, v0, v1, v2]  ✓
         let prev_high = _mm_bslli_si128(prev_128, 12); // [0, 0, 0, prev] in 32-bit elements
         let prev_lo = _mm_alignr_epi8(v_lo, prev_high, 12); // [prev, v0, v1, v2]
-        let prev_hi = _mm_alignr_epi8(v_hi, v_lo, 12);      // [v3, v4, v5, v6]
+        let prev_hi = _mm_alignr_epi8(v_hi, v_lo, 12); // [v3, v4, v5, v6]
         let prev_vec = _mm256_set_m128i(prev_hi, prev_lo);
 
         let xor_val = _mm256_xor_si256(v, prev_vec);
@@ -141,7 +149,9 @@ pub unsafe fn fpxenc32(inp: *const u32, n: usize, out: *mut u8, start: u32) -> u
         *op = shift as u8;
         op = op.add(1);
         if shift >= 32 {
-            for i in 0..VSIZE { p[i] = 0; }
+            for i in 0..VSIZE {
+                p[i] = 0;
+            }
         } else {
             for i in 0..VSIZE {
                 p[i] = rbit32(p[i] << shift);
@@ -168,7 +178,9 @@ pub unsafe fn fpxenc32(inp: *const u32, n: usize, out: *mut u8, start: u32) -> u
         *op = shift as u8;
         op = op.add(1);
         if shift >= 32 {
-            for i in 0..remaining { p[i] = 0; }
+            for i in 0..remaining {
+                p[i] = 0;
+            }
         } else {
             for i in 0..remaining {
                 p[i] = rbit32(p[i] << shift);
@@ -195,7 +207,9 @@ pub unsafe fn fpxdec32(inp: *const u8, n: usize, out: *mut u32, start: u32) -> u
         let p = p.as_mut_slice();
         ip = crate::vp4::p4dec128v32(ip, VSIZE as u32, p.as_mut_ptr());
         if shift >= 32 {
-            for i in 0..VSIZE { *op.add(i) = start_val; }
+            for i in 0..VSIZE {
+                *op.add(i) = start_val;
+            }
         } else {
             for i in 0..VSIZE {
                 let u = rbit32(p[i]) >> shift;
@@ -215,7 +229,9 @@ pub unsafe fn fpxdec32(inp: *const u8, n: usize, out: *mut u32, start: u32) -> u
         let p = p.as_mut_slice();
         ip = crate::vp4::p4dec32(ip, remaining as u32, p.as_mut_ptr());
         if shift >= 32 {
-            for i in 0..remaining { *op.add(i) = start_val; }
+            for i in 0..remaining {
+                *op.add(i) = start_val;
+            }
         } else {
             for i in 0..remaining {
                 let u = rbit32(p[i]) >> shift;
@@ -251,7 +267,9 @@ pub unsafe fn fpxenc64(inp: *const u64, n: usize, out: *mut u8, start: u64) -> u
         *op = shift as u8;
         op = op.add(1);
         if shift >= 64 {
-            for i in 0..VSIZE { p[i] = 0; }
+            for i in 0..VSIZE {
+                p[i] = 0;
+            }
         } else {
             for i in 0..VSIZE {
                 p[i] = rbit64(p[i] << shift);
@@ -278,7 +296,9 @@ pub unsafe fn fpxenc64(inp: *const u64, n: usize, out: *mut u8, start: u64) -> u
         *op = shift as u8;
         op = op.add(1);
         if shift >= 64 {
-            for i in 0..remaining { p[i] = 0; }
+            for i in 0..remaining {
+                p[i] = 0;
+            }
         } else {
             for i in 0..remaining {
                 p[i] = rbit64(p[i] << shift);
@@ -305,7 +325,9 @@ pub unsafe fn fpxdec64(inp: *const u8, n: usize, out: *mut u64, start: u64) -> u
         let p = p.as_mut_slice();
         ip = crate::vp4::p4dec128v64(ip, VSIZE as u32, p.as_mut_ptr());
         if shift >= 64 {
-            for i in 0..VSIZE { *op.add(i) = start_val; }
+            for i in 0..VSIZE {
+                *op.add(i) = start_val;
+            }
         } else {
             for i in 0..VSIZE {
                 let u = rbit64(p[i]) >> shift;
@@ -325,7 +347,9 @@ pub unsafe fn fpxdec64(inp: *const u8, n: usize, out: *mut u64, start: u64) -> u
         let p = p.as_mut_slice();
         ip = crate::vp4::p4dec64(ip, remaining as u32, p.as_mut_ptr());
         if shift >= 64 {
-            for i in 0..remaining { *op.add(i) = start_val; }
+            for i in 0..remaining {
+                *op.add(i) = start_val;
+            }
         } else {
             for i in 0..remaining {
                 let u = rbit64(p[i]) >> shift;
@@ -355,7 +379,8 @@ pub unsafe fn p4nzzenc128v32(inp: *const u32, n: usize, out: *mut u8, start: u32
         for i in 0..VSIZE {
             let u = *ip.add(i);
             let d = u.wrapping_sub(prev);
-            let zz = ((d.wrapping_sub(pd) as i32) << 1 ^ ((d.wrapping_sub(pd) as i32) >> 31)) as u32;
+            let zz =
+                ((d.wrapping_sub(pd) as i32) << 1 ^ ((d.wrapping_sub(pd) as i32) >> 31)) as u32;
             p[i] = zz;
             pd = d;
             prev = u;
@@ -370,7 +395,8 @@ pub unsafe fn p4nzzenc128v32(inp: *const u32, n: usize, out: *mut u8, start: u32
         for i in 0..remaining {
             let u = *ip.add(i);
             let d = u.wrapping_sub(prev);
-            let zz = ((d.wrapping_sub(pd) as i32) << 1 ^ ((d.wrapping_sub(pd) as i32) >> 31)) as u32;
+            let zz =
+                ((d.wrapping_sub(pd) as i32) << 1 ^ ((d.wrapping_sub(pd) as i32) >> 31)) as u32;
             p[i] = zz;
             pd = d;
             prev = u;
@@ -433,7 +459,8 @@ pub unsafe fn p4nzzenc128v64(inp: *const u64, n: usize, out: *mut u8, start: u64
         for i in 0..VSIZE {
             let u = *ip.add(i);
             let d = u.wrapping_sub(prev);
-            let zz = ((d.wrapping_sub(pd) as i64) << 1 ^ ((d.wrapping_sub(pd) as i64) >> 63)) as u64;
+            let zz =
+                ((d.wrapping_sub(pd) as i64) << 1 ^ ((d.wrapping_sub(pd) as i64) >> 63)) as u64;
             p[i] = zz;
             pd = d;
             prev = u;
@@ -448,7 +475,8 @@ pub unsafe fn p4nzzenc128v64(inp: *const u64, n: usize, out: *mut u8, start: u64
         for i in 0..remaining {
             let u = *ip.add(i);
             let d = u.wrapping_sub(prev);
-            let zz = ((d.wrapping_sub(pd) as i64) << 1 ^ ((d.wrapping_sub(pd) as i64) >> 63)) as u64;
+            let zz =
+                ((d.wrapping_sub(pd) as i64) << 1 ^ ((d.wrapping_sub(pd) as i64) >> 63)) as u64;
             p[i] = zz;
             pd = d;
             prev = u;
@@ -497,7 +525,6 @@ pub unsafe fn p4nzzdec128v64(inp: *const u8, n: usize, out: *mut u64, start: u64
     (ip as usize) - (inp as usize)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,7 +539,11 @@ mod tests {
     fn fpx32_block_boundaries_round_trip_with_guards() {
         for n in [0, 17, 127, 128, 129, 256] {
             let input: Vec<u32> = (0..n)
-                .map(|i| (i as u32).wrapping_mul(0x9e37_79b9).rotate_left((i % 31) as u32))
+                .map(|i| {
+                    (i as u32)
+                        .wrapping_mul(0x9e37_79b9)
+                        .rotate_left((i % 31) as u32)
+                })
                 .collect();
             let mut compressed = vec![0xa5; 2 + 4096 + 2];
             let len = unsafe { fpxenc32(input.as_ptr(), n, compressed.as_mut_ptr().add(2), 0) };
@@ -520,9 +551,8 @@ mod tests {
             assert_eq!(&compressed[2 + 4096..], &[0xa5; 2]);
 
             let mut output = vec![0xdead_beef; n + 2];
-            let consumed = unsafe {
-                fpxdec32(compressed.as_ptr().add(2), n, output.as_mut_ptr().add(1), 0)
-            };
+            let consumed =
+                unsafe { fpxdec32(compressed.as_ptr().add(2), n, output.as_mut_ptr().add(1), 0) };
             assert_eq!(consumed, len, "cursor mismatch at n={n}");
             assert_eq!(&output[1..1 + n], &input, "round trip failed at n={n}");
             assert_eq!((output[0], output[n + 1]), (0xdead_beef, 0xdead_beef));
@@ -533,7 +563,11 @@ mod tests {
     fn fpx64_block_boundaries_round_trip_with_guards() {
         for n in [0, 17, 127, 128, 129, 256] {
             let input: Vec<u64> = (0..n)
-                .map(|i| (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left((i % 63) as u32))
+                .map(|i| {
+                    (i as u64)
+                        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                        .rotate_left((i % 63) as u32)
+                })
                 .collect();
             let mut compressed = vec![0xa5; 2 + 8192 + 2];
             let len = unsafe { fpxenc64(input.as_ptr(), n, compressed.as_mut_ptr().add(2), 0) };
@@ -541,9 +575,8 @@ mod tests {
             assert_eq!(&compressed[2 + 8192..], &[0xa5; 2]);
 
             let mut output = vec![0xdead_beef_dead_beef; n + 2];
-            let consumed = unsafe {
-                fpxdec64(compressed.as_ptr().add(2), n, output.as_mut_ptr().add(1), 0)
-            };
+            let consumed =
+                unsafe { fpxdec64(compressed.as_ptr().add(2), n, output.as_mut_ptr().add(1), 0) };
             assert_eq!(consumed, len, "cursor mismatch at n={n}");
             assert_eq!(&output[1..1 + n], &input, "round trip failed at n={n}");
             assert_eq!(

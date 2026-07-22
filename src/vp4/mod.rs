@@ -300,8 +300,8 @@ macro_rules! def_bitpack {
 
 def_bitpack!(bitpack8, u8, 8);
 
-/// Pack 16-bit values using SIMD-accelerated bitpacking via the bitpack_ module.
-/// Zero-extends u16→u32 and delegates to `bitpack32` (which uses `bitpacking::BitPacker1x`).
+/// Pack 16-bit values through the native horizontal bitpacking module.
+/// Zero-extends u16→u32 and delegates to `bitpack32`.
 /// Output bytes are identical to the original scalar bitpack16 since only the low b bits (≤16) matter.
 #[inline]
 unsafe fn bitpack16(inp: *const u16, n: u32, out: *mut u8, b: u32) -> *mut u8 {
@@ -331,7 +331,7 @@ unsafe fn bitpack16(inp: *const u16, n: u32, out: *mut u8, b: u32) -> *mut u8 {
 }
 
 /// Pack 32-bit values using the C-format TurboPFor bitpack layout.
-/// Delegates to `crate::bitpack_::bitpack32` (uses `bitpacking::BitPacker1x`, scalar).
+/// Delegates to the native scalar `crate::bitpack_::bitpack32` kernel.
 #[inline]
 unsafe fn bitpack32(inp: *const u32, n: u32, out: *mut u8, b: u32) -> *mut u8 {
     crate::bitpack_::bitpack32(inp, n as usize, out, b)
@@ -355,59 +355,13 @@ unsafe fn bitunpack128v32_block(inp: *const u8, _n: u32, out: *mut u32, b: u32) 
 /// an independent 16-value bit stream; output words are interleaved by lane.
 #[inline(always)]
 unsafe fn bitpack128v16_block(inp: *const u16, _n: u32, out: *mut u8, b: u32) -> *mut u8 {
-    if b == 0 {
-        return out;
-    }
-    debug_assert!(b <= 16);
-    let mut words = [0u16; 128];
-    for item in 0..16usize {
-        let bit = item * b as usize;
-        let word = bit / 16;
-        let shift = bit & 15;
-        for lane in 0..8usize {
-            let value = *inp.add(item * 8 + lane);
-            words[word * 8 + lane] |= value << shift;
-            if shift + b as usize > 16 {
-                words[(word + 1) * 8 + lane] |= value >> (16 - shift);
-            }
-        }
-    }
-    let bytes = 16 * b as usize;
-    for i in 0..bytes / 2 {
-        let value = words[i].to_le_bytes();
-        *out.add(i * 2) = value[0];
-        *out.add(i * 2 + 1) = value[1];
-    }
-    out.add(bytes)
+    crate::bitpack_::bitpack128v16(inp, out, b)
 }
 
 /// Inverse of `bitpack128v16_block`.
 #[inline(always)]
 unsafe fn bitunpack128v16_block(inp: *const u8, _n: u32, out: *mut u16, b: u32) -> *mut u8 {
-    if b == 0 {
-        std::ptr::write_bytes(out, 0, CSIZE);
-        return inp as *mut u8;
-    }
-    debug_assert!(b <= 16);
-    let word_count = 8 * b as usize;
-    let mut words = [0u16; 128];
-    for i in 0..word_count {
-        words[i] = u16::from_le_bytes([*inp.add(i * 2), *inp.add(i * 2 + 1)]);
-    }
-    let mask = if b == 16 { u16::MAX } else { (1u16 << b) - 1 };
-    for item in 0..16usize {
-        let bit = item * b as usize;
-        let word = bit / 16;
-        let shift = bit & 15;
-        for lane in 0..8usize {
-            let mut value = words[word * 8 + lane] >> shift;
-            if shift + b as usize > 16 {
-                value |= words[(word + 1) * 8 + lane] << (16 - shift);
-            }
-            *out.add(item * 8 + lane) = value & mask;
-        }
-    }
-    inp.add(16 * b as usize) as *mut u8
+    crate::bitpack_::bitunpack128v16(inp, out, b) as *mut u8
 }
 
 // 64-bit needs special-case for `b == 64` (shift by 64 is UB in C, wrapping in Rust).
@@ -531,7 +485,7 @@ unsafe fn bitunpack16(inp: *const u8, n: u32, out: *mut u16, b: u32) -> *mut u8 
 }
 
 /// Unpack 32-bit values using the C-format TurboPFor bitpack layout.
-/// Delegates to `crate::bitpack_::bitunpack32` (uses `bitpacking::BitPacker1x`, scalar).
+/// Delegates to the native scalar `crate::bitpack_::bitunpack32` kernel.
 #[inline]
 unsafe fn bitunpack32(inp: *const u8, n: u32, out: *mut u32, b: u32) -> *mut u8 {
     crate::bitpack_::bitunpack32(inp, n as usize, out, b) as *mut u8

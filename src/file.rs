@@ -10,9 +10,9 @@ pub struct OmTrailer_t {
     pub root_size: u64,
 }
 
+use crate::variable::{OmHeaderV1_t, OmHeaderV3_t};
 use core::ffi::c_void;
 use core::mem::size_of;
-use crate::variable::{OmHeaderV1_t, OmHeaderV3_t};
 
 const _: () = assert!(size_of::<OmHeaderV1_t>() == 40);
 const _: () = assert!(size_of::<OmHeaderV3_t>() == 3);
@@ -92,27 +92,37 @@ pub unsafe extern "C" fn om_header_write(dest: *mut c_void) {
     if dest.is_null() {
         return;
     }
-    core::ptr::write_unaligned(dest as *mut OmHeaderV3_t, OmHeaderV3_t {
-        magic_number1: b'O',
-        magic_number2: b'M',
-        version: 3,
-    });
+    core::ptr::write_unaligned(
+        dest as *mut OmHeaderV3_t,
+        OmHeaderV3_t {
+            magic_number1: b'O',
+            magic_number2: b'M',
+            version: 3,
+        },
+    );
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_trailer_write(dest: *mut c_void, trailer_offset: u64, trailer_size: u64) {
+pub unsafe extern "C" fn om_trailer_write(
+    dest: *mut c_void,
+    trailer_offset: u64,
+    trailer_size: u64,
+) {
     if dest.is_null() {
         return;
     }
-    core::ptr::write_unaligned(dest as *mut OmTrailer_t, OmTrailer_t {
-        magic_number1: b'O',
-        magic_number2: b'M',
-        version: 3,
-        reserved: 0,
-        reserved2: 0,
-        root_offset: trailer_offset,
-        root_size: trailer_size,
-    });
+    core::ptr::write_unaligned(
+        dest as *mut OmTrailer_t,
+        OmTrailer_t {
+            magic_number1: b'O',
+            magic_number2: b'M',
+            version: 3,
+            reserved: 0,
+            reserved2: 0,
+            root_offset: trailer_offset,
+            root_size: trailer_size,
+        },
+    );
 }
 #[cfg(test)]
 mod tests {
@@ -125,9 +135,9 @@ mod tests {
     #[test]
     fn test_header_sizes() {
         unsafe {
-            assert_eq!(om_header_size(), 40);       // OmHeaderV1_t
-            assert_eq!(om_header_write_size(), 3);  // OmHeaderV3_t
-            assert_eq!(om_trailer_size(), 24);      // OmTrailer_t
+            assert_eq!(om_header_size(), 40); // OmHeaderV1_t
+            assert_eq!(om_header_write_size(), 3); // OmHeaderV3_t
+            assert_eq!(om_trailer_size(), 24); // OmTrailer_t
         }
     }
 
@@ -165,12 +175,12 @@ mod tests {
     #[test]
     fn test_trailer_write_read_roundtrip() {
         let mut buf = vec![0u8; size_of::<OmTrailer_t>()];
-        let offset_in  = 0x1234_5678_9ABC_DEF0u64;
-        let size_in    = 0x0000_0000_0000_4096u64;
+        let offset_in = 0x1234_5678_9ABC_DEF0u64;
+        let size_in = 0x0000_0000_0000_4096u64;
         unsafe {
             om_trailer_write(buf.as_mut_ptr() as *mut c_void, offset_in, size_in);
             let mut offset_out = 0u64;
-            let mut size_out   = 0u64;
+            let mut size_out = 0u64;
             let ok = om_trailer_read(
                 buf.as_ptr() as *const c_void,
                 &mut offset_out,
@@ -178,7 +188,7 @@ mod tests {
             );
             assert!(ok, "om_trailer_read should return true for valid trailer");
             assert_eq!(offset_out, offset_in);
-            assert_eq!(size_out,   size_in);
+            assert_eq!(size_out, size_in);
         }
     }
 
@@ -186,7 +196,7 @@ mod tests {
     fn test_trailer_read_null() {
         unsafe {
             let mut off = 0u64;
-            let mut sz  = 0u64;
+            let mut sz = 0u64;
             let ok = om_trailer_read(core::ptr::null(), &mut off, &mut sz);
             assert!(!ok);
         }
@@ -196,7 +206,7 @@ mod tests {
     fn test_trailer_read_bad_magic() {
         let buf = vec![0u8; size_of::<OmTrailer_t>()];
         let mut off = 0u64;
-        let mut sz  = 0u64;
+        let mut sz = 0u64;
         unsafe {
             let ok = om_trailer_read(buf.as_ptr() as *const c_void, &mut off, &mut sz);
             assert!(!ok);

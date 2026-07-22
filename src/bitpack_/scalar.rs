@@ -1,13 +1,10 @@
-/// Scalar (portable) bit-packing for TurboPFor.
-///
-/// Only the **horizontal layout** is provided here — used as a fallback for
-/// partial trailing blocks in `bitunpack32`. The vertical 128v layout and
-/// full-block horizontal packing are handled by `bitpacking::BitPacker4x`
-/// and `bitpacking::BitPacker1x` respectively in `mod.rs`.
+//! Scalar (portable) horizontal bit-packing for TurboPFor.
 
 /// Pack 32 elements from `inp` into `NBITS*4` bytes at `out`.
-/// `out` must be writable for at least `NBITS * 4` bytes.
-/// `inp` must be readable for at least 32 * 4 bytes.
+///
+/// # Safety
+/// `out` must be writable for at least `NBITS * 4` bytes and `inp` must be
+/// readable for 32 values.
 #[inline(always)]
 pub unsafe fn pack32<const NBITS: u32>(inp: *const u32, out: *mut u32) {
     if NBITS == 0 {
@@ -28,7 +25,11 @@ pub unsafe fn pack32<const NBITS: u32>(inp: *const u32, out: *mut u32) {
     // Word index: (j * NBITS) / 32.
     // Bit offset within that word: (j * NBITS) % 32.
     // If a value spans two words, the overflow goes to word+1.
-    let mask: u32 = if NBITS == 32 { u32::MAX } else { (1u32 << NBITS) - 1 };
+    let mask: u32 = if NBITS == 32 {
+        u32::MAX
+    } else {
+        (1u32 << NBITS) - 1
+    };
 
     // Zero-initialize output words
     for w in 0..NBITS as usize {
@@ -49,14 +50,17 @@ pub unsafe fn pack32<const NBITS: u32>(inp: *const u32, out: *mut u32) {
         let bits_in_first = 32 - bit_off;
         if NBITS > bits_in_first && word_idx + 1 < NBITS as usize {
             let cur_next = out.add(word_idx + 1).read_unaligned();
-            out.add(word_idx + 1).write_unaligned(cur_next | (val >> bits_in_first));
+            out.add(word_idx + 1)
+                .write_unaligned(cur_next | (val >> bits_in_first));
         }
     }
 }
 
 /// Unpack 32 elements from `NBITS*4` bytes at `inp` into `out`.
-/// `out` must be writable for at least 32 * 4 bytes.
-/// `inp` must be readable for at least `NBITS * 4` bytes.
+///
+/// # Safety
+/// `out` must be writable for 32 values and `inp` must be readable for at
+/// least `NBITS * 4` bytes.
 #[inline(always)]
 pub unsafe fn unpack32<const NBITS: u32>(inp: *const u32, out: *mut u32) {
     if NBITS == 0 {
@@ -118,15 +122,20 @@ pub unsafe fn bitpack32(inp: *const u32, n: usize, out: *mut u8, b: u32) -> *mut
                 // Pack remaining into a temporary, then write only the needed bytes.
                 let mut tmp_in = [0u32; 32];
                 let mut tmp_out = [0u32; 33]; // 33 to avoid bounds issues at NBITS=32
-                core::ptr::copy_nonoverlapping(inp_words.add(full_blocks * 32), tmp_in.as_mut_ptr(), remainder);
+                core::ptr::copy_nonoverlapping(
+                    inp_words.add(full_blocks * 32),
+                    tmp_in.as_mut_ptr(),
+                    remainder,
+                );
                 pack32::<$b>(tmp_in.as_ptr(), tmp_out.as_mut_ptr());
                 // C uses PAD8(n*b) = ceil(n*b/8) bytes — round to byte boundary, not word.
                 let bits_used = remainder * $b as usize;
-                let bytes_needed = (bits_used + 7) / 8;
-                let words_to_write = (bytes_needed + 3) / 4; // full 32-bit words to copy
-                for w in 0..words_to_write {
-                    out_words.add(w).write_unaligned(tmp_out[w]);
-                }
+                let bytes_needed = bits_used.div_ceil(8);
+                core::ptr::copy_nonoverlapping(
+                    tmp_out.as_ptr().cast::<u8>(),
+                    out_words.cast::<u8>(),
+                    bytes_needed,
+                );
                 // Advance by exact byte count (not rounded to word).
                 out_words = (out_words as *mut u8).add(bytes_needed) as *mut u32;
             }
@@ -134,16 +143,16 @@ pub unsafe fn bitpack32(inp: *const u32, n: usize, out: *mut u8, b: u32) -> *mut
     }
 
     match b {
-        0  => { /* nothing written */ }
-        1  => dispatch!(1),
-        2  => dispatch!(2),
-        3  => dispatch!(3),
-        4  => dispatch!(4),
-        5  => dispatch!(5),
-        6  => dispatch!(6),
-        7  => dispatch!(7),
-        8  => dispatch!(8),
-        9  => dispatch!(9),
+        0 => { /* nothing written */ }
+        1 => dispatch!(1),
+        2 => dispatch!(2),
+        3 => dispatch!(3),
+        4 => dispatch!(4),
+        5 => dispatch!(5),
+        6 => dispatch!(6),
+        7 => dispatch!(7),
+        8 => dispatch!(8),
+        9 => dispatch!(9),
         10 => dispatch!(10),
         11 => dispatch!(11),
         12 => dispatch!(12),
@@ -167,7 +176,7 @@ pub unsafe fn bitpack32(inp: *const u32, n: usize, out: *mut u8, b: u32) -> *mut
         30 => dispatch!(30),
         31 => dispatch!(31),
         32 => dispatch!(32),
-        _  => unreachable!("bitpack32: b must be <= 32"),
+        _ => unreachable!("bitpack32: b must be <= 32"),
     }
 
     out_words as *mut u8
@@ -195,33 +204,40 @@ pub unsafe fn bitunpack32(inp: *const u8, n: usize, out: *mut u32, b: u32) -> *c
             if remainder > 0 {
                 let bits_consumed = remainder * $b as usize;
                 // C advances by PAD8(n*b) = ceil(n*b/8) bytes — byte boundary, not word.
-                let bytes_needed = (bits_consumed + 7) / 8;
-                let words_to_read = (bytes_needed + 3) / 4;
+                let bytes_needed = bits_consumed.div_ceil(8);
                 let mut tmp_in = [0u32; 33];
-                for w in 0..words_to_read {
-                    tmp_in[w] = inp_words.add(w).read_unaligned();
-                }
+                core::ptr::copy_nonoverlapping(
+                    inp_words.cast::<u8>(),
+                    tmp_in.as_mut_ptr().cast::<u8>(),
+                    bytes_needed,
+                );
                 let mut tmp_out = [0u32; 32];
                 unpack32::<$b>(tmp_in.as_ptr(), tmp_out.as_mut_ptr());
-                core::ptr::copy_nonoverlapping(tmp_out.as_ptr(), out_words.add(full_blocks * 32), remainder);
+                core::ptr::copy_nonoverlapping(
+                    tmp_out.as_ptr(),
+                    out_words.add(full_blocks * 32),
+                    remainder,
+                );
                 inp_words = (inp_words as *const u8).add(bytes_needed) as *const u32;
             }
         }};
     }
 
     match b {
-        0  => {
-            for j in 0..n { out_words.add(j).write_unaligned(0); }
+        0 => {
+            for j in 0..n {
+                out_words.add(j).write_unaligned(0);
+            }
         }
-        1  => dispatch!(1),
-        2  => dispatch!(2),
-        3  => dispatch!(3),
-        4  => dispatch!(4),
-        5  => dispatch!(5),
-        6  => dispatch!(6),
-        7  => dispatch!(7),
-        8  => dispatch!(8),
-        9  => dispatch!(9),
+        1 => dispatch!(1),
+        2 => dispatch!(2),
+        3 => dispatch!(3),
+        4 => dispatch!(4),
+        5 => dispatch!(5),
+        6 => dispatch!(6),
+        7 => dispatch!(7),
+        8 => dispatch!(8),
+        9 => dispatch!(9),
         10 => dispatch!(10),
         11 => dispatch!(11),
         12 => dispatch!(12),
@@ -245,7 +261,7 @@ pub unsafe fn bitunpack32(inp: *const u8, n: usize, out: *mut u32, b: u32) -> *c
         30 => dispatch!(30),
         31 => dispatch!(31),
         32 => dispatch!(32),
-        _  => unreachable!("bitunpack32: b must be <= 32"),
+        _ => unreachable!("bitunpack32: b must be <= 32"),
     }
 
     inp_words as *const u8
@@ -268,7 +284,9 @@ mod tests {
     /// Round-trip: pack then unpack gives back original values.
     fn roundtrip(b: u32, n: usize) {
         let mask = if b == 32 { u32::MAX } else { (1u32 << b) - 1 };
-        let input: Vec<u32> = (0..n).map(|i| (i as u32).wrapping_mul(0x9e3779b9) & mask).collect();
+        let input: Vec<u32> = (0..n)
+            .map(|i| (i as u32).wrapping_mul(0x9e3779b9) & mask)
+            .collect();
         let buf_bytes = (n * b as usize + 7) / 8 + 64; // generous
         let mut compressed = vec![0u32; (buf_bytes + 3) / 4 + 4];
         let mut recovered = vec![0u32; n + 32];
@@ -276,12 +294,24 @@ mod tests {
         unsafe {
             let end = bitpack32(input.as_ptr(), n, compressed.as_mut_ptr() as *mut u8, b);
             let written = (end as usize) - (compressed.as_ptr() as usize);
-            assert!(written <= buf_bytes, "b={b} n={n}: wrote {written} > {buf_bytes}");
+            assert!(
+                written <= buf_bytes,
+                "b={b} n={n}: wrote {written} > {buf_bytes}"
+            );
 
-            bitunpack32(compressed.as_ptr() as *const u8, n, recovered.as_mut_ptr(), b);
+            bitunpack32(
+                compressed.as_ptr() as *const u8,
+                n,
+                recovered.as_mut_ptr(),
+                b,
+            );
         }
 
-        assert_eq!(&recovered[..n], &input[..], "b={b} n={n}: round-trip mismatch");
+        assert_eq!(
+            &recovered[..n],
+            &input[..],
+            "b={b} n={n}: round-trip mismatch"
+        );
     }
 
     #[test]
@@ -314,11 +344,15 @@ mod tests {
         for b in 1..=32u32 {
             let n = 32usize;
             let mut out = vec![0u32; b as usize + 4];
-            let end = unsafe {
-                bitpack32(vec![0u32; n].as_ptr(), n, out.as_mut_ptr() as *mut u8, b)
-            };
+            let end =
+                unsafe { bitpack32(vec![0u32; n].as_ptr(), n, out.as_mut_ptr() as *mut u8, b) };
             let written = (end as usize) - (out.as_ptr() as usize);
-            assert_eq!(written, b as usize * 4, "b={b}: expected {} bytes, got {written}", b * 4);
+            assert_eq!(
+                written,
+                b as usize * 4,
+                "b={b}: expected {} bytes, got {written}",
+                b * 4
+            );
         }
     }
 
@@ -328,7 +362,9 @@ mod tests {
         // alternating 1,0,1,0,... → should produce 0xAAAAAAAA in the first word
         let input: Vec<u32> = (0..32u32).map(|i| i & 1).collect();
         let mut out = [0u32; 4];
-        unsafe { bitpack32(input.as_ptr(), 32, out.as_mut_ptr() as *mut u8, 1); }
+        unsafe {
+            bitpack32(input.as_ptr(), 32, out.as_mut_ptr() as *mut u8, 1);
+        }
         // bits 0,2,4,...30 are set → 0xAAAAAAAA
         assert_eq!(out[0], 0xAAAAAAAA, "b=1 layout wrong: got {:#010x}", out[0]);
         assert_eq!(out[1], 0);
@@ -342,11 +378,21 @@ mod tests {
         // values: 0,1,2,3, 0,1,2,3, ... (repeating 8 times for 32 values)
         let input: Vec<u32> = (0..32u32).map(|i| i % 4).collect();
         let mut out = [0u32; 8];
-        unsafe { bitpack32(input.as_ptr(), 32, out.as_mut_ptr() as *mut u8, 2); }
+        unsafe {
+            bitpack32(input.as_ptr(), 32, out.as_mut_ptr() as *mut u8, 2);
+        }
         // Each 64-bit pair: 0b11_10_01_00_11_10_01_00_... repeated
         // word0: bits [0..31] = 0<<0 | 1<<2 | 2<<4 | 3<<6 | 0<<8 | 1<<10 | 2<<12 | 3<<14 | ... (8 groups of 4)
         let expected_word: u32 = 0b11_10_01_00_11_10_01_00_11_10_01_00_11_10_01_00u32;
-        assert_eq!(out[0], expected_word, "b=2 layout[0] wrong: {:#034b}", out[0]);
-        assert_eq!(out[1], expected_word, "b=2 layout[1] wrong: {:#034b}", out[1]);
+        assert_eq!(
+            out[0], expected_word,
+            "b=2 layout[0] wrong: {:#034b}",
+            out[0]
+        );
+        assert_eq!(
+            out[1], expected_word,
+            "b=2 layout[1] wrong: {:#034b}",
+            out[1]
+        );
     }
 }

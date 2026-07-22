@@ -12,10 +12,15 @@ pub const VB_OFS3: u32 = VB_OFS2 + (1 << (16 + VB_B3));
 
 #[inline]
 pub fn vblen32(x: u32) -> u32 {
-    if x < VB_OFS1 { 1 }
-    else if x < VB_OFS2 { 2 }
-    else if x < VB_OFS3 { 3 }
-    else { bsr32(x).div_ceil(8) + 1 }
+    if x < VB_OFS1 {
+        1
+    } else if x < VB_OFS2 {
+        2
+    } else if x < VB_OFS3 {
+        3
+    } else {
+        bsr32(x).div_ceil(8) + 1
+    }
 }
 
 /// Encode `n` 16-bit values using TurboVByte's 16-bit wire format.
@@ -33,7 +38,8 @@ pub unsafe fn vbenc16(inp: *const u16, n: u32, out: *mut u8) -> *mut u8 {
     for i in 0..n as usize {
         let x = *inp.add(i) as u32;
         if x < VB_OFS1 {
-            *op = x as u8; op = op.add(1);
+            *op = x as u8;
+            op = op.add(1);
         } else if x < VB_OFS2 {
             stou16(op, bswap16(((VB_OFS1 << 8) + (x - VB_OFS1)) as u16));
             op = op.add(2);
@@ -57,15 +63,25 @@ pub unsafe fn vbenc16(inp: *const u16, n: u32, out: *mut u8) -> *mut u8 {
 
 #[inline]
 pub fn vblen64(x: u64) -> u32 {
-    if x < (1 << 7) { 1 }
-    else if x < (1 << 14) { 2 }
-    else if x < (1 << 21) { 3 }
-    else if x < (1 << 28) { 4 }
-    else if x < (1u64 << 35) { 5 }
-    else if x < (1u64 << 42) { 6 }
-    else if x < (1u64 << 49) { 7 }
-    else if x < (1u64 << 56) { 8 }
-    else { 9 }
+    if x < (1 << 7) {
+        1
+    } else if x < (1 << 14) {
+        2
+    } else if x < (1 << 21) {
+        3
+    } else if x < (1 << 28) {
+        4
+    } else if x < (1u64 << 35) {
+        5
+    } else if x < (1u64 << 42) {
+        6
+    } else if x < (1u64 << 49) {
+        7
+    } else if x < (1u64 << 56) {
+        8
+    } else {
+        9
+    }
 }
 
 pub unsafe fn vbenc32(inp: *const u32, n: u32, out: *mut u8) -> *mut u8 {
@@ -73,7 +89,8 @@ pub unsafe fn vbenc32(inp: *const u32, n: u32, out: *mut u8) -> *mut u8 {
     for i in 0..n as usize {
         let x = *inp.add(i);
         if x < VB_OFS1 {
-            *op = x as u8; op = op.add(1);
+            *op = x as u8;
+            op = op.add(1);
         } else if x < VB_OFS2 {
             stou16(op, bswap16((VB_OFS1 << 8 | (x - VB_OFS1)) as u16));
             op = op.add(2);
@@ -103,7 +120,8 @@ pub unsafe fn vbenc64(inp: *const u64, n: u32, out: *mut u8) -> *mut u8 {
     for i in 0..n as usize {
         let x = *inp.add(i);
         if x < (1 << 7) as u64 {
-            *op = x as u8; op = op.add(1);
+            *op = x as u8;
+            op = op.add(1);
         } else if x < (1 << 14) as u64 {
             stou16(op, bswap16((x | 0x8000) as u16));
             op = op.add(2);
@@ -163,7 +181,9 @@ pub unsafe fn vbdec64(inp: *const u8, n: u32, out: *mut u64) -> *mut u8 {
 /// and the input and output regions must not overlap.
 #[inline]
 pub unsafe fn vbdec16_simple(inp: *const u8, n: u32, out: *mut u16) -> *mut u8 {
-    if n == 0 { return inp.cast_mut(); }
+    if n == 0 {
+        return inp.cast_mut();
+    }
 
     if *inp == (VB_MAX + 1) as u8 {
         let raw_len = n as usize * core::mem::size_of::<u16>();
@@ -178,8 +198,8 @@ pub unsafe fn vbdec16_simple(inp: *const u8, n: u32, out: *mut u16) -> *mut u8 {
             ip = ip.add(1);
             b0
         } else if b0 < VB_BA2 {
-            let value = ((b0 << 8) + *ip.add(1) as u32)
-                .wrapping_add(VB_OFS1.wrapping_sub(VB_OFS1 << 8));
+            let value =
+                ((b0 << 8) + *ip.add(1) as u32).wrapping_add(VB_OFS1.wrapping_sub(VB_OFS1 << 8));
             ip = ip.add(2);
             value
         } else {
@@ -317,15 +337,23 @@ mod tests {
     fn test_vb16_wire_boundaries_and_cursor() {
         let data = [0, 176, 177, 16_560, 16_561, u16::MAX];
         let encoded = encode16_with_canaries(&data);
-        assert_eq!(encoded, [
-            0x00, 0xb0, 0xb1, 0x00, 0xf0, 0xff, 0xf1, 0x00, 0x00, 0xf1, 0x4e, 0xbf,
-        ]);
+        assert_eq!(
+            encoded,
+            [0x00, 0xb0, 0xb1, 0x00, 0xf0, 0xff, 0xf1, 0x00, 0x00, 0xf1, 0x4e, 0xbf,]
+        );
 
         let mut decoded = [0xdead_u16; 8];
         let end = unsafe {
-            vbdec16_simple(encoded.as_ptr(), data.len() as u32, decoded.as_mut_ptr().add(1))
+            vbdec16_simple(
+                encoded.as_ptr(),
+                data.len() as u32,
+                decoded.as_mut_ptr().add(1),
+            )
         };
-        assert_eq!(unsafe { end.offset_from(encoded.as_ptr()) as usize }, encoded.len());
+        assert_eq!(
+            unsafe { end.offset_from(encoded.as_ptr()) as usize },
+            encoded.len()
+        );
         assert_eq!(&decoded[1..1 + data.len()], &data);
         assert_eq!((decoded[0], decoded[7]), (0xdead, 0xdead));
     }
@@ -342,9 +370,16 @@ mod tests {
 
         let mut decoded = [0xbeef_u16; 10];
         let end = unsafe {
-            vbdec16_simple(encoded.as_ptr(), data.len() as u32, decoded.as_mut_ptr().add(1))
+            vbdec16_simple(
+                encoded.as_ptr(),
+                data.len() as u32,
+                decoded.as_mut_ptr().add(1),
+            )
         };
-        assert_eq!(unsafe { end.offset_from(encoded.as_ptr()) as usize }, encoded.len());
+        assert_eq!(
+            unsafe { end.offset_from(encoded.as_ptr()) as usize },
+            encoded.len()
+        );
         assert_eq!(&decoded[1..9], &data);
         assert_eq!((decoded[0], decoded[9]), (0xbeef, 0xbeef));
     }
@@ -416,8 +451,10 @@ mod tests {
         let mut buf = vec![0u8; 256];
         let end = unsafe { vbenc32(data.as_ptr(), data.len() as u32, buf.as_mut_ptr()) };
         let written = unsafe { end.offset_from(buf.as_ptr()) } as u32;
-        assert_eq!(written, expected_len,
-            "vbenc32 wrote {written} bytes but vblen sum was {expected_len}");
+        assert_eq!(
+            written, expected_len,
+            "vbenc32 wrote {written} bytes but vblen sum was {expected_len}"
+        );
     }
 
     #[test]
@@ -427,8 +464,10 @@ mod tests {
         let mut buf = vec![0u8; 256];
         let end = unsafe { vbenc64(data.as_ptr(), data.len() as u32, buf.as_mut_ptr()) };
         let written = unsafe { end.offset_from(buf.as_ptr()) } as u32;
-        assert_eq!(written, expected_len,
-            "vbenc64 wrote {written} bytes but vblen sum was {expected_len}");
+        assert_eq!(
+            written, expected_len,
+            "vbenc64 wrote {written} bytes but vblen sum was {expected_len}"
+        );
     }
 
     #[test]

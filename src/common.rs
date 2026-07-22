@@ -113,7 +113,9 @@ pub unsafe extern "C" fn om_error_string(error: OmError_t) -> *const i8 {
         OmError_t::ERROR_OK => c"OK".as_ptr(),
         OmError_t::ERROR_INVALID_COMPRESSION_TYPE => c"Invalid compression type".as_ptr(),
         OmError_t::ERROR_INVALID_DATA_TYPE => c"Invalid data type".as_ptr(),
-        OmError_t::ERROR_OUT_OF_BOUND_READ => c"Corrupted data with potential out-of-bound read".as_ptr(),
+        OmError_t::ERROR_OUT_OF_BOUND_READ => {
+            c"Corrupted data with potential out-of-bound read".as_ptr()
+        }
         OmError_t::ERROR_NOT_AN_OM_FILE => c"Not a OM file".as_ptr(),
         OmError_t::ERROR_DEFLATED_SIZE_MISMATCH => c"Decompressed size mismatch".as_ptr(),
         OmError_t::ERROR_INVALID_DIMENSIONS => c"Invalid dimensions".as_ptr(),
@@ -129,18 +131,26 @@ pub unsafe extern "C" fn om_error_string(error: OmError_t) -> *const i8 {
 fn data_type_to_bytes(dt: OmDataType_t) -> u8 {
     match dt {
         OmDataType_t::DATA_TYPE_NONE => 0,
-        OmDataType_t::DATA_TYPE_INT8 | OmDataType_t::DATA_TYPE_UINT8 |
-        OmDataType_t::DATA_TYPE_INT8_ARRAY | OmDataType_t::DATA_TYPE_UINT8_ARRAY => 1,
-        OmDataType_t::DATA_TYPE_INT16 | OmDataType_t::DATA_TYPE_UINT16 |
-        OmDataType_t::DATA_TYPE_INT16_ARRAY | OmDataType_t::DATA_TYPE_UINT16_ARRAY => 2,
-        OmDataType_t::DATA_TYPE_INT32 | OmDataType_t::DATA_TYPE_UINT32 |
-        OmDataType_t::DATA_TYPE_FLOAT |
-        OmDataType_t::DATA_TYPE_INT32_ARRAY | OmDataType_t::DATA_TYPE_UINT32_ARRAY |
-        OmDataType_t::DATA_TYPE_FLOAT_ARRAY => 4,
-        OmDataType_t::DATA_TYPE_INT64 | OmDataType_t::DATA_TYPE_UINT64 |
-        OmDataType_t::DATA_TYPE_DOUBLE |
-        OmDataType_t::DATA_TYPE_INT64_ARRAY | OmDataType_t::DATA_TYPE_UINT64_ARRAY |
-        OmDataType_t::DATA_TYPE_DOUBLE_ARRAY => 8,
+        OmDataType_t::DATA_TYPE_INT8
+        | OmDataType_t::DATA_TYPE_UINT8
+        | OmDataType_t::DATA_TYPE_INT8_ARRAY
+        | OmDataType_t::DATA_TYPE_UINT8_ARRAY => 1,
+        OmDataType_t::DATA_TYPE_INT16
+        | OmDataType_t::DATA_TYPE_UINT16
+        | OmDataType_t::DATA_TYPE_INT16_ARRAY
+        | OmDataType_t::DATA_TYPE_UINT16_ARRAY => 2,
+        OmDataType_t::DATA_TYPE_INT32
+        | OmDataType_t::DATA_TYPE_UINT32
+        | OmDataType_t::DATA_TYPE_FLOAT
+        | OmDataType_t::DATA_TYPE_INT32_ARRAY
+        | OmDataType_t::DATA_TYPE_UINT32_ARRAY
+        | OmDataType_t::DATA_TYPE_FLOAT_ARRAY => 4,
+        OmDataType_t::DATA_TYPE_INT64
+        | OmDataType_t::DATA_TYPE_UINT64
+        | OmDataType_t::DATA_TYPE_DOUBLE
+        | OmDataType_t::DATA_TYPE_INT64_ARRAY
+        | OmDataType_t::DATA_TYPE_UINT64_ARRAY
+        | OmDataType_t::DATA_TYPE_DOUBLE_ARRAY => 8,
         OmDataType_t::DATA_TYPE_STRING | OmDataType_t::DATA_TYPE_STRING_ARRAY => 0,
     }
 }
@@ -161,32 +171,41 @@ pub fn om_get_bytes_per_element_compressed(
     error: &mut OmError_t,
 ) -> u8 {
     match compression {
-        OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16 |
-        OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16_LOGARITHMIC => {
-        match data_type {
+        OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16
+        | OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16_LOGARITHMIC => match data_type {
             OmDataType_t::DATA_TYPE_FLOAT | OmDataType_t::DATA_TYPE_FLOAT_ARRAY => 2,
-            _ => { *error = OmError_t::ERROR_INVALID_DATA_TYPE; 0 }
-        }
-    }
-    OmCompression_t::COMPRESSION_PFOR_DELTA2D => {
-        match data_type {
-            OmDataType_t::DATA_TYPE_FLOAT | OmDataType_t::DATA_TYPE_FLOAT_ARRAY |
-            OmDataType_t::DATA_TYPE_INT32 | OmDataType_t::DATA_TYPE_UINT32 |
-            OmDataType_t::DATA_TYPE_INT32_ARRAY | OmDataType_t::DATA_TYPE_UINT32_ARRAY => 4,
-            OmDataType_t::DATA_TYPE_DOUBLE | OmDataType_t::DATA_TYPE_DOUBLE_ARRAY |
-            OmDataType_t::DATA_TYPE_INT64 | OmDataType_t::DATA_TYPE_UINT64 |
-            OmDataType_t::DATA_TYPE_INT64_ARRAY | OmDataType_t::DATA_TYPE_UINT64_ARRAY => 8,
-            _ => { *error = OmError_t::ERROR_INVALID_DATA_TYPE; 0 }
-        }
-    }
-    OmCompression_t::COMPRESSION_FPX_XOR2D => {
-        match data_type {
+            _ => {
+                *error = OmError_t::ERROR_INVALID_DATA_TYPE;
+                0
+            }
+        },
+        OmCompression_t::COMPRESSION_PFOR_DELTA2D => match data_type {
+            OmDataType_t::DATA_TYPE_FLOAT
+            | OmDataType_t::DATA_TYPE_FLOAT_ARRAY
+            | OmDataType_t::DATA_TYPE_INT32
+            | OmDataType_t::DATA_TYPE_UINT32
+            | OmDataType_t::DATA_TYPE_INT32_ARRAY
+            | OmDataType_t::DATA_TYPE_UINT32_ARRAY => 4,
+            OmDataType_t::DATA_TYPE_DOUBLE
+            | OmDataType_t::DATA_TYPE_DOUBLE_ARRAY
+            | OmDataType_t::DATA_TYPE_INT64
+            | OmDataType_t::DATA_TYPE_UINT64
+            | OmDataType_t::DATA_TYPE_INT64_ARRAY
+            | OmDataType_t::DATA_TYPE_UINT64_ARRAY => 8,
+            _ => {
+                *error = OmError_t::ERROR_INVALID_DATA_TYPE;
+                0
+            }
+        },
+        OmCompression_t::COMPRESSION_FPX_XOR2D => match data_type {
             OmDataType_t::DATA_TYPE_FLOAT | OmDataType_t::DATA_TYPE_FLOAT_ARRAY => 4,
             OmDataType_t::DATA_TYPE_DOUBLE | OmDataType_t::DATA_TYPE_DOUBLE_ARRAY => 8,
-            _ => { *error = OmError_t::ERROR_INVALID_DATA_TYPE; 0 }
-        }
-    }
-    OmCompression_t::COMPRESSION_NONE => om_get_bytes_per_element(data_type, error),
+            _ => {
+                *error = OmError_t::ERROR_INVALID_DATA_TYPE;
+                0
+            }
+        },
+        OmCompression_t::COMPRESSION_NONE => om_get_bytes_per_element(data_type, error),
     }
 }
 
@@ -248,11 +267,7 @@ pub fn om_common_copy_double_to_int64(
 }
 
 #[inline(always)]
-pub fn om_common_copy_float_to_int16_log10(
-    src: &[f32],
-    dst: &mut [i16],
-    scale_factor: f32,
-) {
+pub fn om_common_copy_float_to_int16_log10(src: &[f32], dst: &mut [i16], scale_factor: f32) {
     for (s, d) in src.iter().zip(dst.iter_mut()) {
         let val = *s;
         *d = if val.is_nan() {
@@ -317,11 +332,7 @@ pub fn om_common_copy_int64_to_double(
 }
 
 #[inline(always)]
-pub fn om_common_copy_int16_to_float_log10(
-    src: &[i16],
-    dst: &mut [f32],
-    scale_factor: f32,
-) {
+pub fn om_common_copy_int16_to_float_log10(src: &[i16], dst: &mut [f32], scale_factor: f32) {
     for (s, d) in src.iter().zip(dst.iter_mut()) {
         let val = *s;
         *d = if val == i16::MAX {
@@ -359,12 +370,20 @@ pub fn divide_round_up(dividend: u64, divisor: u64) -> u64 {
 
 #[inline]
 pub fn om_min(a: u64, b: u64) -> u64 {
-    if a < b { a } else { b }
+    if a < b {
+        a
+    } else {
+        b
+    }
 }
 
 #[inline]
 pub fn om_max(a: u64, b: u64) -> u64 {
-    if a > b { a } else { b }
+    if a > b {
+        a
+    } else {
+        b
+    }
 }
 
 #[cfg(test)]
@@ -377,13 +396,19 @@ mod tests {
             assert_eq!(OmDataType_t::try_from(raw).unwrap() as u8, raw);
         }
         for raw in 23..=u8::MAX {
-            assert!(OmDataType_t::try_from(raw).is_err(), "accepted data type {raw}");
+            assert!(
+                OmDataType_t::try_from(raw).is_err(),
+                "accepted data type {raw}"
+            );
         }
         for raw in 0..=4 {
             assert_eq!(OmCompression_t::try_from(raw).unwrap() as u8, raw);
         }
         for raw in 5..=u8::MAX {
-            assert!(OmCompression_t::try_from(raw).is_err(), "accepted compression {raw}");
+            assert!(
+                OmCompression_t::try_from(raw).is_err(),
+                "accepted compression {raw}"
+            );
         }
     }
     use core::slice;
@@ -479,12 +504,12 @@ mod tests {
 
     #[test]
     fn test_copy_primitives() {
-        let src8: Vec<u8>  = (0..8).collect();
+        let src8: Vec<u8> = (0..8).collect();
         let src16: Vec<u16> = (0..8).map(|i| i * 100).collect();
         let src32: Vec<u32> = (0..8).map(|i| i * 100_000).collect();
         let src64: Vec<u64> = (0..8).map(|i| i as u64 * 1_000_000_000).collect();
 
-        let mut dst8  = vec![0u8; 8];
+        let mut dst8 = vec![0u8; 8];
         let mut dst16 = vec![0u16; 8];
         let mut dst32 = vec![0u32; 8];
         let mut dst64 = vec![0u64; 8];
@@ -502,7 +527,7 @@ mod tests {
             unsafe { slice::from_raw_parts(src64.as_ptr() as *const u8, src64.len() * 8) },
             unsafe { slice::from_raw_parts_mut(dst64.as_mut_ptr() as *mut u8, dst64.len() * 8) },
         );
-        assert_eq!(src8,  dst8);
+        assert_eq!(src8, dst8);
         assert_eq!(src16, dst16);
         assert_eq!(src32, dst32);
         assert_eq!(src64, dst64);
