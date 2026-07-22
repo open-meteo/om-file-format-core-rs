@@ -210,22 +210,62 @@ pub fn om_get_bytes_per_element_compressed(
 }
 
 #[inline(always)]
-pub fn om_common_copy_float_to_int16(
-    src: &[f32],
-    dst: &mut [i16],
-    scale_factor: f32,
-    add_offset: f32,
-) {
+fn copy_float_to_int16_scalar(src: &[f32], dst: &mut [i16], scale_factor: f32, add_offset: f32) {
     for (s, d) in src.iter().zip(dst.iter_mut()) {
         let val = *s;
         *d = if val.is_nan() {
             i16::MAX
         } else {
             let s = (val + add_offset) * scale_factor;
-            let clamped = s.clamp(i16::MIN as f32, i16::MAX as f32);
-            clamped.round() as i16
+            if s.is_nan() {
+                0
+            } else {
+                let clamped = s.clamp(i16::MIN as f32, i16::MAX as f32);
+                // The explicit clamp proves the rounded value is representable.
+                // Avoid Rust's saturating float-to-int cast, which LLVM currently
+                // scalarizes instead of lowering to packed conversion instructions.
+                unsafe { clamped.round().to_int_unchecked::<i32>() as i16 }
+            }
         };
     }
+}
+
+#[inline(always)]
+fn copy_float_to_int32_scalar(src: &[f32], dst: &mut [i32], scale_factor: f32, add_offset: f32) {
+    for (s, d) in src.iter().zip(dst.iter_mut()) {
+        let val = *s;
+        *d = if val.is_nan() {
+            i32::MAX
+        } else {
+            let s = (val + add_offset) * scale_factor;
+            let rounded = s.round();
+            if rounded.is_nan() {
+                0
+            } else {
+                let positive_overflow = rounded >= 2_147_483_648.0;
+                let clamped = rounded.clamp(i32::MIN as f32, 2_147_483_520.0);
+                // The clamp proves the value is finite and within the range
+                // representable by i32. Keeping the overflow selection separate
+                // lets LLVM use a packed float-to-int conversion.
+                let converted = unsafe { clamped.to_int_unchecked::<i32>() };
+                if positive_overflow {
+                    i32::MAX
+                } else {
+                    converted
+                }
+            }
+        };
+    }
+}
+
+#[inline(always)]
+pub fn om_common_copy_float_to_int16(
+    src: &[f32],
+    dst: &mut [i16],
+    scale_factor: f32,
+    add_offset: f32,
+) {
+    copy_float_to_int16_scalar(src, dst, scale_factor, add_offset);
 }
 
 #[inline(always)]
@@ -235,16 +275,7 @@ pub fn om_common_copy_float_to_int32(
     scale_factor: f32,
     add_offset: f32,
 ) {
-    for (s, d) in src.iter().zip(dst.iter_mut()) {
-        let val = *s;
-        *d = if val.is_nan() {
-            i32::MAX
-        } else {
-            let s = (val + add_offset) * scale_factor;
-            let clamped = s.clamp(i32::MIN as f32, i32::MAX as f32);
-            clamped.round() as i32
-        };
-    }
+    copy_float_to_int32_scalar(src, dst, scale_factor, add_offset);
 }
 
 #[inline(always)]
@@ -482,6 +513,36 @@ mod tests {
         for (a, b) in src.iter().zip(out.iter()) {
             assert!((a - b).abs() < 0.1, "roundtrip mismatch: {a} vs {b}");
         }
+    }
+
+    #[test]
+    fn test_float_to_int_conversions_preserve_defined_edges() {
+        let src = [
+            f32::NAN,
+            f32::NEG_INFINITY,
+            -2.5,
+            -0.5,
+            0.5,
+            2.5,
+            f32::INFINITY,
+        ];
+
+        let mut dst16 = [0; 7];
+        om_common_copy_float_to_int16(&src, &mut dst16, 1.0, 0.0);
+        assert_eq!(dst16, [i16::MAX, i16::MIN, -3, -1, 1, 3, i16::MAX]);
+
+        let mut dst32 = [0; 7];
+        om_common_copy_float_to_int32(&src, &mut dst32, 1.0, 0.0);
+        assert_eq!(dst32, [i32::MAX, i32::MIN, -3, -1, 1, 3, i32::MAX]);
+
+        let bounds = [i32::MIN as f32, 2_147_483_520.0, 2_147_483_648.0];
+        let mut converted = [0; 3];
+        om_common_copy_float_to_int32(&bounds, &mut converted, 1.0, 0.0);
+        assert_eq!(converted, [i32::MIN, 2_147_483_520, i32::MAX]);
+
+        let mut invalid_scale = [1; 1];
+        om_common_copy_float_to_int32(&[1.0], &mut invalid_scale, f32::NAN, 0.0);
+        assert_eq!(invalid_scale, [0]);
     }
 
     // --- copy_double_to_int64 / copy_int64_to_double round-trip ---
