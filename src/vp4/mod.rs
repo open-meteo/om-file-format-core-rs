@@ -206,7 +206,7 @@ unsafe fn merge_exceptions_ssse3_u32(
 unsafe fn prefetch_input<T>(ip: *const T) {
     #[cfg(target_arch = "x86_64")]
     core::arch::x86_64::_mm_prefetch(
-        ip.add(crate::conf::PREFETCH_DISTANCE) as *const i8,
+        ip.wrapping_add(crate::conf::PREFETCH_DISTANCE) as *const i8,
         core::arch::x86_64::_MM_HINT_T0,
     );
 }
@@ -1491,6 +1491,7 @@ def_p4denc_block!(p4zenc8,   u8,  bitzenc8,    p4enc8,  0);
 def_p4denc_block!(p4zenc16,  u16, bitzenc16,   p4enc16, 0);
 def_p4denc_block!(p4zenc32,  u32, bitzenc32,   p4enc32, 0);
 def_p4denc_block!(p4zenc64,  u64, bitzenc64,   p4enc64, 0);
+def_p4denc_block!(p4denc128v32, u32, bitdienc32, p4enc128v32_inner, 0);
 
 def_p4ddec_block!(p4ddec8,   u8,  bitddec8,   p4dec8);
 def_p4ddec_block!(p4ddec16,  u16, bitddec16,  p4dec16);
@@ -1504,6 +1505,7 @@ def_p4ddec_block!(p4zdec8,   u8,  bitzdec8,   p4dec8);
 def_p4ddec_block!(p4zdec16,  u16, bitzdec16,  p4dec16);
 def_p4ddec_block!(p4zdec32,  u32, bitzdec32,  p4dec32);
 def_p4ddec_block!(p4zdec64,  u64, bitzdec64,  p4dec64);
+def_p4ddec_block!(p4ddec128v32, u32, bitddec32, p4dec128v32_inner);
 
 // High-level p4ndenc / p4nddec: stores start via vbxput, then processes blocks.
 

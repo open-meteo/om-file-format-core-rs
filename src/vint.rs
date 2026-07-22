@@ -146,12 +146,14 @@ pub unsafe fn vbenc64(inp: *const u64, n: u32, out: *mut u8) -> *mut u8 {
     }
 }
 
-pub unsafe fn vbdec32(_inp: *const u8, _n: u32, _out: *mut u32) -> *mut u8 {
-    unimplemented!("vbdec32")
+#[inline]
+pub unsafe fn vbdec32(inp: *const u8, n: u32, out: *mut u32) -> *mut u8 {
+    vbdec32_simple(inp, n, out)
 }
 
-pub unsafe fn vbdec64(_inp: *const u8, _n: u32, _out: *mut u64) -> *mut u8 {
-    unimplemented!("vbdec64")
+#[inline]
+pub unsafe fn vbdec64(inp: *const u8, n: u32, out: *mut u64) -> *mut u8 {
+    vbdec64_simple(inp, n, out)
 }
 
 /// Decode `n` values encoded by [`vbenc16`].
@@ -358,7 +360,7 @@ mod tests {
         assert_eq!((encoded[0], encoded[6]), (0xa5, 0xa5));
 
         let mut decoded = [0xbeef_u32; 3];
-        let end = unsafe { vbdec32_simple(encoded.as_ptr().add(1), 1, decoded.as_mut_ptr().add(1)) };
+        let end = unsafe { vbdec32(encoded.as_ptr().add(1), 1, decoded.as_mut_ptr().add(1)) };
         assert_eq!(unsafe { end.offset_from(encoded.as_ptr().add(1)) }, 5);
         assert_eq!(decoded, [0xbeef, u32::MAX, 0xbeef]);
     }
@@ -374,7 +376,7 @@ mod tests {
         assert_eq!((encoded[0], encoded[10]), (0xa5, 0xa5));
 
         let mut decoded = [0xbeef_u64; 3];
-        let end = unsafe { vbdec64_simple(encoded.as_ptr().add(1), 1, decoded.as_mut_ptr().add(1)) };
+        let end = unsafe { vbdec64(encoded.as_ptr().add(1), 1, decoded.as_mut_ptr().add(1)) };
         assert_eq!(unsafe { end.offset_from(encoded.as_ptr().add(1)) }, 9);
         assert_eq!(decoded, [0xbeef, u64::MAX, 0xbeef]);
     }
