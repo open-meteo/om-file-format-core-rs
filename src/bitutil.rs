@@ -76,7 +76,9 @@ pub fn bit64(inp: *const u64, n: u32, px: *mut u64) -> u32 {
         let v = unsafe { *inp.add(i) };
         m |= v;
     }
-    unsafe { *px = m; }
+    unsafe {
+        *px = m;
+    }
     bsr64(m)
 }
 
@@ -107,7 +109,9 @@ pub fn bitd64(inp: *const u64, n: u32, px: *mut u64, start: u64) -> u32 {
 }
 
 pub fn bitddec32(p: *mut u32, n: u32, start: u32) {
-    if n == 0 { return; }
+    if n == 0 {
+        return;
+    }
     let mut prev = start;
     for i in 0..n as usize {
         let v = unsafe { *p.add(i) };
@@ -118,7 +122,9 @@ pub fn bitddec32(p: *mut u32, n: u32, start: u32) {
 }
 
 pub fn bitddec64(p: *mut u64, n: u32, start: u64) {
-    if n == 0 { return; }
+    if n == 0 {
+        return;
+    }
     let mut prev = start;
     for i in 0..n as usize {
         let v = unsafe { *p.add(i) };
@@ -151,7 +157,9 @@ pub fn bitxenc64(inp: *const u64, n: u32, out: *mut u64, start: u64) -> u32 {
 }
 
 pub fn bitxdec32(p: *mut u32, n: u32, start: u32) {
-    if n == 0 { return; }
+    if n == 0 {
+        return;
+    }
     let mut prev = start;
     for i in 0..n as usize {
         let v = unsafe { *p.add(i) };
@@ -162,7 +170,9 @@ pub fn bitxdec32(p: *mut u32, n: u32, start: u32) {
 }
 
 pub fn bitxdec64(p: *mut u64, n: u32, start: u64) {
-    if n == 0 { return; }
+    if n == 0 {
+        return;
+    }
     let mut prev = start;
     for i in 0..n as usize {
         let v = unsafe { *p.add(i) };
@@ -344,7 +354,15 @@ mod tests {
 
     #[test]
     fn test_zigzag64() {
-        for v in [0i64, 1, -1, 1_000_000_000, -1_000_000_000, i64::MAX, i64::MIN] {
+        for v in [
+            0i64,
+            1,
+            -1,
+            1_000_000_000,
+            -1_000_000_000,
+            i64::MAX,
+            i64::MIN,
+        ] {
             assert_eq!(zigzagdec64(zigzagenc64(v)), v, "zigzag64 failed for {v}");
         }
     }
@@ -352,11 +370,11 @@ mod tests {
     // zigzag encoding: non-negative x -> 2x, negative x -> 2|x|-1
     #[test]
     fn test_zigzag32_encoding() {
-        assert_eq!(zigzagenc32(0),  0);
+        assert_eq!(zigzagenc32(0), 0);
         assert_eq!(zigzagenc32(-1), 1);
-        assert_eq!(zigzagenc32(1),  2);
+        assert_eq!(zigzagenc32(1), 2);
         assert_eq!(zigzagenc32(-2), 3);
-        assert_eq!(zigzagenc32(2),  4);
+        assert_eq!(zigzagenc32(2), 4);
     }
 
     // --- XOR delta encode/decode round-trips ---

@@ -52,8 +52,8 @@ macro_rules! bench_bitwidth {
     };
 }
 
-bench_bitwidth!(bench_b1,  1);
-bench_bitwidth!(bench_b4,  4);
-bench_bitwidth!(bench_b8,  8);
+bench_bitwidth!(bench_b1, 1);
+bench_bitwidth!(bench_b4, 4);
+bench_bitwidth!(bench_b8, 8);
 bench_bitwidth!(bench_b16, 16);
 bench_bitwidth!(bench_b24, 24);
