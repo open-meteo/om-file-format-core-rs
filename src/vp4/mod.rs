@@ -376,6 +376,28 @@ unsafe fn bitpack64(inp: *const u64, n: u32, out: *mut u8, b: u32) -> *mut u8 {
     op
 }
 
+/// Match C's `bitpack128v64`: widths through 32 use the vertical four-lane
+/// layout, while wider values retain the horizontal 64-bit layout.
+#[inline(always)]
+unsafe fn bitpack128v64_block(inp: *const u64, n: u32, out: *mut u8, b: u32) -> *mut u8 {
+    if b > 32 {
+        return bitpack64(inp, n, out, b);
+    }
+
+    debug_assert_eq!(n, CSIZE as u32);
+    let mut narrowed = AlignedBufUninit::<u32, { CSIZE + 32 }>::new();
+    // C's SSE2 `IP32` macro combines two adjacent 128-bit u64 loads into
+    // `[v2, v3, v0, v1]`. Preserve that lane order before using the shared
+    // u32 vertical backend.
+    for i in (0..CSIZE).step_by(4) {
+        narrowed.write(i, *inp.add(i + 2) as u32);
+        narrowed.write(i + 1, *inp.add(i + 3) as u32);
+        narrowed.write(i + 2, *inp.add(i) as u32);
+        narrowed.write(i + 3, *inp.add(i + 1) as u32);
+    }
+    bitpack128v32_block(narrowed.as_ptr(), n, out, b)
+}
+
 // Unpack `n` values of `b` bits each from `inp` into `out`.
 // Returns a pointer past the last consumed byte.
 
@@ -485,6 +507,26 @@ unsafe fn bitunpack64(inp: *const u8, n: u32, out: *mut u64, b: u32) -> *mut u8 
         }
     }
     inp.add(((n * b + 7) / 8) as usize) as *mut u8
+}
+
+/// Match C's `bitunpack128v64`, widening the vertical 32-bit lanes for base
+/// widths through 32 and retaining horizontal unpacking for wider bases.
+#[inline(always)]
+unsafe fn bitunpack128v64_block(inp: *const u8, n: u32, out: *mut u64, b: u32) -> *mut u8 {
+    if b > 32 {
+        return bitunpack64(inp, n, out, b);
+    }
+
+    debug_assert_eq!(n, CSIZE as u32);
+    let mut narrowed = AlignedBufUninit::<u32, { CSIZE + 32 }>::new();
+    let ip = bitunpack128v32_block(inp, n, narrowed.as_mut_ptr(), b);
+    for i in (0..CSIZE).step_by(4) {
+        *out.add(i) = narrowed.read(i + 2) as u64;
+        *out.add(i + 1) = narrowed.read(i + 3) as u64;
+        *out.add(i + 2) = narrowed.read(i) as u64;
+        *out.add(i + 3) = narrowed.read(i + 1) as u64;
+    }
+    ip
 }
 
 // ─── Variable-byte helpers (vbxput / vbxget) ──────────────────────────────
@@ -982,9 +1024,11 @@ macro_rules! def_p4enc {
         $name:ident,
         $T:ty,
         $USIZE:expr,
-        $bitpack:ident,
+        $base_bitpack:ident,
+        $exception_bitpack:ident,
         $vbenc:ident
     ) => {
+        #[inline(always)]
         unsafe fn $name(
             inp: *const $T,
             n: u32,
@@ -1005,7 +1049,7 @@ macro_rules! def_p4enc {
 
             // Pure bitpack (no exceptions).
             if bx == 0 {
-                return $bitpack(inp, n, out, b);
+                return $base_bitpack(inp, n, out, b);
             }
 
             let msk: $T = if b >= $USIZE as u32 {
@@ -1043,9 +1087,9 @@ macro_rules! def_p4enc {
                 }
                 let out = out.add(bm_len);
                 // Write exceptions at bx bits.
-                let out = $bitpack(xin.as_ptr(), xn, out, bx);
+                let out = $exception_bitpack(xin.as_ptr(), xn, out, bx);
                 // Write base values at b bits.
-                $bitpack(_in.as_ptr(), n, out, b)
+                $base_bitpack(_in.as_ptr(), n, out, b)
             } else {
                 // VB exceptions path (bx == USIZE+1).
                 let mut _in  = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
@@ -1069,7 +1113,7 @@ macro_rules! def_p4enc {
                 *out = xn as u8;
                 let out = out.add(1);
                 // Write base values at b bits.
-                let out = $bitpack(_in.as_ptr(), n, out, b);
+                let out = $base_bitpack(_in.as_ptr(), n, out, b);
                 // Write exception values using vbenc.
                 let out = $vbenc(xin.as_ptr(), xn, out);
                 // Write exception positions.
@@ -1098,93 +1142,19 @@ unsafe fn vbenc64(inp: *const u64, n: u32, out: *mut u8) -> *mut u8 {
     crate::vint::vbenc64(inp, n, out)
 }
 
-def_p4enc!(_p4enc8,  u8,  8,  bitpack8,  vbenc8_stub);
-def_p4enc!(_p4enc16, u16, 16, bitpack16, vbenc16);
-def_p4enc!(_p4enc32, u32, 32, bitpack32, vbenc32);
-def_p4enc!(_p4enc64, u64, 64, bitpack64, vbenc64);
+def_p4enc!(_p4enc8,  u8,  8,  bitpack8,  bitpack8,  vbenc8_stub);
+def_p4enc!(_p4enc16, u16, 16, bitpack16, bitpack16, vbenc16);
+def_p4enc!(_p4enc32, u32, 32, bitpack32, bitpack32, vbenc32);
+def_p4enc!(_p4enc64, u64, 64, bitpack64, bitpack64, vbenc64);
 
-// 128-element SIMD-compatible variant: same as _p4enc32 but uses vertical bitpack layout.
-// Used for full CSIZE=128 blocks in p4nzenc128v32, p4ndenc128v32, etc.
-// KEY: exceptions use horizontal bitpack32 (like C does); base values use vertical bitpack128v32_block.
-// This matches C's _p4enc128v32: TEMPLATE2(bitpack, USIZE) for exceptions, TEMPLATE2(BITPACK, USIZE) for base.
-unsafe fn _p4enc128v32(inp: *const u32, n: u32, out: *mut u8, b: u32, bx: u32) -> *mut u8 {
-    // All-equal shortcut.
-    if bx == 32 + 2 {
-        let v = *inp;
-        let bytes = ((b + 7) / 8) as usize;
-        for byte_i in 0..bytes {
-            *out.add(byte_i) = ((v >> (byte_i * 8)) & 0xff) as u8;
-        }
-        return out.add(bytes);
-    }
-    // Pure bitpack (no exceptions): use vertical layout.
-    if bx == 0 {
-        return bitpack128v32_block(inp, n, out, b);
-    }
-    let msk: u32 = if b >= 32 { u32::MAX } else { (1u32 << b).wrapping_sub(1) };
-    if bx <= 32 {
-        // Bitmap exceptions: exceptions packed with horizontal bitpack32, base with vertical.
-        let mut _in  = AlignedBufUninit::<u32, { P4D_MAX + 32 }>::new();
-        let mut xin  = AlignedBufUninit::<u32, { P4D_MAX + 32 }>::new();
-        let mut xmap = [0u64; 4];
-        let mut miss = [0u32; P4D_MAX];
-        let mut xn: u32 = 0;
-        for i in 0..n as usize {
-            let v = *inp.add(i);
-            if v > msk {
-                miss[xn as usize] = i as u32;
-                xn += 1;
-            }
-            _in.write(i, v & msk);
-        }
-        for i in 0..xn as usize {
-            let c = miss[i] as usize;
-            xmap[c >> 6] |= 1u64 << (c & 0x3f);
-            xin.write(i, *inp.add(c) >> b);
-        }
-        let bm_len = pad8(n) as usize;
-        let bm_words = (n + 63) / 64;
-        for i in 0..bm_words as usize {
-            store64(out.add(i * 8), xmap[i]);
-        }
-        let out = out.add(bm_len);
-        // Exceptions: horizontal packer (like C's bitpack32).
-        let out = bitpack32(xin.as_ptr(), xn, out, bx);
-        // Base values: vertical packer (like C's bitpack128v32).
-        bitpack128v32_block(_in.as_ptr(), n, out, b)
-    } else {
-        // VB exceptions path (bx == USIZE+1 = 33).
-        let mut _in  = AlignedBufUninit::<u32, { P4D_MAX + 32 }>::new();
-        let mut xin  = AlignedBufUninit::<u32, { P4D_MAX + 32 }>::new();
-        let mut miss = [0u8; P4D_MAX];
-        let mut xn: u32 = 0;
-        for i in 0..n as usize {
-            let v = *inp.add(i);
-            if v > msk {
-                miss[xn as usize] = i as u8;
-                xn += 1;
-            }
-            _in.write(i, v & msk);
-        }
-        for i in 0..xn as usize {
-            let c = miss[i] as usize;
-            xin.write(i, *inp.add(c) >> b);
-        }
-        *out = xn as u8;
-        let out = out.add(1);
-        // Base values: vertical packer.
-        let out = bitpack128v32_block(_in.as_ptr(), n, out, b);
-        let out = vbenc32(xin.as_ptr(), xn, out);
-        for i in 0..xn as usize {
-            *out.add(i) = miss[i];
-        }
-        out.add(xn as usize)
-    }
-}
+// C keeps exception payloads horizontal and changes only the base-value layout.
+def_p4enc!(_p4enc128v32, u32, 32, bitpack128v32_block, bitpack32, vbenc32);
+def_p4enc!(_p4enc128v64, u64, 64, bitpack128v64_block, bitpack64, vbenc64);
 // ─── p4enc: single-block encode (public low-level API) ────────────────────
 
 macro_rules! def_p4enc_pub {
     ($name:ident, $T:ty, $bits_fn:ident, $hve:ident, $enc_fn:ident, $USIZE:expr) => {
+        #[inline(always)]
         pub unsafe fn $name(inp: *const $T, n: u32, out: *mut u8) -> *mut u8 {
             if n == 0 { return out; }
             let mut bx = 0u32;
@@ -1200,6 +1170,8 @@ def_p4enc_pub!(p4enc8,  u8,  _p4bits8,  p4hve8,  _p4enc8,  8);
 def_p4enc_pub!(p4enc16, u16, _p4bits16, p4hve16, _p4enc16, 16);
 def_p4enc_pub!(p4enc32, u32, _p4bits32, p4hve32, _p4enc32, 32);
 def_p4enc_pub!(p4enc64, u64, _p4bits64, p4hve64, _p4enc64, 64);
+def_p4enc_pub!(p4enc128v32_inner, u32, _p4bits32, p4hve32, _p4enc128v32, 32);
+def_p4enc_pub!(p4enc128v64_inner, u64, _p4bits64, p4hve64, _p4enc128v64, 64);
 
 // ─── _p4dec: single-block decode with known b and bx ─────────────────────
 //
@@ -1212,9 +1184,11 @@ macro_rules! def_p4dec {
         $name:ident,
         $T:ty,
         $USIZE:expr,
-        $bitunpack:ident,
+        $base_bitunpack:ident,
+        $exception_bitunpack:ident,
         $vbdec:ident
     ) => {
+        #[inline(always)]
         unsafe fn $name(
             inp: *const u8,
             n: u32,
@@ -1224,7 +1198,7 @@ macro_rules! def_p4dec {
         ) -> *mut u8 {
             if bx == 0 {
                 // No exceptions: pure unpack.
-                return $bitunpack(inp, n, out, b);
+                return $base_bitunpack(inp, n, out, b);
             }
             if bx <= $USIZE {
                 // Bitmap exceptions.
@@ -1246,8 +1220,8 @@ macro_rules! def_p4dec {
                 }
                 let bm_len = pad8(n) as usize;
                 let mut ex = AlignedBufUninit::<$T, { P4D_MAX + 64 }>::new();
-                let ip = $bitunpack(inp.add(bm_len), num, ex.as_mut_ptr(), bx);
-                let ip = $bitunpack(ip, n, out, b);
+                let ip = $exception_bitunpack(inp.add(bm_len), num, ex.as_mut_ptr(), bx);
+                let ip = $base_bitunpack(ip, n, out, b);
                 // Merge exceptions (scalar — generic macro covers u8/u16/u32/u64).
                 let mut k = 0usize;
                 for i in 0..p4dn as usize {
@@ -1270,7 +1244,7 @@ macro_rules! def_p4dec {
                 let xn = *inp as u32;
                 let ip = inp.add(1);
                 let mut ex = AlignedBufUninit::<$T, { P4D_MAX + 64 }>::new();
-                let ip = $bitunpack(ip, n, out, b);
+                let ip = $base_bitunpack(ip, n, out, b);
                 // Decode VB exception values.
                 let ip = $vbdec(ip, xn, ex.as_mut_ptr());
                 // Merge exception values using positions stored after.
@@ -1298,10 +1272,11 @@ unsafe fn vbdec64(inp: *const u8, n: u32, out: *mut u64) -> *const u8 {
     crate::vint::vbdec64_simple(inp, n, out) as *const u8
 }
 
-def_p4dec!(_p4dec8,  u8,  8,  bitunpack8,  vbdec8_stub);
-def_p4dec!(_p4dec16, u16, 16, bitunpack16, vbdec16);
-def_p4dec!(_p4dec32, u32, 32, bitunpack32, vbdec32);
-def_p4dec!(_p4dec64, u64, 64, bitunpack64, vbdec64);
+def_p4dec!(_p4dec8,  u8,  8,  bitunpack8,  bitunpack8,  vbdec8_stub);
+def_p4dec!(_p4dec16, u16, 16, bitunpack16, bitunpack16, vbdec16);
+def_p4dec!(_p4dec32, u32, 32, bitunpack32, bitunpack32, vbdec32);
+def_p4dec!(_p4dec64, u64, 64, bitunpack64, bitunpack64, vbdec64);
+def_p4dec!(_p4dec128v64, u64, 64, bitunpack128v64_block, bitunpack64, vbdec64);
 
 // 128-element SIMD-compatible variant decoder.
 // Mirrors _p4enc128v32: exceptions use horizontal bitunpack32, base uses vertical bitunpack128v32_block.
@@ -1360,6 +1335,7 @@ unsafe fn _p4dec128v32(inp: *const u8, n: u32, out: *mut u32, b: u32, bx: u32) -
 
 macro_rules! def_p4dec_pub {
     ($name:ident, $T:ty, $USIZE:expr, $bitunpack:ident, $dec_fn:ident) => {
+        #[inline(always)]
         pub unsafe fn $name(inp: *const u8, n: u32, out: *mut $T) -> *mut u8 {
             if n == 0 { return inp as *mut u8; }
             let mut ip = inp;
@@ -1412,6 +1388,7 @@ def_p4dec_pub!(p4dec64, u64, 64, bitunpack64, _p4dec64);
 
 // 128-element SIMD-compatible decoder variant (reads vertical SSE-packed full blocks).
 def_p4dec_pub!(p4dec128v32_inner, u32, 32, bitunpack128v32_block, _p4dec128v32);
+def_p4dec_pub!(p4dec128v64_inner, u64, 64, bitunpack128v64_block, _p4dec128v64);
 
 // ─── p4nenc / p4ndec: high-level unlimited-n API ─────────────────────────
 //
@@ -1666,23 +1643,24 @@ def_p4nddec128v_hl!(p4nzdec128v32_hl,  u32, bitzdec32,  p4dec128v32_inner, p4dec
 def_p4nddec128v_hl!(p4nddec128v32_hl,  u32, bitddec32,  p4dec128v32_inner, p4dec32, vbxget32);
 def_p4nddec128v_hl!(p4nd1dec128v32_hl, u32, bitd1dec32, p4dec128v32_inner, p4dec32, vbxget32);
 
-// ─── 128v / 256v aliases (scalar fallback, same as non-SIMD) ─────────────
-// The om_encoder uses p4nzenc128v16/v32 and p4ndenc128v32 etc.
-// These are identical to the scalar variants for correctness.
-// (SIMD optimisation is a Phase 5/6 task.)
+// ─── 128v / 256v entry points ────────────────────────────────────────────
+// The 32-bit single-block functions use the vertical four-lane wire layout.
+// The 64-bit functions match C's hybrid vertical-at-<=32/horizontal-above-32
+// layout. Remaining aliases retain scalar implementations where wire layout
+// is unchanged; SIMD kernel optimization is tracked separately.
 
 pub unsafe fn p4enc128v16(inp: *const u16, n: u32, out: *mut u8) -> *mut u8 { p4enc16(inp, n, out) }
 #[inline(always)]
-pub unsafe fn p4enc128v32(inp: *const u32, n: u32, out: *mut u8) -> *mut u8 { p4enc32(inp, n, out) }
+pub unsafe fn p4enc128v32(inp: *const u32, n: u32, out: *mut u8) -> *mut u8 { p4enc128v32_inner(inp, n, out) }
 #[inline(always)]
-pub unsafe fn p4enc128v64(inp: *const u64, n: u32, out: *mut u8) -> *mut u8 { p4enc64(inp, n, out) }
+pub unsafe fn p4enc128v64(inp: *const u64, n: u32, out: *mut u8) -> *mut u8 { p4enc128v64_inner(inp, n, out) }
 
 #[inline(always)]
 pub unsafe fn p4dec128v16(inp: *const u8, n: u32, out: *mut u16) -> *mut u8 { p4dec16(inp, n, out) }
 #[inline(always)]
-pub unsafe fn p4dec128v32(inp: *const u8, n: u32, out: *mut u32) -> *mut u8 { p4dec32(inp, n, out) }
+pub unsafe fn p4dec128v32(inp: *const u8, n: u32, out: *mut u32) -> *mut u8 { p4dec128v32_inner(inp, n, out) }
 #[inline(always)]
-pub unsafe fn p4dec128v64(inp: *const u8, n: u32, out: *mut u64) -> *mut u8 { p4dec64(inp, n, out) }
+pub unsafe fn p4dec128v64(inp: *const u8, n: u32, out: *mut u64) -> *mut u8 { p4dec128v64_inner(inp, n, out) }
 
 #[inline(always)]
 pub unsafe fn p4nenc128v16(inp: *const u16, n: usize, out: *mut u8) -> usize { p4nenc16(inp, n, out) }
@@ -1831,6 +1809,27 @@ mod tests {
         let consumed = unsafe { ip.offset_from(c.as_ptr()) as usize };
         assert!(consumed <= written + 1);
         assert_eq!(&out[..input.len()], &input[..]);
+    }
+
+    #[test]
+    fn p4enc128v64_hybrid_layout_round_trip() {
+        for input in [
+            (0..128).map(|i| (i * 17) as u64).collect::<Vec<_>>(),
+            gen64(128),
+        ] {
+            let mut compressed = vec![0u8; 8192];
+            let end = unsafe {
+                p4enc128v64(input.as_ptr(), input.len() as u32, compressed.as_mut_ptr())
+            };
+            let written = unsafe { end.offset_from(compressed.as_ptr()) as usize };
+
+            let mut output = vec![0u64; input.len()];
+            let end = unsafe {
+                p4dec128v64(compressed.as_ptr(), input.len() as u32, output.as_mut_ptr())
+            };
+            assert_eq!(unsafe { end.offset_from(compressed.as_ptr()) as usize }, written);
+            assert_eq!(output, input);
+        }
     }
 
     // ── Additional correctness checks ────────────────────────────────────

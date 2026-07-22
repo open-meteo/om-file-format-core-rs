@@ -88,7 +88,14 @@ pub unsafe fn vbenc32(inp: *const u32, n: u32, out: *mut u8) -> *mut u8 {
             op = op.add(1 + b as usize);
         }
     }
-    op
+    let raw_len = n as usize * core::mem::size_of::<u32>();
+    if op.offset_from(out) as usize > raw_len {
+        *out = (VB_MAX + 1) as u8;
+        std::ptr::copy_nonoverlapping(inp.cast::<u8>(), out.add(1), raw_len);
+        out.add(1 + raw_len)
+    } else {
+        op
+    }
 }
 
 pub unsafe fn vbenc64(inp: *const u64, n: u32, out: *mut u8) -> *mut u8 {
@@ -129,7 +136,14 @@ pub unsafe fn vbenc64(inp: *const u64, n: u32, out: *mut u8) -> *mut u8 {
             op = op.add(9);
         }
     }
-    op
+    let raw_len = n as usize * core::mem::size_of::<u64>();
+    if op.offset_from(out) as usize > raw_len {
+        *out = (VB_MAX + 1) as u8;
+        std::ptr::copy_nonoverlapping(inp.cast::<u8>(), out.add(1), raw_len);
+        out.add(1 + raw_len)
+    } else {
+        op
+    }
 }
 
 pub unsafe fn vbdec32(_inp: *const u8, _n: u32, _out: *mut u32) -> *mut u8 {
@@ -178,6 +192,12 @@ pub unsafe fn vbdec16_simple(inp: *const u8, n: u32, out: *mut u16) -> *mut u8 {
 
 /// Decode `n` values encoded by `vbenc32` into `out`. Returns pointer past last consumed byte.
 pub unsafe fn vbdec32_simple(inp: *const u8, n: u32, out: *mut u32) -> *mut u8 {
+    if n > 0 && *inp == (VB_MAX + 1) as u8 {
+        let raw_len = n as usize * core::mem::size_of::<u32>();
+        std::ptr::copy_nonoverlapping(inp.add(1), out.cast::<u8>(), raw_len);
+        return inp.add(1 + raw_len).cast_mut();
+    }
+
     let mut ip = inp;
     for i in 0..n as usize {
         let b0 = *ip as u32;
@@ -211,6 +231,12 @@ pub unsafe fn vbdec32_simple(inp: *const u8, n: u32, out: *mut u32) -> *mut u8 {
 
 /// Decode `n` values encoded by `vbenc64` into `out`. Returns pointer past last consumed byte.
 pub unsafe fn vbdec64_simple(inp: *const u8, n: u32, out: *mut u64) -> *mut u8 {
+    if n > 0 && *inp == (VB_MAX + 1) as u8 {
+        let raw_len = n as usize * core::mem::size_of::<u64>();
+        std::ptr::copy_nonoverlapping(inp.add(1), out.cast::<u8>(), raw_len);
+        return inp.add(1 + raw_len).cast_mut();
+    }
+
     let mut ip = inp;
     for i in 0..n as usize {
         let b0 = *ip as u64;
@@ -319,6 +345,38 @@ mod tests {
         assert_eq!(unsafe { end.offset_from(encoded.as_ptr()) as usize }, encoded.len());
         assert_eq!(&decoded[1..9], &data);
         assert_eq!((decoded[0], decoded[9]), (0xbeef, 0xbeef));
+    }
+
+    #[test]
+    fn test_vb32_raw_fallback_round_trip() {
+        let data = [u32::MAX];
+        let mut encoded = [0xa5_u8; 8];
+        let end = unsafe { vbenc32(data.as_ptr(), 1, encoded.as_mut_ptr().add(1)) };
+        assert_eq!(unsafe { end.offset_from(encoded.as_ptr().add(1)) }, 5);
+        assert_eq!(encoded[1], 0xff);
+        assert_eq!(&encoded[2..6], &u32::MAX.to_ne_bytes());
+        assert_eq!((encoded[0], encoded[6]), (0xa5, 0xa5));
+
+        let mut decoded = [0xbeef_u32; 3];
+        let end = unsafe { vbdec32_simple(encoded.as_ptr().add(1), 1, decoded.as_mut_ptr().add(1)) };
+        assert_eq!(unsafe { end.offset_from(encoded.as_ptr().add(1)) }, 5);
+        assert_eq!(decoded, [0xbeef, u32::MAX, 0xbeef]);
+    }
+
+    #[test]
+    fn test_vb64_raw_fallback_round_trip() {
+        let data = [u64::MAX];
+        let mut encoded = [0xa5_u8; 12];
+        let end = unsafe { vbenc64(data.as_ptr(), 1, encoded.as_mut_ptr().add(1)) };
+        assert_eq!(unsafe { end.offset_from(encoded.as_ptr().add(1)) }, 9);
+        assert_eq!(encoded[1], 0xff);
+        assert_eq!(&encoded[2..10], &u64::MAX.to_ne_bytes());
+        assert_eq!((encoded[0], encoded[10]), (0xa5, 0xa5));
+
+        let mut decoded = [0xbeef_u64; 3];
+        let end = unsafe { vbdec64_simple(encoded.as_ptr().add(1), 1, decoded.as_mut_ptr().add(1)) };
+        assert_eq!(unsafe { end.offset_from(encoded.as_ptr().add(1)) }, 9);
+        assert_eq!(decoded, [0xbeef, u64::MAX, 0xbeef]);
     }
 
     // --- vblen: expected byte lengths per value ---
