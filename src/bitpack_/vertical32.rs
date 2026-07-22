@@ -137,7 +137,7 @@ macro_rules! unpack_sse2_width {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "sse2")]
+#[inline(always)]
 unsafe fn unpack_sse2(input: *const u8, output: *mut u32, width: u32) {
     macro_rules! dispatch {
         ($($width:literal),+ $(,)?) => {
@@ -154,7 +154,196 @@ unsafe fn unpack_sse2(input: *const u8, output: *mut u32, width: u32) {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[inline(always)]
+unsafe fn reconstruct_sse2<const MODE: u8>(mut value: __m128i, state: &mut __m128i) -> __m128i {
+    if MODE == 2 {
+        let low_bits = _mm_and_si128(value, _mm_set1_epi32(1));
+        value = _mm_xor_si128(
+            _mm_srli_epi32::<1>(value),
+            _mm_sub_epi32(_mm_setzero_si128(), low_bits),
+        );
+    }
+    value = _mm_add_epi32(value, _mm_slli_si128::<4>(value));
+    value = _mm_add_epi32(value, _mm_slli_si128::<8>(value));
+    *state = _mm_add_epi32(value, _mm_shuffle_epi32::<0xff>(*state));
+    if MODE == 1 {
+        *state = _mm_add_epi32(*state, _mm_set_epi32(4, 3, 2, 1));
+    }
+    *state
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "sse2")]
+unsafe fn unpack_b5_reconstruct_sse2<const MODE: u8>(
+    input: *const u8,
+    output: *mut u32,
+    previous: u32,
+) {
+    let words = [
+        _mm_loadu_si128(input.cast()),
+        _mm_loadu_si128(input.add(16).cast()),
+        _mm_loadu_si128(input.add(32).cast()),
+        _mm_loadu_si128(input.add(48).cast()),
+        _mm_loadu_si128(input.add(64).cast()),
+    ];
+    let mask = _mm_set1_epi32(31);
+    let mut state = _mm_set1_epi32(previous as i32);
+    macro_rules! emit {
+        ($item:literal) => {{
+            const BIT: usize = $item * 5;
+            const WORD: usize = BIT / 32;
+            const SHIFT: i32 = (BIT & 31) as i32;
+            let value = if SHIFT == 0 {
+                words[WORD]
+            } else {
+                _mm_srli_epi32::<SHIFT>(words[WORD])
+            };
+            let value = reconstruct_sse2::<MODE>(_mm_and_si128(value, mask), &mut state);
+            _mm_storeu_si128(output.add($item * 4).cast(), value);
+        }};
+        ($item:literal, cross) => {{
+            const BIT: usize = $item * 5;
+            const WORD: usize = BIT / 32;
+            const SHIFT: i32 = (BIT & 31) as i32;
+            let value = _mm_or_si128(
+                _mm_srli_epi32::<SHIFT>(words[WORD]),
+                _mm_slli_epi32::<{ 32 - SHIFT }>(words[WORD + 1]),
+            );
+            let value = reconstruct_sse2::<MODE>(_mm_and_si128(value, mask), &mut state);
+            _mm_storeu_si128(output.add($item * 4).cast(), value);
+        }};
+    }
+    emit!(0);
+    emit!(1);
+    emit!(2);
+    emit!(3);
+    emit!(4);
+    emit!(5);
+    emit!(6, cross);
+    emit!(7);
+    emit!(8);
+    emit!(9);
+    emit!(10);
+    emit!(11);
+    emit!(12, cross);
+    emit!(13);
+    emit!(14);
+    emit!(15);
+    emit!(16);
+    emit!(17);
+    emit!(18);
+    emit!(19, cross);
+    emit!(20);
+    emit!(21);
+    emit!(22);
+    emit!(23);
+    emit!(24);
+    emit!(25, cross);
+    emit!(26);
+    emit!(27);
+    emit!(28);
+    emit!(29);
+    emit!(30);
+    emit!(31);
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "sse2")]
+unsafe fn unpack_b2_reconstruct_sse2<const MODE: u8>(
+    input: *const u8,
+    output: *mut u32,
+    previous: u32,
+) {
+    let words = [
+        _mm_loadu_si128(input.cast()),
+        _mm_loadu_si128(input.add(16).cast()),
+    ];
+    let mask = _mm_set1_epi32(3);
+    let mut state = _mm_set1_epi32(previous as i32);
+    macro_rules! emit {
+        ($item:literal, $word:literal, $shift:literal) => {{
+            let value = _mm_and_si128(_mm_srli_epi32::<$shift>(words[$word]), mask);
+            let value = reconstruct_sse2::<MODE>(value, &mut state);
+            _mm_storeu_si128(output.add($item * 4).cast(), value);
+        }};
+    }
+    emit!(0, 0, 0);
+    emit!(1, 0, 2);
+    emit!(2, 0, 4);
+    emit!(3, 0, 6);
+    emit!(4, 0, 8);
+    emit!(5, 0, 10);
+    emit!(6, 0, 12);
+    emit!(7, 0, 14);
+    emit!(8, 0, 16);
+    emit!(9, 0, 18);
+    emit!(10, 0, 20);
+    emit!(11, 0, 22);
+    emit!(12, 0, 24);
+    emit!(13, 0, 26);
+    emit!(14, 0, 28);
+    emit!(15, 0, 30);
+    emit!(16, 1, 0);
+    emit!(17, 1, 2);
+    emit!(18, 1, 4);
+    emit!(19, 1, 6);
+    emit!(20, 1, 8);
+    emit!(21, 1, 10);
+    emit!(22, 1, 12);
+    emit!(23, 1, 14);
+    emit!(24, 1, 16);
+    emit!(25, 1, 18);
+    emit!(26, 1, 20);
+    emit!(27, 1, 22);
+    emit!(28, 1, 24);
+    emit!(29, 1, 26);
+    emit!(30, 1, 28);
+    emit!(31, 1, 30);
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "sse2")]
+#[inline]
+pub(crate) unsafe fn bitzunpack128v32_b2_sse2(input: *const u8, output: *mut u32, previous: u32) {
+    unpack_b2_reconstruct_sse2::<2>(input, output, previous)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "sse2")]
+#[inline]
+pub(crate) unsafe fn bitdunpack128v32_b2_sse2(input: *const u8, output: *mut u32, previous: u32) {
+    unpack_b2_reconstruct_sse2::<0>(input, output, previous)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "sse2")]
+#[inline]
+pub(crate) unsafe fn bitd1unpack128v32_b2_sse2(input: *const u8, output: *mut u32, previous: u32) {
+    unpack_b2_reconstruct_sse2::<1>(input, output, previous)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "sse2")]
+#[inline]
+pub(crate) unsafe fn bitzunpack128v32_b5_sse2(input: *const u8, output: *mut u32, previous: u32) {
+    unpack_b5_reconstruct_sse2::<2>(input, output, previous)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "sse2")]
+#[inline]
+pub(crate) unsafe fn bitdunpack128v32_b5_sse2(input: *const u8, output: *mut u32, previous: u32) {
+    unpack_b5_reconstruct_sse2::<0>(input, output, previous)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "sse2")]
+#[inline]
+pub(crate) unsafe fn bitd1unpack128v32_b5_sse2(input: *const u8, output: *mut u32, previous: u32) {
+    unpack_b5_reconstruct_sse2::<1>(input, output, previous)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 unsafe fn pack_b2_sse2(input: *const u32, output: *mut u8) {
     macro_rules! load_shift {
         ($item:literal, 0) => {

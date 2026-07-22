@@ -10,6 +10,7 @@ use std::ptr;
 
 #[cfg(feature = "portable-simd")]
 pub mod delta_simd;
+mod delta_x86;
 
 /// A 32-byte-aligned, uninitialised stack buffer. No zero-fill cost.
 /// Caller must write all elements before reading them.
@@ -824,13 +825,63 @@ macro_rules! def_bitdec {
 }
 
 def_bitdec!(bitddec8, u8, 0u8);
-def_bitdec!(bitddec16, u16, 0u16);
-def_bitdec!(bitddec32, u32, 0u32);
 def_bitdec!(bitddec64, u64, 0u64);
 def_bitdec!(bitd1dec8, u8, 1u8);
-def_bitdec!(bitd1dec16, u16, 1u16);
-def_bitdec!(bitd1dec32, u32, 1u32);
 def_bitdec!(bitd1dec64, u64, 1u64);
+
+macro_rules! def_bitdec_native {
+    ($name:ident, $T:ty, $delta:expr, $native:path, $portable:path) => {
+        #[inline(always)]
+        unsafe fn $name(out: *mut $T, n: u32, start: $T) {
+            if $native(out, n as usize, start) {
+                return;
+            }
+            #[cfg(feature = "portable-simd")]
+            {
+                let data = core::slice::from_raw_parts_mut(out, n as usize);
+                $portable(data, start);
+                return;
+            }
+            #[cfg(not(feature = "portable-simd"))]
+            {
+                let mut previous = start;
+                for index in 0..n as usize {
+                    previous = previous.wrapping_add(*out.add(index)).wrapping_add($delta);
+                    *out.add(index) = previous;
+                }
+            }
+        }
+    };
+}
+
+def_bitdec_native!(
+    bitddec16,
+    u16,
+    0u16,
+    crate::vp4::delta_x86::delta_decode16,
+    crate::vp4::delta_simd::delta_decode16
+);
+def_bitdec_native!(
+    bitddec32,
+    u32,
+    0u32,
+    crate::vp4::delta_x86::delta_decode32,
+    crate::vp4::delta_simd::delta_decode32
+);
+def_bitdec_native!(
+    bitd1dec16,
+    u16,
+    1u16,
+    crate::vp4::delta_x86::delta1_decode16,
+    crate::vp4::delta_simd::delta1_decode16
+);
+def_bitdec_native!(
+    bitd1dec32,
+    u32,
+    1u32,
+    crate::vp4::delta_x86::delta1_decode32,
+    crate::vp4::delta_simd::delta1_decode32
+);
 
 macro_rules! def_bitzdec {
     ($name:ident, $T:ty, $S:ty, $zigzagdec:path) => {
@@ -862,9 +913,50 @@ macro_rules! def_bitzdec {
 }
 
 def_bitzdec!(bitzdec8, u8, i8, crate::bitutil::zigzagdec8);
-def_bitzdec!(bitzdec16, u16, i16, crate::bitutil::zigzagdec16);
-def_bitzdec!(bitzdec32, u32, i32, crate::bitutil::zigzagdec32);
 def_bitzdec!(bitzdec64, u64, i64, crate::bitutil::zigzagdec64);
+
+macro_rules! def_bitzdec_native {
+    ($name:ident, $T:ty, $S:ty, $native:path, $portable:path, $zigzagdec:path) => {
+        #[inline(always)]
+        unsafe fn $name(out: *mut $T, n: u32, start: $T) {
+            if $native(out, n as usize, start) {
+                return;
+            }
+            #[cfg(feature = "portable-simd")]
+            {
+                let data = core::slice::from_raw_parts_mut(out, n as usize);
+                $portable(data, start);
+                return;
+            }
+            #[cfg(not(feature = "portable-simd"))]
+            {
+                let mut previous = start;
+                for index in 0..n as usize {
+                    let delta = $zigzagdec(*out.add(index)) as $T;
+                    previous = previous.wrapping_add(delta);
+                    *out.add(index) = previous;
+                }
+            }
+        }
+    };
+}
+
+def_bitzdec_native!(
+    bitzdec16,
+    u16,
+    i16,
+    crate::vp4::delta_x86::zigzag_decode16,
+    crate::vp4::delta_simd::zigzag_decode16,
+    crate::bitutil::zigzagdec16
+);
+def_bitzdec_native!(
+    bitzdec32,
+    u32,
+    i32,
+    crate::vp4::delta_x86::zigzag_decode32,
+    crate::vp4::delta_simd::zigzag_decode32,
+    crate::bitutil::zigzagdec32
+);
 
 // ─── P4HVE header write ───────────────────────────────────────────────────
 //
@@ -1553,6 +1645,111 @@ def_p4dec_pub!(
     _p4dec128v64
 );
 
+macro_rules! def_p4dec128v_reconstructed {
+    ($name:ident, $T:ty, $inner:ident, $unpack:ident, $fused_b2:path, $post:ident) => {
+        #[inline(always)]
+        unsafe fn $name(inp: *const u8, out: *mut $T, previous: $T, simd: bool) -> *mut u8 {
+            let header = *inp as u32;
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            if header == 2 && simd {
+                $fused_b2(inp.add(1), out, previous);
+                return inp.add(1 + 2 * 16) as *mut u8;
+            }
+            let ip = if header & 0xc0 == 0 {
+                $unpack(inp.add(1), CSIZE as u32, out, header)
+            } else {
+                $inner(inp, CSIZE as u32, out)
+            };
+            $post(out, CSIZE as u32, previous);
+            ip
+        }
+    };
+}
+
+def_p4dec128v_reconstructed!(
+    p4zdec128v16_full,
+    u16,
+    p4dec128v16_inner,
+    bitunpack128v16_block,
+    crate::bitpack_::vertical16::bitzunpack128v16_b2_sse2,
+    bitzdec16
+);
+def_p4dec128v_reconstructed!(
+    p4ddec128v16_full,
+    u16,
+    p4dec128v16_inner,
+    bitunpack128v16_block,
+    crate::bitpack_::vertical16::bitdunpack128v16_b2_sse2,
+    bitddec16
+);
+def_p4dec128v_reconstructed!(
+    p4d1dec128v16_full,
+    u16,
+    p4dec128v16_inner,
+    bitunpack128v16_block,
+    crate::bitpack_::vertical16::bitd1unpack128v16_b2_sse2,
+    bitd1dec16
+);
+
+macro_rules! def_p4dec128v32_reconstructed {
+    ($name:ident, $inner:ident, $unpack:ident, $fused_b2:path, $fused_b5:path, $fused_b32:path, $post:ident) => {
+        #[inline(always)]
+        unsafe fn $name(inp: *const u8, out: *mut u32, previous: u32, simd: bool) -> *mut u8 {
+            let header = *inp as u32;
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            {
+                if header == 2 && simd {
+                    $fused_b2(inp.add(1), out, previous);
+                    return inp.add(1 + 2 * 16) as *mut u8;
+                }
+                if header == 5 && simd {
+                    $fused_b5(inp.add(1), out, previous);
+                    return inp.add(1 + 5 * 16) as *mut u8;
+                }
+                if header == 32 && simd {
+                    $fused_b32(inp.add(1), out, CSIZE, previous);
+                    return inp.add(1 + CSIZE * 4) as *mut u8;
+                }
+            }
+            let ip = if header & 0xc0 == 0 {
+                $unpack(inp.add(1), CSIZE as u32, out, header)
+            } else {
+                $inner(inp, CSIZE as u32, out)
+            };
+            $post(out, CSIZE as u32, previous);
+            ip
+        }
+    };
+}
+
+def_p4dec128v32_reconstructed!(
+    p4zdec128v32_full,
+    p4dec128v32_inner,
+    bitunpack128v32_block,
+    crate::bitpack_::vertical32::bitzunpack128v32_b2_sse2,
+    crate::bitpack_::vertical32::bitzunpack128v32_b5_sse2,
+    crate::vp4::delta_x86::zigzag_unpack32_sse2,
+    bitzdec32
+);
+def_p4dec128v32_reconstructed!(
+    p4ddec128v32_full,
+    p4dec128v32_inner,
+    bitunpack128v32_block,
+    crate::bitpack_::vertical32::bitdunpack128v32_b2_sse2,
+    crate::bitpack_::vertical32::bitdunpack128v32_b5_sse2,
+    crate::vp4::delta_x86::delta_unpack32_sse2,
+    bitddec32
+);
+def_p4dec128v32_reconstructed!(
+    p4d1dec128v32_full,
+    p4dec128v32_inner,
+    bitunpack128v32_block,
+    crate::bitpack_::vertical32::bitd1unpack128v32_b2_sse2,
+    crate::bitpack_::vertical32::bitd1unpack128v32_b5_sse2,
+    crate::vp4::delta_x86::delta1_unpack32_sse2,
+    bitd1dec32
+);
+
 // ─── p4nenc / p4ndec: high-level unlimited-n API ─────────────────────────
 //
 // Splits input into blocks of CSIZE=128. Last block uses p4enc directly.
@@ -1774,10 +1971,8 @@ macro_rules! def_p4nddec_hl {
     };
 }
 
-/// Like `def_p4nddec_hl` but uses a different decoder for full CSIZE=128 blocks
-/// vs partial blocks (the vertical SIMD layout only applies to full 128-element blocks).
 macro_rules! def_p4nddec128v_hl {
-    ($name:ident, $T:ty, $delta_dec:ident, $dec_full:ident, $dec_partial:ident, $vbxget:ident) => {
+    ($name:ident, $T:ty, $dec_full:ident, $delta_dec:ident, $dec_partial:ident, $vbxget:ident) => {
         #[inline]
         pub unsafe fn $name(inp: *const u8, n: usize, out: *mut $T) -> usize {
             if n == 0 {
@@ -1789,10 +1984,14 @@ macro_rules! def_p4nddec128v_hl {
             *out = start;
             let mut op = out.add(1);
             let remaining = n - 1;
-            let full_blocks = remaining / CSIZE;
-            for _ in 0..full_blocks {
-                ip = $dec_full(ip, CSIZE as u32, op);
-                $delta_dec(op, CSIZE as u32, start);
+            #[cfg(target_arch = "x86_64")]
+            let simd = true;
+            #[cfg(target_arch = "x86")]
+            let simd = std::arch::is_x86_feature_detected!("sse2");
+            #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+            let simd = false;
+            for _ in 0..remaining / CSIZE {
+                ip = $dec_full(ip, op, start, simd);
                 start = *op.add(CSIZE - 1);
                 op = op.add(CSIZE);
             }
@@ -1902,48 +2101,48 @@ def_p4nddec_hl!(p4nzdec64, u64, bitzdec64, p4dec64, vbxget64);
 def_p4nddec128v_hl!(
     p4nzdec128v16_hl,
     u16,
+    p4zdec128v16_full,
     bitzdec16,
-    p4dec128v16_inner,
     p4dec16,
     vbxget16
 );
 def_p4nddec128v_hl!(
     p4nddec128v16_delta_hl,
     u16,
+    p4ddec128v16_full,
     bitddec16,
-    p4dec128v16_inner,
     p4dec16,
     vbxget16
 );
 def_p4nddec128v_hl!(
     p4nd1dec128v16_hl,
     u16,
+    p4d1dec128v16_full,
     bitd1dec16,
-    p4dec128v16_inner,
     p4dec16,
     vbxget16
 );
 def_p4nddec128v_hl!(
     p4nzdec128v32_hl,
     u32,
+    p4zdec128v32_full,
     bitzdec32,
-    p4dec128v32_inner,
     p4dec32,
     vbxget32
 );
 def_p4nddec128v_hl!(
     p4nddec128v32_hl,
     u32,
+    p4ddec128v32_full,
     bitddec32,
-    p4dec128v32_inner,
     p4dec32,
     vbxget32
 );
 def_p4nddec128v_hl!(
     p4nd1dec128v32_hl,
     u32,
+    p4d1dec128v32_full,
     bitd1dec32,
-    p4dec128v32_inner,
     p4dec32,
     vbxget32
 );
