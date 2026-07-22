@@ -403,8 +403,14 @@ pub unsafe extern "C" fn om_encoder_compress_chunk(
     let length_in_chunk = rolling_multiply_chunk;
     let bpe_c = enc.bytes_per_element_compressed as usize;
     let bpe   = enc.bytes_per_element as usize;
-    let dt    = core::mem::transmute::<u32, OmDataType_t>(enc.data_type as u32);
-    let ct    = core::mem::transmute::<u32, OmCompression_t>(enc.compression as u32);
+    let dt = match OmDataType_t::try_from(enc.data_type) {
+        Ok(value) => value,
+        Err(()) => return 0,
+    };
+    let ct = match OmCompression_t::try_from(enc.compression) {
+        Ok(value) => value,
+        Err(()) => return 0,
+    };
 
     // Copy loop
     loop {

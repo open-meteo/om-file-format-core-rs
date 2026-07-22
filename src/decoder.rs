@@ -312,8 +312,8 @@ pub unsafe extern "C" fn om_decoder_init(
     let add_offset: f32;
     let dimensions: *const u64;
     let chunks: *const u64;
-    let data_type: OmDataType_t;
-    let compression: OmCompression_t;
+    let data_type_raw: u8;
+    let compression_raw: u8;
     let lut_start: u64;
     let mut lut_chunk_length: u64;
     let lut_size: u64;
@@ -323,11 +323,11 @@ pub unsafe extern "C" fn om_decoder_init(
             let meta = variable as *const OmHeaderV1_t;
             scale_factor = (*meta).scale_factor;
             add_offset = 0.0;
-            data_type = OmDataType_t::DATA_TYPE_FLOAT_ARRAY;
-            compression = if (*meta).version == 1 {
-                OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16
+            data_type_raw = OmDataType_t::DATA_TYPE_FLOAT_ARRAY as u8;
+            compression_raw = if (*meta).version == 1 {
+                OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16 as u8
             } else {
-                core::mem::transmute::<u32, OmCompression_t>((*meta).compression_type as u32)
+                (*meta).compression_type
             };
             lut_chunk_length = 0;
             lut_start = 40; // sizeof(OmHeaderV1_t)
@@ -339,8 +339,8 @@ pub unsafe extern "C" fn om_decoder_init(
             let meta = variable as *const OmVariableArrayV3_t;
             scale_factor = (*meta).scale_factor;
             add_offset = (*meta).add_offset;
-            data_type = core::mem::transmute::<u32, OmDataType_t>((*meta).data_type as u32);
-            compression = core::mem::transmute::<u32, OmCompression_t>((*meta).compression_type as u32);
+            data_type_raw = (*meta).data_type;
+            compression_raw = (*meta).compression_type;
             lut_size = (*meta).lut_size;
             lut_start = (*meta).lut_offset;
             dimensions = om_variable_get_dimensions(variable);
@@ -393,11 +393,28 @@ pub unsafe extern "C" fn om_decoder_init(
     dec.lut_start = lut_start;
     dec.io_size_merge = io_size_merge;
     dec.io_size_max = io_size_max;
-    dec.data_type = data_type as u8;
-    dec.compression = compression as u8;
+    dec.data_type = data_type_raw;
+    dec.compression = compression_raw;
 
     let mut error = OmError_t::ERROR_OK;
+    let data_type = match OmDataType_t::try_from(data_type_raw) {
+        Ok(value) => value,
+        Err(()) => {
+            dec.bytes_per_element = 0;
+            dec.bytes_per_element_compressed = 0;
+            return OmError_t::ERROR_INVALID_DATA_TYPE;
+        }
+    };
     dec.bytes_per_element = om_get_bytes_per_element(data_type, &mut error);
+    let compression = match OmCompression_t::try_from(compression_raw) {
+        Ok(value) => value,
+        Err(()) => {
+            // C's default compression branch returns the uncompressed element
+            // width after setting ERROR_INVALID_COMPRESSION_TYPE.
+            dec.bytes_per_element_compressed = dec.bytes_per_element;
+            return OmError_t::ERROR_INVALID_COMPRESSION_TYPE;
+        }
+    };
     dec.bytes_per_element_compressed = om_get_bytes_per_element_compressed(data_type, compression, &mut error);
     error
 }
@@ -677,6 +694,8 @@ pub unsafe extern "C" fn om_decoder_read_buffer_size(decoder: *const OmDecoder_t
 
 fn decode_chunk(
     decoder: &OmDecoder_t,
+    data_type: OmDataType_t,
+    compression: OmCompression_t,
     chunk_index: u64,
     data: *const u8,
     into: *mut u8,
@@ -744,24 +763,21 @@ fn decode_chunk(
     let length_in_chunk = rolling_multiply_chunk;
     let bpe_c = decoder.bytes_per_element_compressed as usize;
     let bpe   = decoder.bytes_per_element as usize;
-    let dt    = unsafe { core::mem::transmute::<u32, OmDataType_t>(decoder.data_type as u32) };
-    let ct    = unsafe { core::mem::transmute::<u32, OmCompression_t>(decoder.compression as u32) };
-
     let uncompressed_bytes = unsafe {
-        om_decode_decompress(dt, ct, data, length_in_chunk, chunk_buffer)
+        om_decode_decompress(data_type, compression, data, length_in_chunk, chunk_buffer)
     };
 
     if no_data {
         return uncompressed_bytes;
     }
 
-    unsafe { om_decode_filter(dt, ct, chunk_buffer, length_in_chunk, length_last); }
+    unsafe { om_decode_filter(data_type, compression, chunk_buffer, length_in_chunk, length_last); }
 
     // Copy loop
     loop {
         unsafe {
             om_decode_copy(
-                dt, ct,
+                data_type, compression,
                 linear_read_count as u64,
                 decoder.scale_factor,
                 decoder.add_offset,
@@ -841,6 +857,20 @@ pub unsafe extern "C" fn om_decoder_decode_chunks(
 ) -> bool {
     if decoder.is_null() { return false; }
     let dec  = &*decoder;
+    let data_type = match OmDataType_t::try_from(dec.data_type) {
+        Ok(value) => value,
+        Err(()) => {
+            if !error.is_null() { *error = OmError_t::ERROR_INVALID_DATA_TYPE; }
+            return false;
+        }
+    };
+    let compression = match OmCompression_t::try_from(dec.compression) {
+        Ok(value) => value,
+        Err(()) => {
+            if !error.is_null() { *error = OmError_t::ERROR_INVALID_COMPRESSION_TYPE; }
+            return false;
+        }
+    };
     let data_ptr  = data as *const u8;
     let into_ptr  = into as *mut u8;
     let buf_ptr   = chunk_buffer as *mut u8;
@@ -854,7 +884,15 @@ pub unsafe extern "C" fn om_decoder_decode_chunks(
         if !error.is_null() && *error != OmError_t::ERROR_OK {
             return false;
         }
-        let uncompressed = decode_chunk(dec, chunk_num, data_ptr.add(pos as usize), into_ptr, buf_ptr);
+        let uncompressed = decode_chunk(
+            dec,
+            data_type,
+            compression,
+            chunk_num,
+            data_ptr.add(pos as usize),
+            into_ptr,
+            buf_ptr,
+        );
         pos += uncompressed;
     }
 
@@ -876,5 +914,43 @@ mod tests {
         assert_eq!(size_of::<OmRange_t>(), 16);
         assert_eq!(size_of::<OmDecoder_indexRead_t>(), 64);
         assert_eq!(size_of::<OmDecoder_t>(), 112);
+    }
+
+    #[test]
+    fn decode_rejects_invalid_stored_enum_values() {
+        let mut decoder = unsafe { core::mem::zeroed::<OmDecoder_t>() };
+        decoder.data_type = u8::MAX;
+        decoder.compression = OmCompression_t::COMPRESSION_NONE as u8;
+        let mut error = OmError_t::ERROR_OK;
+        let ok = unsafe {
+            om_decoder_decode_chunks(
+                &decoder,
+                OmRange_t { lowerBound: 0, upperBound: 0 },
+                core::ptr::null(),
+                0,
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                &mut error,
+            )
+        };
+        assert!(!ok);
+        assert_eq!(error, OmError_t::ERROR_INVALID_DATA_TYPE);
+
+        decoder.data_type = OmDataType_t::DATA_TYPE_FLOAT_ARRAY as u8;
+        decoder.compression = u8::MAX;
+        error = OmError_t::ERROR_OK;
+        let ok = unsafe {
+            om_decoder_decode_chunks(
+                &decoder,
+                OmRange_t { lowerBound: 0, upperBound: 0 },
+                core::ptr::null(),
+                0,
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                &mut error,
+            )
+        };
+        assert!(!ok);
+        assert_eq!(error, OmError_t::ERROR_INVALID_COMPRESSION_TYPE);
     }
 }

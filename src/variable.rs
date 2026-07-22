@@ -194,7 +194,7 @@ pub unsafe extern "C" fn om_variable_get_type(variable: *const c_void) -> OmData
         OmMemoryLayout_t::OM_MEMORY_LAYOUT_LEGACY => OmDataType_t::DATA_TYPE_FLOAT_ARRAY,
         OmMemoryLayout_t::OM_MEMORY_LAYOUT_ARRAY | OmMemoryLayout_t::OM_MEMORY_LAYOUT_SCALAR => {
             let meta: OmVariableV3_t = read_struct(variable as *const u8);
-            core::mem::transmute::<u32, OmDataType_t>(meta.data_type as u32)
+            OmDataType_t::try_from(meta.data_type).unwrap_or(OmDataType_t::DATA_TYPE_NONE)
         }
     }
 }
@@ -210,12 +210,14 @@ pub unsafe extern "C" fn om_variable_get_compression(variable: *const c_void) ->
             if meta.version == 1 {
                 OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16
             } else {
-                core::mem::transmute::<u32, OmCompression_t>(meta.compression_type as u32)
+                OmCompression_t::try_from(meta.compression_type)
+                    .unwrap_or(OmCompression_t::COMPRESSION_NONE)
             }
         }
         OmMemoryLayout_t::OM_MEMORY_LAYOUT_ARRAY | OmMemoryLayout_t::OM_MEMORY_LAYOUT_SCALAR => {
             let meta: OmVariableV3_t = read_struct(variable as *const u8);
-            core::mem::transmute::<u32, OmCompression_t>(meta.compression_type as u32)
+            OmCompression_t::try_from(meta.compression_type)
+                .unwrap_or(OmCompression_t::COMPRESSION_NONE)
         }
     }
 }
@@ -635,10 +637,14 @@ pub unsafe extern "C" fn om_variable_validate(
             } else {
                 0
             };
+            let data_type = match OmDataType_t::try_from(meta.data_type) {
+                Ok(value) => value,
+                Err(()) => return OmError_t::ERROR_INVALID_DATA_TYPE,
+            };
             let expected = om_variable_write_scalar_size(
                 meta.name_size,
                 meta.children_count,
-                core::mem::transmute::<u32, OmDataType_t>(meta.data_type as u32),
+                data_type,
                 string_size,
             );
             if (expected as u64) > buffer_size {

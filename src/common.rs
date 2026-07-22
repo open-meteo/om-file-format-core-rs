@@ -43,14 +43,66 @@ pub enum OmDataType_t {
     DATA_TYPE_STRING_ARRAY = 22,
 }
 
+impl TryFrom<u8> for OmDataType_t {
+    type Error = ();
+
+    #[inline]
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        use OmDataType_t::*;
+        match value {
+            0 => Ok(DATA_TYPE_NONE),
+            1 => Ok(DATA_TYPE_INT8),
+            2 => Ok(DATA_TYPE_UINT8),
+            3 => Ok(DATA_TYPE_INT16),
+            4 => Ok(DATA_TYPE_UINT16),
+            5 => Ok(DATA_TYPE_INT32),
+            6 => Ok(DATA_TYPE_UINT32),
+            7 => Ok(DATA_TYPE_INT64),
+            8 => Ok(DATA_TYPE_UINT64),
+            9 => Ok(DATA_TYPE_FLOAT),
+            10 => Ok(DATA_TYPE_DOUBLE),
+            11 => Ok(DATA_TYPE_STRING),
+            12 => Ok(DATA_TYPE_INT8_ARRAY),
+            13 => Ok(DATA_TYPE_UINT8_ARRAY),
+            14 => Ok(DATA_TYPE_INT16_ARRAY),
+            15 => Ok(DATA_TYPE_UINT16_ARRAY),
+            16 => Ok(DATA_TYPE_INT32_ARRAY),
+            17 => Ok(DATA_TYPE_UINT32_ARRAY),
+            18 => Ok(DATA_TYPE_INT64_ARRAY),
+            19 => Ok(DATA_TYPE_UINT64_ARRAY),
+            20 => Ok(DATA_TYPE_FLOAT_ARRAY),
+            21 => Ok(DATA_TYPE_DOUBLE_ARRAY),
+            22 => Ok(DATA_TYPE_STRING_ARRAY),
+            _ => Err(()),
+        }
+    }
+}
+
 #[repr(u32)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OmCompression_t {
     COMPRESSION_PFOR_DELTA2D_INT16 = 0,
     COMPRESSION_FPX_XOR2D = 1,
     COMPRESSION_PFOR_DELTA2D = 2,
     COMPRESSION_PFOR_DELTA2D_INT16_LOGARITHMIC = 3,
     COMPRESSION_NONE = 4,
+}
+
+impl TryFrom<u8> for OmCompression_t {
+    type Error = ();
+
+    #[inline]
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        use OmCompression_t::*;
+        match value {
+            0 => Ok(COMPRESSION_PFOR_DELTA2D_INT16),
+            1 => Ok(COMPRESSION_FPX_XOR2D),
+            2 => Ok(COMPRESSION_PFOR_DELTA2D),
+            3 => Ok(COMPRESSION_PFOR_DELTA2D_INT16_LOGARITHMIC),
+            4 => Ok(COMPRESSION_NONE),
+            _ => Err(()),
+        }
+    }
 }
 
 pub const LUT_CHUNK_COUNT: u64 = 64;
@@ -318,6 +370,22 @@ pub fn om_max(a: u64, b: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_enum_conversions_reject_invalid_discriminants() {
+        for raw in 0..=22 {
+            assert_eq!(OmDataType_t::try_from(raw).unwrap() as u8, raw);
+        }
+        for raw in 23..=u8::MAX {
+            assert!(OmDataType_t::try_from(raw).is_err(), "accepted data type {raw}");
+        }
+        for raw in 0..=4 {
+            assert_eq!(OmCompression_t::try_from(raw).unwrap() as u8, raw);
+        }
+        for raw in 5..=u8::MAX {
+            assert!(OmCompression_t::try_from(raw).is_err(), "accepted compression {raw}");
+        }
+    }
     use core::slice;
 
     // --- divide_round_up / om_min / om_max ---
