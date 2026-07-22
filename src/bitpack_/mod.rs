@@ -39,7 +39,7 @@ pub unsafe fn bitpack32(inp: *const u32, n: usize, out: *mut u8, b: u32) -> *mut
 
     for block in 0..full_blocks {
         let inp_slice = slice::from_raw_parts(inp.add(block * 32), 32);
-        let out_slice = slice::from_raw_parts_mut(op, b as usize * 4 + 4);
+        let out_slice = slice::from_raw_parts_mut(op, b as usize * 4);
         bp.compress(inp_slice, out_slice, b as u8);
         op = op.add(b as usize * 4);
     }
@@ -114,7 +114,7 @@ pub unsafe fn bitpack128v32(inp: *const u32, out: *mut u8, b: u32) -> *mut u8 {
 
     let bp = BitPacker4x::new();
     let inp_slice = slice::from_raw_parts(inp, 128);
-    let out_slice = slice::from_raw_parts_mut(out, b as usize * 16 + 4);
+    let out_slice = slice::from_raw_parts_mut(out, b as usize * 16);
     bp.compress(inp_slice, out_slice, b as u8);
     out.add(b as usize * 16)
 }
@@ -240,6 +240,46 @@ mod tests {
             }
 
             assert_eq!(&recovered[..], &input[..], "b={b}: 128v round-trip mismatch");
+        }
+    }
+
+    #[test]
+    fn test_exact_size_horizontal_buffers() {
+        for b in 1..32u32 {
+            let mask = (1u32 << b) - 1;
+            let input: Vec<u32> = (0..32)
+                .map(|i| (i as u32).wrapping_mul(0x9e3779b9) & mask)
+                .collect();
+            let mut compressed = vec![0u8; b as usize * 4];
+            let mut recovered = vec![0u32; 32];
+
+            unsafe {
+                let end = bitpack32(input.as_ptr(), 32, compressed.as_mut_ptr(), b);
+                assert_eq!(end, compressed.as_mut_ptr().add(compressed.len()));
+                let end = bitunpack32(compressed.as_ptr(), 32, recovered.as_mut_ptr(), b);
+                assert_eq!(end, compressed.as_ptr().add(compressed.len()));
+            }
+            assert_eq!(recovered, input, "b={b}");
+        }
+    }
+
+    #[test]
+    fn test_exact_size_vertical_buffers() {
+        for b in 1..32u32 {
+            let mask = (1u32 << b) - 1;
+            let input: Vec<u32> = (0..128)
+                .map(|i| (i as u32).wrapping_mul(0x9e3779b9) & mask)
+                .collect();
+            let mut compressed = vec![0u8; b as usize * 16];
+            let mut recovered = vec![0u32; 128];
+
+            unsafe {
+                let end = bitpack128v32(input.as_ptr(), compressed.as_mut_ptr(), b);
+                assert_eq!(end, compressed.as_mut_ptr().add(compressed.len()));
+                let end = bitunpack128v32(compressed.as_ptr(), recovered.as_mut_ptr(), b);
+                assert_eq!(end, compressed.as_ptr().add(compressed.len()));
+            }
+            assert_eq!(recovered, input, "b={b}");
         }
     }
 

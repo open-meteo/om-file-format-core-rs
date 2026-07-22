@@ -1089,7 +1089,7 @@ unsafe fn vbenc8_stub(_inp: *const u8, _n: u32, out: *mut u8) -> *mut u8 { out }
 // vbenc16/32/64: encode n values of type T using variable-byte encoding.
 // These come from vint.rs.
 unsafe fn vbenc16(inp: *const u16, n: u32, out: *mut u8) -> *mut u8 {
-    crate::vint::vbenc32(inp as *const u32, n, out)
+    crate::vint::vbenc16(inp, n, out)
 }
 unsafe fn vbenc32(inp: *const u32, n: u32, out: *mut u8) -> *mut u8 {
     crate::vint::vbenc32(inp, n, out)
@@ -1289,7 +1289,7 @@ macro_rules! def_p4dec {
 // vbdec wrappers.
 unsafe fn vbdec8_stub(_inp: *const u8, _n: u32, _out: *mut u8) -> *const u8 { _inp }
 unsafe fn vbdec16(inp: *const u8, n: u32, out: *mut u16) -> *const u8 {
-    crate::vint::vbdec32_simple(inp, n, out as *mut u32) as *const u8
+    crate::vint::vbdec16_simple(inp, n, out) as *const u8
 }
 unsafe fn vbdec32(inp: *const u8, n: u32, out: *mut u32) -> *const u8 {
     crate::vint::vbdec32_simple(inp, n, out) as *const u8

@@ -1,5 +1,17 @@
 pub const VSIZE: usize = 128;
 
+/// Initialized stack scratch space with the alignment required by SIMD kernels.
+#[repr(C, align(32))]
+struct AlignedBuf<T, const N: usize>([T; N]);
+
+impl<T: Copy, const N: usize> AlignedBuf<T, N> {
+    #[inline(always)]
+    fn filled(value: T) -> Self { Self([value; N]) }
+
+    #[inline(always)]
+    fn as_mut_slice(&mut self) -> &mut [T; N] { &mut self.0 }
+}
+
 fn clz32(x: u32) -> u32 {
     if x == 0 { return 32; }
     x.leading_zeros()
@@ -120,8 +132,8 @@ pub unsafe fn fpxenc32(inp: *const u32, n: usize, out: *mut u8, start: u32) -> u
     let end = inp.add(n & !(VSIZE - 1));
 
     while ip != end {
-        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u32, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
 
         let b = xor_encode_block32(ip, p.as_mut_ptr(), &mut start_val);
 
@@ -143,8 +155,8 @@ pub unsafe fn fpxenc32(inp: *const u32, n: usize, out: *mut u8, start: u32) -> u
     let remaining = (inp.add(n) as usize - ip as usize) / 4;
     if remaining > 0 {
         let mut b: u32 = 0;
-        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u32, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         for i in 0..remaining {
             let u = *ip.add(i);
             let xor_val = u ^ start_val;
@@ -179,8 +191,8 @@ pub unsafe fn fpxdec32(inp: *const u8, n: usize, out: *mut u32, start: u32) -> u
     while op != end {
         let shift = *ip as u32;
         ip = ip.add(1);
-        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u32, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         ip = crate::vp4::p4dec128v32(ip, VSIZE as u32, p.as_mut_ptr());
         if shift >= 32 {
             for i in 0..VSIZE { *op.add(i) = start_val; }
@@ -199,8 +211,8 @@ pub unsafe fn fpxdec32(inp: *const u8, n: usize, out: *mut u32, start: u32) -> u
     if remaining > 0 {
         let shift = *ip as u32;
         ip = ip.add(1);
-        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u32, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         ip = crate::vp4::p4dec32(ip, remaining as u32, p.as_mut_ptr());
         if shift >= 32 {
             for i in 0..remaining { *op.add(i) = start_val; }
@@ -226,8 +238,8 @@ pub unsafe fn fpxenc64(inp: *const u64, n: usize, out: *mut u8, start: u64) -> u
 
     while ip != end {
         let mut b: u64 = 0;
-        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u64, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         for i in 0..VSIZE {
             let u = *ip.add(i);
             let xor_val = u ^ start_val;
@@ -253,8 +265,8 @@ pub unsafe fn fpxenc64(inp: *const u64, n: usize, out: *mut u8, start: u64) -> u
     let remaining = (inp.add(n) as usize - ip as usize) / 8;
     if remaining > 0 {
         let mut b: u64 = 0;
-        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u64, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         for i in 0..remaining {
             let u = *ip.add(i);
             let xor_val = u ^ start_val;
@@ -289,8 +301,8 @@ pub unsafe fn fpxdec64(inp: *const u8, n: usize, out: *mut u64, start: u64) -> u
     while op != end {
         let shift = *ip as u32;
         ip = ip.add(1);
-        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u64, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         ip = crate::vp4::p4dec128v64(ip, VSIZE as u32, p.as_mut_ptr());
         if shift >= 64 {
             for i in 0..VSIZE { *op.add(i) = start_val; }
@@ -309,8 +321,8 @@ pub unsafe fn fpxdec64(inp: *const u8, n: usize, out: *mut u64, start: u64) -> u
     if remaining > 0 {
         let shift = *ip as u32;
         ip = ip.add(1);
-        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u64, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         ip = crate::vp4::p4dec64(ip, remaining as u32, p.as_mut_ptr());
         if shift >= 64 {
             for i in 0..remaining { *op.add(i) = start_val; }
@@ -338,8 +350,8 @@ pub unsafe fn p4nzzenc128v32(inp: *const u32, n: usize, out: *mut u8, start: u32
     let end = inp.add(n & !(VSIZE - 1));
 
     while ip != end {
-        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u32, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         for i in 0..VSIZE {
             let u = *ip.add(i);
             let d = u.wrapping_sub(prev);
@@ -353,8 +365,8 @@ pub unsafe fn p4nzzenc128v32(inp: *const u32, n: usize, out: *mut u8, start: u32
     }
     let remaining = (inp.add(n) as usize - ip as usize) / 4;
     if remaining > 0 {
-        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u32, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         for i in 0..remaining {
             let u = *ip.add(i);
             let d = u.wrapping_sub(prev);
@@ -377,8 +389,8 @@ pub unsafe fn p4nzzdec128v32(inp: *const u8, n: usize, out: *mut u32, start: u32
     let end = out.add(n & !(VSIZE - 1));
 
     while op != end {
-        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u32, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         ip = crate::vp4::p4dec32(ip, VSIZE as u32, p.as_mut_ptr());
         for i in 0..VSIZE {
             let zz = p[i];
@@ -392,8 +404,8 @@ pub unsafe fn p4nzzdec128v32(inp: *const u8, n: usize, out: *mut u32, start: u32
     }
     let remaining = ((out.add(n) as usize) - (op as usize)) / 4;
     if remaining > 0 {
-        let mut p = core::mem::MaybeUninit::<[u32; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u32, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         ip = crate::vp4::p4dec32(ip, remaining as u32, p.as_mut_ptr());
         for i in 0..remaining {
             let zz = p[i];
@@ -416,8 +428,8 @@ pub unsafe fn p4nzzenc128v64(inp: *const u64, n: usize, out: *mut u8, start: u64
     let end = inp.add(n & !(VSIZE - 1));
 
     while ip != end {
-        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u64, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         for i in 0..VSIZE {
             let u = *ip.add(i);
             let d = u.wrapping_sub(prev);
@@ -431,8 +443,8 @@ pub unsafe fn p4nzzenc128v64(inp: *const u64, n: usize, out: *mut u8, start: u64
     }
     let remaining = (inp.add(n) as usize - ip as usize) / 8;
     if remaining > 0 {
-        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u64, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         for i in 0..remaining {
             let u = *ip.add(i);
             let d = u.wrapping_sub(prev);
@@ -455,8 +467,8 @@ pub unsafe fn p4nzzdec128v64(inp: *const u8, n: usize, out: *mut u64, start: u64
     let end = out.add(n & !(VSIZE - 1));
 
     while op != end {
-        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u64, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         ip = crate::vp4::p4dec64(ip, VSIZE as u32, p.as_mut_ptr());
         for i in 0..VSIZE {
             let zz = p[i];
@@ -470,8 +482,8 @@ pub unsafe fn p4nzzdec128v64(inp: *const u8, n: usize, out: *mut u64, start: u64
     }
     let remaining = ((out.add(n) as usize) - (op as usize)) / 8;
     if remaining > 0 {
-        let mut p = core::mem::MaybeUninit::<[u64; VSIZE + 32]>::uninit();
-        let p = p.assume_init_mut();
+        let mut p = AlignedBuf::<u64, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
         ip = crate::vp4::p4dec64(ip, remaining as u32, p.as_mut_ptr());
         for i in 0..remaining {
             let zz = p[i];
@@ -489,6 +501,57 @@ pub unsafe fn p4nzzdec128v64(inp: *const u8, n: usize, out: *mut u64, start: u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scratch_buffers_are_32_byte_aligned() {
+        assert_eq!(core::mem::align_of::<AlignedBuf<u32, { VSIZE + 32 }>>(), 32);
+        assert_eq!(core::mem::align_of::<AlignedBuf<u64, { VSIZE + 32 }>>(), 32);
+    }
+
+    #[test]
+    fn fpx32_block_boundaries_round_trip_with_guards() {
+        for n in [0, 17, 127, 128, 129, 256] {
+            let input: Vec<u32> = (0..n)
+                .map(|i| (i as u32).wrapping_mul(0x9e37_79b9).rotate_left((i % 31) as u32))
+                .collect();
+            let mut compressed = vec![0xa5; 2 + 4096 + 2];
+            let len = unsafe { fpxenc32(input.as_ptr(), n, compressed.as_mut_ptr().add(2), 0) };
+            assert_eq!(&compressed[..2], &[0xa5; 2]);
+            assert_eq!(&compressed[2 + 4096..], &[0xa5; 2]);
+
+            let mut output = vec![0xdead_beef; n + 2];
+            let consumed = unsafe {
+                fpxdec32(compressed.as_ptr().add(2), n, output.as_mut_ptr().add(1), 0)
+            };
+            assert_eq!(consumed, len, "cursor mismatch at n={n}");
+            assert_eq!(&output[1..1 + n], &input, "round trip failed at n={n}");
+            assert_eq!((output[0], output[n + 1]), (0xdead_beef, 0xdead_beef));
+        }
+    }
+
+    #[test]
+    fn fpx64_block_boundaries_round_trip_with_guards() {
+        for n in [0, 17, 127, 128, 129, 256] {
+            let input: Vec<u64> = (0..n)
+                .map(|i| (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left((i % 63) as u32))
+                .collect();
+            let mut compressed = vec![0xa5; 2 + 8192 + 2];
+            let len = unsafe { fpxenc64(input.as_ptr(), n, compressed.as_mut_ptr().add(2), 0) };
+            assert_eq!(&compressed[..2], &[0xa5; 2]);
+            assert_eq!(&compressed[2 + 8192..], &[0xa5; 2]);
+
+            let mut output = vec![0xdead_beef_dead_beef; n + 2];
+            let consumed = unsafe {
+                fpxdec64(compressed.as_ptr().add(2), n, output.as_mut_ptr().add(1), 0)
+            };
+            assert_eq!(consumed, len, "cursor mismatch at n={n}");
+            assert_eq!(&output[1..1 + n], &input, "round trip failed at n={n}");
+            assert_eq!(
+                (output[0], output[n + 1]),
+                (0xdead_beef_dead_beef, 0xdead_beef_dead_beef)
+            );
+        }
+    }
 
     #[test]
     fn fpxenc32_dec32_rt() {

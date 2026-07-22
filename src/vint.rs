@@ -18,6 +18,43 @@ pub fn vblen32(x: u32) -> u32 {
     else { bsr32(x).div_ceil(8) + 1 }
 }
 
+/// Encode `n` 16-bit values using TurboVByte's 16-bit wire format.
+///
+/// This is not equivalent to reinterpreting `inp` as `u32`: values are read at
+/// two-byte strides and C replaces expansion beyond `2 * n` bytes with `0xff`
+/// followed by the raw `u16` bytes.
+///
+/// # Safety
+/// `inp` must contain `n` aligned, initialized values. `out` must have room for
+/// the speculative encoding (up to `3 * n` bytes) and must not overlap `inp`.
+#[inline]
+pub unsafe fn vbenc16(inp: *const u16, n: u32, out: *mut u8) -> *mut u8 {
+    let mut op = out;
+    for i in 0..n as usize {
+        let x = *inp.add(i) as u32;
+        if x < VB_OFS1 {
+            *op = x as u8; op = op.add(1);
+        } else if x < VB_OFS2 {
+            stou16(op, bswap16(((VB_OFS1 << 8) + (x - VB_OFS1)) as u16));
+            op = op.add(2);
+        } else {
+            // VB_OFS3 is greater than u16::MAX.
+            *op = (VB_BA2 + ((x - VB_OFS2) >> 16)) as u8;
+            stou16(op.add(1), x.wrapping_sub(VB_OFS2) as u16);
+            op = op.add(3);
+        }
+    }
+
+    let raw_len = n as usize * core::mem::size_of::<u16>();
+    if op.offset_from(out) as usize > raw_len {
+        *out = (VB_MAX + 1) as u8;
+        std::ptr::copy_nonoverlapping(inp.cast::<u8>(), out.add(1), raw_len);
+        out.add(1 + raw_len)
+    } else {
+        op
+    }
+}
+
 #[inline]
 pub fn vblen64(x: u64) -> u32 {
     if x < (1 << 7) { 1 }
@@ -101,6 +138,42 @@ pub unsafe fn vbdec32(_inp: *const u8, _n: u32, _out: *mut u32) -> *mut u8 {
 
 pub unsafe fn vbdec64(_inp: *const u8, _n: u32, _out: *mut u64) -> *mut u8 {
     unimplemented!("vbdec64")
+}
+
+/// Decode `n` values encoded by [`vbenc16`].
+///
+/// # Safety
+/// `inp` must contain a complete encoding. `out` must hold `n` aligned values,
+/// and the input and output regions must not overlap.
+#[inline]
+pub unsafe fn vbdec16_simple(inp: *const u8, n: u32, out: *mut u16) -> *mut u8 {
+    if n == 0 { return inp.cast_mut(); }
+
+    if *inp == (VB_MAX + 1) as u8 {
+        let raw_len = n as usize * core::mem::size_of::<u16>();
+        std::ptr::copy_nonoverlapping(inp.add(1), out.cast::<u8>(), raw_len);
+        return inp.add(1 + raw_len).cast_mut();
+    }
+
+    let mut ip = inp;
+    for i in 0..n as usize {
+        let b0 = *ip as u32;
+        let x = if b0 < VB_OFS1 {
+            ip = ip.add(1);
+            b0
+        } else if b0 < VB_BA2 {
+            let value = ((b0 << 8) + *ip.add(1) as u32)
+                .wrapping_add(VB_OFS1.wrapping_sub(VB_OFS1 << 8));
+            ip = ip.add(2);
+            value
+        } else {
+            let value = ctou16(ip.add(1)) as u32 + ((b0 - VB_BA2) << 16) + VB_OFS2;
+            ip = ip.add(3);
+            value
+        };
+        *out.add(i) = x as u16;
+    }
+    ip.cast_mut()
 }
 
 /// Decode `n` values encoded by `vbenc32` into `out`. Returns pointer past last consumed byte.
@@ -198,6 +271,55 @@ pub unsafe fn vbdec64_simple(inp: *const u8, n: u32, out: *mut u64) -> *mut u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CANARY: u8 = 0xa5;
+
+    fn encode16_with_canaries(data: &[u16]) -> Vec<u8> {
+        let mut guarded = vec![CANARY; 2 + data.len() * 3 + 2];
+        let start = unsafe { guarded.as_mut_ptr().add(2) };
+        let end = unsafe { vbenc16(data.as_ptr(), data.len() as u32, start) };
+        let written = unsafe { end.offset_from(start) as usize };
+        assert_eq!(&guarded[..2], &[CANARY; 2]);
+        // C first writes a speculative stream before replacing expansion with raw data.
+        assert_eq!(&guarded[2 + data.len() * 3..], &[CANARY; 2]);
+        guarded[2..2 + written].to_vec()
+    }
+
+    #[test]
+    fn test_vb16_wire_boundaries_and_cursor() {
+        let data = [0, 176, 177, 16_560, 16_561, u16::MAX];
+        let encoded = encode16_with_canaries(&data);
+        assert_eq!(encoded, [
+            0x00, 0xb0, 0xb1, 0x00, 0xf0, 0xff, 0xf1, 0x00, 0x00, 0xf1, 0x4e, 0xbf,
+        ]);
+
+        let mut decoded = [0xdead_u16; 8];
+        let end = unsafe {
+            vbdec16_simple(encoded.as_ptr(), data.len() as u32, decoded.as_mut_ptr().add(1))
+        };
+        assert_eq!(unsafe { end.offset_from(encoded.as_ptr()) as usize }, encoded.len());
+        assert_eq!(&decoded[1..1 + data.len()], &data);
+        assert_eq!((decoded[0], decoded[7]), (0xdead, 0xdead));
+    }
+
+    #[test]
+    fn test_vb16_raw_fallback_and_canaries() {
+        let data = [u16::MAX; 8];
+        let encoded = encode16_with_canaries(&data);
+        assert_eq!(encoded.len(), 1 + data.len() * 2);
+        assert_eq!(encoded[0], 0xff);
+        assert_eq!(&encoded[1..], unsafe {
+            core::slice::from_raw_parts(data.as_ptr().cast::<u8>(), data.len() * 2)
+        });
+
+        let mut decoded = [0xbeef_u16; 10];
+        let end = unsafe {
+            vbdec16_simple(encoded.as_ptr(), data.len() as u32, decoded.as_mut_ptr().add(1))
+        };
+        assert_eq!(unsafe { end.offset_from(encoded.as_ptr()) as usize }, encoded.len());
+        assert_eq!(&decoded[1..9], &data);
+        assert_eq!((decoded[0], decoded[9]), (0xbeef, 0xbeef));
+    }
 
     // --- vblen: expected byte lengths per value ---
 
