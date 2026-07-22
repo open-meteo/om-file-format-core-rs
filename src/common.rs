@@ -210,7 +210,7 @@ pub fn om_get_bytes_per_element_compressed(
 }
 
 #[inline(always)]
-fn copy_float_to_int16_scalar(src: &[f32], dst: &mut [i16], scale_factor: f32, add_offset: f32) {
+fn copy_float_to_int16_impl(src: &[f32], dst: &mut [i16], scale_factor: f32, add_offset: f32) {
     for (s, d) in src.iter().zip(dst.iter_mut()) {
         let val = *s;
         *d = if val.is_nan() {
@@ -231,7 +231,7 @@ fn copy_float_to_int16_scalar(src: &[f32], dst: &mut [i16], scale_factor: f32, a
 }
 
 #[inline(always)]
-fn copy_float_to_int32_scalar(src: &[f32], dst: &mut [i32], scale_factor: f32, add_offset: f32) {
+fn copy_float_to_int32_impl(src: &[f32], dst: &mut [i32], scale_factor: f32, add_offset: f32) {
     for (s, d) in src.iter().zip(dst.iter_mut()) {
         let val = *s;
         *d = if val.is_nan() {
@@ -265,7 +265,7 @@ pub fn om_common_copy_float_to_int16(
     scale_factor: f32,
     add_offset: f32,
 ) {
-    copy_float_to_int16_scalar(src, dst, scale_factor, add_offset);
+    copy_float_to_int16_impl(src, dst, scale_factor, add_offset);
 }
 
 #[inline(always)]
@@ -275,7 +275,7 @@ pub fn om_common_copy_float_to_int32(
     scale_factor: f32,
     add_offset: f32,
 ) {
-    copy_float_to_int32_scalar(src, dst, scale_factor, add_offset);
+    copy_float_to_int32_impl(src, dst, scale_factor, add_offset);
 }
 
 #[inline(always)]

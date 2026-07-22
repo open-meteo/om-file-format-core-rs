@@ -1,137 +1,121 @@
-pub unsafe fn delta2d_decode8(length0: usize, length1: usize, chunk_buffer: &mut [i8]) {
-    if length0 <= 1 {
-        return;
-    }
-    for d0 in 1..length0 {
-        for d1 in 0..length1 {
-            let idx = d0 * length1 + d1;
-            let prev = (d0 - 1) * length1 + d1;
-            chunk_buffer[idx] = chunk_buffer[idx].wrapping_add(chunk_buffer[prev]);
+macro_rules! define_delta2d_wrapping {
+    ($decode:ident, $encode:ident, $type:ty) => {
+        /// Applies the inverse row-wise delta transform in place.
+        ///
+        /// # Safety
+        ///
+        /// Retained as an unsafe API for compatibility with the translated codec
+        /// internals. A short slice is rejected before pointer traversal begins.
+        #[inline(never)]
+        pub unsafe fn $decode(length0: usize, length1: usize, chunk_buffer: &mut [$type]) {
+            if length0 <= 1 || length1 == 0 {
+                return;
+            }
+            let length = length0
+                .checked_mul(length1)
+                .expect("delta2d dimensions overflow");
+            let data = chunk_buffer[..length].as_mut_ptr();
+            let mut previous = data;
+            let mut current = data.add(length1);
+            for _ in 1..length0 {
+                for column in 0..length1 {
+                    let value = current.add(column);
+                    *value = (*value).wrapping_add(*previous.add(column));
+                }
+                previous = current;
+                current = current.add(length1);
+            }
         }
-    }
+
+        /// Applies the row-wise delta transform in place.
+        ///
+        /// # Safety
+        ///
+        /// Retained as an unsafe API for compatibility with the translated codec
+        /// internals. A short slice is rejected before pointer traversal begins.
+        #[inline(never)]
+        pub unsafe fn $encode(length0: usize, length1: usize, chunk_buffer: &mut [$type]) {
+            if length0 <= 1 || length1 == 0 {
+                return;
+            }
+            let length = length0
+                .checked_mul(length1)
+                .expect("delta2d dimensions overflow");
+            let data = chunk_buffer[..length].as_mut_ptr();
+            let mut current = data.add((length0 - 1) * length1);
+            for _ in (1..length0).rev() {
+                let previous = current.sub(length1);
+                for column in 0..length1 {
+                    let value = current.add(column);
+                    *value = (*value).wrapping_sub(*previous.add(column));
+                }
+                current = previous;
+            }
+        }
+    };
 }
 
-pub unsafe fn delta2d_encode8(length0: usize, length1: usize, chunk_buffer: &mut [i8]) {
-    if length0 <= 1 {
-        return;
-    }
-    for d0 in (1..length0).rev() {
-        for d1 in 0..length1 {
-            let idx = d0 * length1 + d1;
-            let prev = (d0 - 1) * length1 + d1;
-            chunk_buffer[idx] = chunk_buffer[idx].wrapping_sub(chunk_buffer[prev]);
-        }
-    }
-}
+define_delta2d_wrapping!(delta2d_decode8, delta2d_encode8, i8);
+define_delta2d_wrapping!(delta2d_decode16, delta2d_encode16, i16);
+define_delta2d_wrapping!(delta2d_decode32, delta2d_encode32, i32);
+define_delta2d_wrapping!(delta2d_decode64, delta2d_encode64, i64);
 
-pub unsafe fn delta2d_decode16(length0: usize, length1: usize, chunk_buffer: &mut [i16]) {
-    if length0 <= 1 {
-        return;
-    }
-    for d0 in 1..length0 {
-        for d1 in 0..length1 {
-            let idx = d0 * length1 + d1;
-            let prev = (d0 - 1) * length1 + d1;
-            chunk_buffer[idx] = chunk_buffer[idx].wrapping_add(chunk_buffer[prev]);
-        }
-    }
-}
-
-pub unsafe fn delta2d_encode16(length0: usize, length1: usize, chunk_buffer: &mut [i16]) {
-    if length0 <= 1 {
-        return;
-    }
-    for d0 in (1..length0).rev() {
-        for d1 in 0..length1 {
-            let idx = d0 * length1 + d1;
-            let prev = (d0 - 1) * length1 + d1;
-            chunk_buffer[idx] = chunk_buffer[idx].wrapping_sub(chunk_buffer[prev]);
-        }
-    }
-}
-
-pub unsafe fn delta2d_decode32(length0: usize, length1: usize, chunk_buffer: &mut [i32]) {
-    if length0 <= 1 {
-        return;
-    }
-    for d0 in 1..length0 {
-        for d1 in 0..length1 {
-            let idx = d0 * length1 + d1;
-            let prev = (d0 - 1) * length1 + d1;
-            chunk_buffer[idx] = chunk_buffer[idx].wrapping_add(chunk_buffer[prev]);
-        }
-    }
-}
-
-pub unsafe fn delta2d_encode32(length0: usize, length1: usize, chunk_buffer: &mut [i32]) {
-    if length0 <= 1 {
-        return;
-    }
-    for d0 in (1..length0).rev() {
-        for d1 in 0..length1 {
-            let idx = d0 * length1 + d1;
-            let prev = (d0 - 1) * length1 + d1;
-            chunk_buffer[idx] = chunk_buffer[idx].wrapping_sub(chunk_buffer[prev]);
-        }
-    }
-}
-
-pub unsafe fn delta2d_decode64(length0: usize, length1: usize, chunk_buffer: &mut [i64]) {
-    if length0 <= 1 {
-        return;
-    }
-    for d0 in 1..length0 {
-        for d1 in 0..length1 {
-            let idx = d0 * length1 + d1;
-            let prev = (d0 - 1) * length1 + d1;
-            chunk_buffer[idx] = chunk_buffer[idx].wrapping_add(chunk_buffer[prev]);
-        }
-    }
-}
-
-pub unsafe fn delta2d_encode64(length0: usize, length1: usize, chunk_buffer: &mut [i64]) {
-    if length0 <= 1 {
-        return;
-    }
-    for d0 in (1..length0).rev() {
-        for d1 in 0..length1 {
-            let idx = d0 * length1 + d1;
-            let prev = (d0 - 1) * length1 + d1;
-            chunk_buffer[idx] = chunk_buffer[idx].wrapping_sub(chunk_buffer[prev]);
-        }
-    }
-}
-
+/// Applies the inverse row-wise f32 XOR transform in place.
+///
+/// # Safety
+///
+/// A short slice is rejected before pointer traversal begins.
+#[inline(never)]
 pub unsafe fn delta2d_decode_xor(length0: usize, length1: usize, chunk_buffer: &mut [f32]) {
-    if length0 <= 1 {
+    if length0 <= 1 || length1 == 0 {
         return;
     }
-    for d0 in 1..length0 {
-        for d1 in 0..length1 {
-            let idx = d0 * length1 + d1;
-            let prev = (d0 - 1) * length1 + d1;
-            let a = chunk_buffer[idx].to_bits();
-            let b = chunk_buffer[prev].to_bits();
-            chunk_buffer[idx] = f32::from_bits(a ^ b);
+    let length = length0
+        .checked_mul(length1)
+        .expect("delta2d dimensions overflow");
+    let data = chunk_buffer[..length].as_mut_ptr();
+    let mut previous = data;
+    let mut current = data.add(length1);
+    for _ in 1..length0 {
+        for column in 0..length1 {
+            let value = current.add(column);
+            *value = f32::from_bits((*value).to_bits() ^ (*previous.add(column)).to_bits());
         }
+        previous = current;
+        current = current.add(length1);
     }
 }
 
+/// Applies the row-wise f32 XOR transform in place.
+///
+/// # Safety
+///
+/// A short slice is rejected before pointer traversal begins.
+#[inline(never)]
 pub unsafe fn delta2d_encode_xor(length0: usize, length1: usize, chunk_buffer: &mut [f32]) {
-    if length0 <= 1 {
+    if length0 <= 1 || length1 == 0 {
         return;
     }
-    for d0 in (1..length0).rev() {
-        for d1 in 0..length1 {
-            let idx = d0 * length1 + d1;
-            let prev = (d0 - 1) * length1 + d1;
-            let a = chunk_buffer[idx].to_bits();
-            let b = chunk_buffer[prev].to_bits();
-            chunk_buffer[idx] = f32::from_bits(a ^ b);
+    let length = length0
+        .checked_mul(length1)
+        .expect("delta2d dimensions overflow");
+    let data = chunk_buffer[..length].as_mut_ptr();
+    let mut current = data.add((length0 - 1) * length1);
+    for _ in (1..length0).rev() {
+        let previous = current.sub(length1);
+        for column in 0..length1 {
+            let value = current.add(column);
+            *value = f32::from_bits((*value).to_bits() ^ (*previous.add(column)).to_bits());
         }
+        current = previous;
     }
 }
 
+/// Reproduces the legacy C f64 XOR decode, including its 32-bit word stride.
+///
+/// # Safety
+///
+/// The dimensions must describe elements within `chunk_buffer`.
 pub unsafe fn delta2d_decode_xor_double(length0: usize, length1: usize, chunk_buffer: &mut [f64]) {
     if length0 <= 1 {
         return;
@@ -153,6 +137,11 @@ pub unsafe fn delta2d_decode_xor_double(length0: usize, length1: usize, chunk_bu
     }
 }
 
+/// Reproduces the legacy C f64 XOR encode, including its 32-bit word stride.
+///
+/// # Safety
+///
+/// The dimensions must describe elements within `chunk_buffer`.
 pub unsafe fn delta2d_encode_xor_double(length0: usize, length1: usize, chunk_buffer: &mut [f64]) {
     if length0 <= 1 {
         return;
