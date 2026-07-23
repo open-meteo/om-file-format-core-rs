@@ -609,6 +609,34 @@ unsafe fn bitunpack32(inp: *const u8, n: u32, out: *mut u32, b: u32) -> *mut u8 
     crate::bitpack_::bitunpack32(inp, n as usize, out, b) as *mut u8
 }
 
+/// The V3 LUT codec stores 64 offsets per segment: one starting value followed
+/// by exactly 63 horizontal deltas. Keeping that fixed trip count visible lets
+/// LLVM emit the same straight-line load/shift shape as C's width templates.
+#[inline(always)]
+unsafe fn bitunpack64_lut_width<const B: usize>(inp: *const u8, out: *mut u64) -> *mut u8 {
+    const VALUES: usize = 63;
+    let mask = (1u64 << B) - 1;
+    for index in 0..VALUES - 7 {
+        let bit = index * B;
+        let byte = bit / 8;
+        let shift = bit & 7;
+        let window = core::ptr::read_unaligned(inp.add(byte).cast::<u64>());
+        *out.add(index) = (window >> shift) & mask;
+    }
+    for index in VALUES - 7..VALUES {
+        let bit = index * B;
+        let byte = bit / 8;
+        let shift = bit & 7;
+        let value_bytes = (shift + B).div_ceil(8);
+        let mut window = 0u64;
+        for offset in 0..value_bytes {
+            window |= (*inp.add(byte + offset) as u64) << (offset * 8);
+        }
+        *out.add(index) = (window >> shift) & mask;
+    }
+    inp.add((VALUES * B).div_ceil(8)) as *mut u8
+}
+
 unsafe fn bitunpack64(inp: *const u8, n: u32, out: *mut u64, b: u32) -> *mut u8 {
     if b == 0 || n == 0 {
         for i in 0..n as usize {
@@ -619,6 +647,14 @@ unsafe fn bitunpack64(inp: *const u8, n: u32, out: *mut u64, b: u32) -> *mut u8 
     if b == 64 {
         core::ptr::copy_nonoverlapping(inp, out.cast::<u8>(), n as usize * 8);
         return inp.add(n as usize * 8) as *mut u8;
+    }
+    if n == 63 {
+        if b == 9 {
+            return bitunpack64_lut_width::<9>(inp, out);
+        }
+        if b == 10 {
+            return bitunpack64_lut_width::<10>(inp, out);
+        }
     }
     let mask = bzhi64(u64::MAX, b);
     let mut bw = load64(inp);
@@ -986,9 +1022,43 @@ macro_rules! def_bitdec {
 }
 
 def_bitdec!(bitddec8, u8, 0u8);
-def_bitdec!(bitddec64, u64, 0u64);
 def_bitdec!(bitd1dec8, u8, 1u8);
-def_bitdec!(bitd1dec64, u64, 1u64);
+
+#[inline(always)]
+unsafe fn bitddec64(out: *mut u64, n: u32, start: u64) {
+    bitddec64_const::<0>(out, n, start);
+}
+
+#[inline(always)]
+unsafe fn bitd1dec64(out: *mut u64, n: u32, start: u64) {
+    bitddec64_const::<1>(out, n, start);
+}
+
+#[inline(always)]
+unsafe fn bitddec64_const<const DELTA: u64>(out: *mut u64, n: u32, mut previous: u64) {
+    let n = n as usize;
+    let full = n / 4 * 4;
+    for index in (0..full).step_by(4) {
+        previous = previous.wrapping_add(*out.add(index)).wrapping_add(DELTA);
+        *out.add(index) = previous;
+        previous = previous
+            .wrapping_add(*out.add(index + 1))
+            .wrapping_add(DELTA);
+        *out.add(index + 1) = previous;
+        previous = previous
+            .wrapping_add(*out.add(index + 2))
+            .wrapping_add(DELTA);
+        *out.add(index + 2) = previous;
+        previous = previous
+            .wrapping_add(*out.add(index + 3))
+            .wrapping_add(DELTA);
+        *out.add(index + 3) = previous;
+    }
+    for index in full..n {
+        previous = previous.wrapping_add(*out.add(index)).wrapping_add(DELTA);
+        *out.add(index) = previous;
+    }
+}
 
 macro_rules! def_bitdec_native {
     ($name:ident, $T:ty, $delta:expr, $native:path, $portable:path) => {
@@ -1822,11 +1892,20 @@ def_p4dec_pub!(
     _p4dec128v64
 );
 
+#[inline(always)]
+unsafe fn p4zdec128v16_b0(out: *mut u16, previous: u16) {
+    core::slice::from_raw_parts_mut(out, CSIZE).fill(previous);
+}
+
 macro_rules! def_p4dec128v_reconstructed {
-    ($name:ident, $T:ty, $inner:ident, $unpack:ident, $fused_b2:path, $post:ident) => {
+    ($name:ident, $T:ty, $inner:ident, $unpack:ident, $zero:path, $fused_b2:path, $post:ident) => {
         #[inline(always)]
         unsafe fn $name(inp: *const u8, out: *mut $T, previous: $T, simd: bool) -> *mut u8 {
             let header = *inp as u32;
+            if header == 0 {
+                $zero(out, previous);
+                return inp.add(1) as *mut u8;
+            }
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
             if header == 2 && simd {
                 $fused_b2(inp.add(1), out, previous);
@@ -1848,22 +1927,39 @@ def_p4dec128v_reconstructed!(
     u16,
     p4dec128v16_inner,
     bitunpack128v16_block,
+    p4zdec128v16_b0,
     crate::bitpack_::vertical16::bitzunpack128v16_b2_sse2,
     bitzdec16
 );
+
+#[inline(always)]
+unsafe fn p4ddec128v16_b0(out: *mut u16, previous: u16) {
+    core::slice::from_raw_parts_mut(out, CSIZE).fill(previous);
+}
+
 def_p4dec128v_reconstructed!(
     p4ddec128v16_full,
     u16,
     p4dec128v16_inner,
     bitunpack128v16_block,
+    p4ddec128v16_b0,
     crate::bitpack_::vertical16::bitdunpack128v16_b2_sse2,
     bitddec16
 );
+
+#[inline(always)]
+unsafe fn p4d1dec128v16_b0(out: *mut u16, previous: u16) {
+    for index in 0..CSIZE {
+        *out.add(index) = previous.wrapping_add(index as u16 + 1);
+    }
+}
+
 def_p4dec128v_reconstructed!(
     p4d1dec128v16_full,
     u16,
     p4dec128v16_inner,
     bitunpack128v16_block,
+    p4d1dec128v16_b0,
     crate::bitpack_::vertical16::bitd1unpack128v16_b2_sse2,
     bitd1dec16
 );
@@ -2065,7 +2161,6 @@ def_p4denc_block!(p4denc128v32, u32, bitdienc32, p4enc128v32_inner, 0);
 def_p4ddec_block!(p4ddec8, u8, bitddec8, p4dec8);
 def_p4ddec_block!(p4ddec16, u16, bitddec16, p4dec16);
 def_p4ddec_block!(p4ddec32, u32, bitddec32, p4dec32);
-def_p4ddec_block!(p4ddec64, u64, bitddec64, p4dec64);
 def_p4ddec_block!(p4d1dec8, u8, bitd1dec8, p4dec8);
 def_p4ddec_block!(p4d1dec16, u16, bitd1dec16, p4dec16);
 def_p4ddec_block!(p4d1dec32, u32, bitd1dec32, p4dec32);
@@ -2075,6 +2170,53 @@ def_p4ddec_block!(p4zdec16, u16, bitzdec16, p4dec16);
 def_p4ddec_block!(p4zdec32, u32, bitzdec32, p4dec32);
 def_p4ddec_block!(p4zdec64, u64, bitzdec64, p4dec64);
 def_p4ddec_block!(p4ddec128v32, u32, bitddec32, p4dec128v32_inner);
+
+#[inline(always)]
+unsafe fn p4ddec64_lut_width<const B: usize>(
+    inp: *const u8,
+    out: *mut u64,
+    mut previous: u64,
+) -> *mut u8 {
+    const VALUES: usize = 63;
+    let mask = (1u64 << B) - 1;
+    for index in 0..VALUES - 7 {
+        let bit = index * B;
+        let byte = bit / 8;
+        let shift = bit & 7;
+        let window = core::ptr::read_unaligned(inp.add(byte).cast::<u64>());
+        previous = previous.wrapping_add((window >> shift) & mask);
+        *out.add(index) = previous;
+    }
+    for index in VALUES - 7..VALUES {
+        let bit = index * B;
+        let byte = bit / 8;
+        let shift = bit & 7;
+        let value_bytes = (shift + B).div_ceil(8);
+        let mut window = 0u64;
+        for offset in 0..value_bytes {
+            window |= (*inp.add(byte + offset) as u64) << (offset * 8);
+        }
+        previous = previous.wrapping_add((window >> shift) & mask);
+        *out.add(index) = previous;
+    }
+    inp.add((VALUES * B).div_ceil(8)) as *mut u8
+}
+
+#[inline(always)]
+unsafe fn p4ddec64(inp: *const u8, n: u32, out: *mut u64, start: u64) -> *mut u8 {
+    if n == 63 {
+        let header = *inp;
+        if header == 9 {
+            return p4ddec64_lut_width::<9>(inp.add(1), out, start);
+        }
+        if header == 10 {
+            return p4ddec64_lut_width::<10>(inp.add(1), out, start);
+        }
+    }
+    let ip = p4dec64(inp, n, out);
+    bitddec64(out, n, start);
+    ip
+}
 
 // High-level p4ndenc / p4nddec: stores start via vbxput, then processes blocks.
 
@@ -2190,7 +2332,30 @@ def_p4ndenc_hl!(p4ndenc64, u64, bitdienc64, p4denc64, _p4bits64, p4hve64, _p4enc
 def_p4nddec_hl!(p4nddec8, u8, bitddec8, p4dec8, vbxget8);
 def_p4nddec_hl!(p4nddec16, u16, bitddec16, p4dec16, vbxget16);
 def_p4nddec_hl!(p4nddec32, u32, bitddec32, p4dec32, vbxget32);
-def_p4nddec_hl!(p4nddec64, u64, bitddec64, p4dec64, vbxget64);
+
+#[inline]
+pub unsafe fn p4nddec64(inp: *const u8, n: usize, out: *mut u64) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    let mut ip = inp;
+    let mut start = 0u64;
+    vbxget64(&mut ip, &mut start);
+    *out = start;
+    let mut op = out.add(1);
+    let remaining = n - 1;
+    for _ in 0..remaining / CSIZE {
+        ip = p4dec64(ip, CSIZE as u32, op);
+        bitddec64(op, CSIZE as u32, start);
+        start = *op.add(CSIZE - 1);
+        op = op.add(CSIZE);
+    }
+    let rem = remaining & (CSIZE - 1);
+    if rem > 0 {
+        ip = p4ddec64(ip, rem as u32, op, start);
+    }
+    ip.offset_from(inp) as usize
+}
 
 def_p4ndenc_hl!(p4nd1enc8, u8, bitd1enc8, p4d1enc8, _p4bits8, p4hve8, _p4enc8, vbxput8);
 def_p4ndenc_hl!(p4nd1enc16, u16, bitd1enc16, p4d1enc16, _p4bits16, p4hve16, _p4enc16, vbxput16);

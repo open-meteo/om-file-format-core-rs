@@ -708,7 +708,9 @@ pub unsafe extern "C" fn om_decoder_next_data_read(
 
     // V3: compressed LUT
     let index_data_ptr = index_data as *const u8;
-    let mut uncompressed_lut = [0u64; 64 + 32]; // LUT_CHUNK_COUNT + headroom
+    // Native VP4 decoders honor the exact output length, so the historical
+    // translated-code headroom only increased the per-batch stack clear.
+    let mut uncompressed_lut = [0u64; LUT_CHUNK_COUNT as usize];
     let lut_chunk_length = dec.lut_chunk_length;
     let mut lut_chunk = chunk_idx / LUT_CHUNK_COUNT;
     let lut_offset = dr.indexRange.lowerBound / LUT_CHUNK_COUNT * lut_chunk_length;
