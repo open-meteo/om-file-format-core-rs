@@ -266,6 +266,7 @@ unsafe fn om_decode_copy(
 
 /// Advance chunk_index by one step through the multi-dimensional chunk space.
 /// Returns false when all chunks have been exhausted.
+#[inline(always)]
 fn next_chunk_position(decoder: &OmDecoder_t, chunk_index: &mut OmRange_t) -> bool {
     let mut rolling_multiply: u64 = 1;
     let mut linear_read_count: u64 = 1;
