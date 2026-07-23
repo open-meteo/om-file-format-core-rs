@@ -7,95 +7,17 @@
 /// readable for 32 values.
 #[inline(always)]
 pub unsafe fn pack32<const NBITS: u32>(inp: *const u32, out: *mut u32) {
-    if NBITS == 0 {
-        // zero bits per element: nothing to write
-        return;
-    }
-    if NBITS == 32 {
-        // full 32-bit elements: straight copy of 32 words
-        for j in 0..32 {
-            out.add(j).write_unaligned(*inp.add(j));
-        }
-        return;
-    }
-
-    // General case: NBITS in [1, 31].
-    // We write NBITS 32-bit output words.
-    // Bit position of element j in the stream: j * NBITS.
-    // Word index: (j * NBITS) / 32.
-    // Bit offset within that word: (j * NBITS) % 32.
-    // If a value spans two words, the overflow goes to word+1.
-    let mask: u32 = if NBITS == 32 {
-        u32::MAX
-    } else {
-        (1u32 << NBITS) - 1
-    };
-
-    // Zero-initialize output words
-    for w in 0..NBITS as usize {
-        out.add(w).write_unaligned(0u32);
-    }
-
-    for j in 0..32usize {
-        let val = *inp.add(j) & mask;
-        let bit_pos = j * NBITS as usize;
-        let word_idx = bit_pos / 32;
-        let bit_off = (bit_pos % 32) as u32;
-
-        // Write bits to word_idx
-        let cur = out.add(word_idx).read_unaligned();
-        out.add(word_idx).write_unaligned(cur | (val << bit_off));
-
-        // If NBITS + bit_off > 32, the high bits spill into the next word
-        let bits_in_first = 32 - bit_off;
-        if NBITS > bits_in_first && word_idx + 1 < NBITS as usize {
-            let cur_next = out.add(word_idx + 1).read_unaligned();
-            out.add(word_idx + 1)
-                .write_unaligned(cur_next | (val >> bits_in_first));
-        }
-    }
+    super::horizontal::pack::<NBITS>(inp, out)
 }
 
-/// Unpack 32 elements from `NBITS*4` bytes at `inp` into `out`.
+/// Unpack 32 elements from NBITS*4 bytes at inp into out.
 ///
 /// # Safety
-/// `out` must be writable for 32 values and `inp` must be readable for at
-/// least `NBITS * 4` bytes.
+/// out must be writable for 32 values and inp must be readable for at
+/// least NBITS * 4 bytes.
 #[inline(always)]
 pub unsafe fn unpack32<const NBITS: u32>(inp: *const u32, out: *mut u32) {
-    if NBITS == 0 {
-        // zero bits per element: all zeros
-        for j in 0..32 {
-            out.add(j).write_unaligned(0u32);
-        }
-        return;
-    }
-    if NBITS == 32 {
-        for j in 0..32 {
-            out.add(j).write_unaligned(inp.add(j).read_unaligned());
-        }
-        return;
-    }
-
-    let mask: u32 = (1u32 << NBITS) - 1;
-
-    for j in 0..32usize {
-        let bit_pos = j * NBITS as usize;
-        let word_idx = bit_pos / 32;
-        let bit_off = (bit_pos % 32) as u32;
-
-        let w0 = inp.add(word_idx).read_unaligned();
-        let mut val = (w0 >> bit_off) & mask;
-
-        // If value spans two words, grab the overflow from the next word
-        let bits_in_first = 32 - bit_off;
-        if NBITS > bits_in_first {
-            let w1 = inp.add(word_idx + 1).read_unaligned();
-            val |= (w1 << bits_in_first) & mask;
-        }
-
-        out.add(j).write_unaligned(val);
-    }
+    super::horizontal::unpack::<NBITS>(inp, out)
 }
 
 /// High-level: pack `n` values from `inp` into `out` using `b` bits each.
@@ -106,6 +28,26 @@ pub unsafe fn unpack32<const NBITS: u32>(inp: *const u32, out: *mut u32) {
 /// `inp` must be valid for `n` u32 reads; `out` must have capacity for `ceil(n*b/8)` bytes.
 pub unsafe fn bitpack32(inp: *const u32, n: usize, out: *mut u8, b: u32) -> *mut u8 {
     debug_assert!(b <= 32);
+    if b == 32 {
+        core::ptr::copy_nonoverlapping(inp.cast::<u8>(), out, n * 4);
+        return out.add(n * 4);
+    }
+    if b == 16 {
+        let input = core::slice::from_raw_parts(inp, n);
+        let output = core::slice::from_raw_parts_mut(out.cast::<[u8; 2]>(), n);
+        for (value, packed) in input.iter().zip(output) {
+            *packed = (*value as u16).to_le_bytes();
+        }
+        return out.add(n * 2);
+    }
+    if b == 8 {
+        let input = core::slice::from_raw_parts(inp, n);
+        let output = core::slice::from_raw_parts_mut(out, n);
+        for (value, packed) in input.iter().zip(output) {
+            *packed = *value as u8;
+        }
+        return out.add(n);
+    }
     let inp_words = inp;
     let mut out_words = out as *mut u32;
     let full_blocks = n / 32;
@@ -114,10 +56,12 @@ pub unsafe fn bitpack32(inp: *const u32, n: usize, out: *mut u8, b: u32) -> *mut
     // Dispatch to the monomorphized const-generic version for each b
     macro_rules! dispatch {
         ($b:expr) => {{
-            for block in 0..full_blocks {
-                pack32::<$b>(inp_words.add(block * 32), out_words);
-                out_words = out_words.add($b as usize);
-            }
+            let block_bytes = $b as usize * 4;
+            let full_input = core::slice::from_raw_parts(inp_words, full_blocks * 32);
+            let full_output =
+                core::slice::from_raw_parts_mut(out_words.cast::<u8>(), full_blocks * block_bytes);
+            super::horizontal::pack_stream::<$b>(full_input, full_output);
+            out_words = out_words.cast::<u8>().add(full_blocks * block_bytes).cast();
             if remainder > 0 {
                 // Pack remaining into a temporary, then write only the needed bytes.
                 let mut tmp_in = [0u32; 32];
@@ -190,6 +134,26 @@ pub unsafe fn bitpack32(inp: *const u32, n: usize, out: *mut u8, b: u32) -> *mut
 /// `inp` must be valid for `ceil(n*b/8)` byte reads; `out` must have capacity for `n` u32s.
 pub unsafe fn bitunpack32(inp: *const u8, n: usize, out: *mut u32, b: u32) -> *const u8 {
     debug_assert!(b <= 32);
+    if b == 32 {
+        core::ptr::copy_nonoverlapping(inp, out.cast::<u8>(), n * 4);
+        return inp.add(n * 4);
+    }
+    if b == 16 {
+        let input = core::slice::from_raw_parts(inp.cast::<[u8; 2]>(), n);
+        let output = core::slice::from_raw_parts_mut(out, n);
+        for (packed, value) in input.iter().zip(output) {
+            *value = u16::from_le_bytes(*packed) as u32;
+        }
+        return inp.add(n * 2);
+    }
+    if b == 8 {
+        let input = core::slice::from_raw_parts(inp, n);
+        let output = core::slice::from_raw_parts_mut(out, n);
+        for (packed, value) in input.iter().zip(output) {
+            *value = *packed as u32;
+        }
+        return inp.add(n);
+    }
     let mut inp_words = inp as *const u32;
     let out_words = out;
     let full_blocks = n / 32;
@@ -197,10 +161,12 @@ pub unsafe fn bitunpack32(inp: *const u8, n: usize, out: *mut u32, b: u32) -> *c
 
     macro_rules! dispatch {
         ($b:expr) => {{
-            for block in 0..full_blocks {
-                unpack32::<$b>(inp_words, out_words.add(block * 32));
-                inp_words = inp_words.add($b as usize);
-            }
+            let block_bytes = $b as usize * 4;
+            let full_input =
+                core::slice::from_raw_parts(inp_words.cast::<u8>(), full_blocks * block_bytes);
+            let full_output = core::slice::from_raw_parts_mut(out_words, full_blocks * 32);
+            super::horizontal::unpack_stream::<$b>(full_input, full_output);
+            inp_words = inp_words.cast::<u8>().add(full_blocks * block_bytes).cast();
             if remainder > 0 {
                 let bits_consumed = remainder * $b as usize;
                 // C advances by PAD8(n*b) = ceil(n*b/8) bytes — byte boundary, not word.
@@ -356,43 +322,26 @@ mod tests {
         }
     }
 
-    /// Verify exact byte layout for b=1, n=32: 32 one-bit values in 4 bytes.
     #[test]
     fn test_b1_layout() {
-        // alternating 1,0,1,0,... → should produce 0xAAAAAAAA in the first word
         let input: Vec<u32> = (0..32u32).map(|i| i & 1).collect();
         let mut out = [0u32; 4];
         unsafe {
-            bitpack32(input.as_ptr(), 32, out.as_mut_ptr() as *mut u8, 1);
+            bitpack32(input.as_ptr(), 32, out.as_mut_ptr().cast(), 1);
         }
-        // bits 0,2,4,...30 are set → 0xAAAAAAAA
-        assert_eq!(out[0], 0xAAAAAAAA, "b=1 layout wrong: got {:#010x}", out[0]);
-        assert_eq!(out[1], 0);
-        assert_eq!(out[2], 0);
-        assert_eq!(out[3], 0);
+        assert_eq!(out[0], 0xaaaa_aaaa);
+        assert_eq!(out[1..], [0; 3]);
     }
 
-    /// b=2, n=32: 4 two-bit values per byte
     #[test]
     fn test_b2_layout() {
-        // values: 0,1,2,3, 0,1,2,3, ... (repeating 8 times for 32 values)
         let input: Vec<u32> = (0..32u32).map(|i| i % 4).collect();
         let mut out = [0u32; 8];
         unsafe {
-            bitpack32(input.as_ptr(), 32, out.as_mut_ptr() as *mut u8, 2);
+            bitpack32(input.as_ptr(), 32, out.as_mut_ptr().cast(), 2);
         }
-        // Each 64-bit pair: 0b11_10_01_00_11_10_01_00_... repeated
-        // word0: bits [0..31] = 0<<0 | 1<<2 | 2<<4 | 3<<6 | 0<<8 | 1<<10 | 2<<12 | 3<<14 | ... (8 groups of 4)
-        let expected_word: u32 = 0b11_10_01_00_11_10_01_00_11_10_01_00_11_10_01_00u32;
-        assert_eq!(
-            out[0], expected_word,
-            "b=2 layout[0] wrong: {:#034b}",
-            out[0]
-        );
-        assert_eq!(
-            out[1], expected_word,
-            "b=2 layout[1] wrong: {:#034b}",
-            out[1]
-        );
+        let expected = 0b11_10_01_00_11_10_01_00_11_10_01_00_11_10_01_00u32;
+        assert_eq!(out[0], expected);
+        assert_eq!(out[1], expected);
     }
 }

@@ -52,52 +52,122 @@ use core::arch::x86::*;
 use core::arch::x86_64::*;
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "sse2")]
-unsafe fn pack_sse2<const B: usize>(input: *const u16, output: *mut u8) {
-    let zero = _mm_setzero_si128();
-    let mut words = [zero; 16];
-    for item in 0..16 {
-        let value = _mm_loadu_si128(input.add(item * 8).cast());
-        let bit = item * B;
-        let word = bit / 16;
-        let shift = bit & 15;
-        let low = _mm_sll_epi16(value, _mm_cvtsi32_si128(shift as i32));
-        words[word] = _mm_or_si128(words[word], low);
-        if shift + B > 16 {
-            let high = _mm_srl_epi16(value, _mm_cvtsi32_si128((16 - shift) as i32));
-            words[word + 1] = _mm_or_si128(words[word + 1], high);
+macro_rules! pack_sse2_item {
+    ($width:literal, $item:literal, $input:ident, $words:ident) => {{
+        const BIT: usize = $item * $width;
+        const WORD: usize = BIT / 16;
+        const SHIFT: i32 = (BIT & 15) as i32;
+        let value = _mm_loadu_si128($input.add($item * 8).cast());
+        let low = if SHIFT == 0 {
+            value
+        } else {
+            _mm_slli_epi16::<SHIFT>(value)
+        };
+        $words[WORD] = _mm_or_si128($words[WORD], low);
+        if SHIFT as usize + $width > 16 {
+            let high = _mm_srli_epi16::<{ 16 - SHIFT }>(value);
+            $words[WORD + 1] = _mm_or_si128($words[WORD + 1], high);
         }
-    }
-    for (index, word) in words.iter().enumerate().take(B) {
-        _mm_storeu_si128(output.add(index * 16).cast(), *word);
-    }
+    }};
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "sse2")]
-unsafe fn unpack_sse2<const B: usize>(input: *const u8, output: *mut u16) {
-    let zero = _mm_setzero_si128();
-    let mut words = [zero; 16];
-    for (index, word) in words.iter_mut().enumerate().take(B) {
-        *word = _mm_loadu_si128(input.add(index * 16).cast());
-    }
-    let mask = _mm_set1_epi16(if B == 16 {
-        -1
-    } else {
-        ((1u16 << B) - 1) as i16
-    });
-    for item in 0..16 {
-        let bit = item * B;
-        let word = bit / 16;
-        let shift = bit & 15;
-        let mut value = _mm_srl_epi16(words[word], _mm_cvtsi32_si128(shift as i32));
-        if shift + B > 16 {
-            let high = _mm_sll_epi16(words[word + 1], _mm_cvtsi32_si128((16 - shift) as i32));
-            value = _mm_or_si128(value, high);
+macro_rules! pack_sse2_width {
+    ($width:literal, $input:ident, $output:ident) => {{
+        let mut words = [_mm_setzero_si128(); 16];
+        pack_sse2_item!($width, 0, $input, words);
+        pack_sse2_item!($width, 1, $input, words);
+        pack_sse2_item!($width, 2, $input, words);
+        pack_sse2_item!($width, 3, $input, words);
+        pack_sse2_item!($width, 4, $input, words);
+        pack_sse2_item!($width, 5, $input, words);
+        pack_sse2_item!($width, 6, $input, words);
+        pack_sse2_item!($width, 7, $input, words);
+        pack_sse2_item!($width, 8, $input, words);
+        pack_sse2_item!($width, 9, $input, words);
+        pack_sse2_item!($width, 10, $input, words);
+        pack_sse2_item!($width, 11, $input, words);
+        pack_sse2_item!($width, 12, $input, words);
+        pack_sse2_item!($width, 13, $input, words);
+        pack_sse2_item!($width, 14, $input, words);
+        pack_sse2_item!($width, 15, $input, words);
+        for index in 0..$width {
+            _mm_storeu_si128($output.add(index * 16).cast(), words[index]);
         }
-        value = _mm_and_si128(value, mask);
-        _mm_storeu_si128(output.add(item * 8).cast(), value);
+    }};
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+macro_rules! unpack_sse2_item {
+    ($width:literal, $item:literal, $words:ident, $output:ident, $mask:ident) => {{
+        const BIT: usize = $item * $width;
+        const WORD: usize = BIT / 16;
+        const SHIFT: i32 = (BIT & 15) as i32;
+        let mut value = if SHIFT == 0 {
+            $words[WORD]
+        } else {
+            _mm_srli_epi16::<SHIFT>($words[WORD])
+        };
+        if SHIFT as usize + $width > 16 {
+            value = _mm_or_si128(value, _mm_slli_epi16::<{ 16 - SHIFT }>($words[WORD + 1]));
+        }
+        _mm_storeu_si128($output.add($item * 8).cast(), _mm_and_si128(value, $mask));
+    }};
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+macro_rules! unpack_sse2_width {
+    ($width:literal, $input:ident, $output:ident) => {{
+        let mut words = [_mm_setzero_si128(); 16];
+        for index in 0..$width {
+            words[index] = _mm_loadu_si128($input.add(index * 16).cast());
+        }
+        let mask = _mm_set1_epi16(((1u16 << $width) - 1) as i16);
+        unpack_sse2_item!($width, 0, words, $output, mask);
+        unpack_sse2_item!($width, 1, words, $output, mask);
+        unpack_sse2_item!($width, 2, words, $output, mask);
+        unpack_sse2_item!($width, 3, words, $output, mask);
+        unpack_sse2_item!($width, 4, words, $output, mask);
+        unpack_sse2_item!($width, 5, words, $output, mask);
+        unpack_sse2_item!($width, 6, words, $output, mask);
+        unpack_sse2_item!($width, 7, words, $output, mask);
+        unpack_sse2_item!($width, 8, words, $output, mask);
+        unpack_sse2_item!($width, 9, words, $output, mask);
+        unpack_sse2_item!($width, 10, words, $output, mask);
+        unpack_sse2_item!($width, 11, words, $output, mask);
+        unpack_sse2_item!($width, 12, words, $output, mask);
+        unpack_sse2_item!($width, 13, words, $output, mask);
+        unpack_sse2_item!($width, 14, words, $output, mask);
+        unpack_sse2_item!($width, 15, words, $output, mask);
+    }};
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[inline(always)]
+unsafe fn pack_sse2(input: *const u16, output: *mut u8, width: u32) {
+    macro_rules! dispatch {
+        ($($width:literal),+ $(,)?) => {
+            match width {
+                $($width => pack_sse2_width!($width, input, output),)+
+                _ => unreachable!("pack_sse2: bit width must be in 1..16"),
+            }
+        };
     }
+    dispatch!(1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[inline(always)]
+unsafe fn unpack_sse2(input: *const u8, output: *mut u16, width: u32) {
+    macro_rules! dispatch {
+        ($($width:literal),+ $(,)?) => {
+            match width {
+                $($width => unpack_sse2_width!($width, input, output),)+
+                _ => unreachable!("unpack_sse2: bit width must be in 1..16"),
+            }
+        };
+    }
+    dispatch!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -140,6 +210,40 @@ unsafe fn unpack_b2_reconstruct_sse2<const MODE: u8>(
             state = reconstruct_sse2::<MODE>(value, state);
             _mm_storeu_si128(output.add($item * 8).cast(), state);
         }};
+    }
+    emit!(0, 0, 0);
+    emit!(1, 0, 2);
+    emit!(2, 0, 4);
+    emit!(3, 0, 6);
+    emit!(4, 0, 8);
+    emit!(5, 0, 10);
+    emit!(6, 0, 12);
+    emit!(7, 0, 14);
+    emit!(8, 1, 0);
+    emit!(9, 1, 2);
+    emit!(10, 1, 4);
+    emit!(11, 1, 6);
+    emit!(12, 1, 8);
+    emit!(13, 1, 10);
+    emit!(14, 1, 12);
+    emit!(15, 1, 14);
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "sse2")]
+unsafe fn unpack_b2_sse2(input: *const u8, output: *mut u16) {
+    let packed = [
+        _mm_loadu_si128(input.cast()),
+        _mm_loadu_si128(input.add(16).cast()),
+    ];
+    let mask = _mm_set1_epi16(3);
+    macro_rules! emit {
+        ($item:literal, $word:literal, $shift:literal) => {
+            _mm_storeu_si128(
+                output.add($item * 8).cast(),
+                _mm_and_si128(_mm_srli_epi16::<$shift>(packed[$word]), mask),
+            )
+        };
     }
     emit!(0, 0, 0);
     emit!(1, 0, 2);
@@ -239,8 +343,10 @@ unsafe fn pack_width<const B: usize>(input: *const u16, output: *mut u8) {
     {
         if B == 2 {
             pack_b2_sse2(input, output)
+        } else if B == 16 {
+            core::ptr::copy_nonoverlapping(input.cast(), output, 256)
         } else {
-            pack_sse2::<B>(input, output)
+            pack_sse2(input, output, B as u32)
         }
     }
     #[cfg(target_arch = "x86")]
@@ -248,8 +354,10 @@ unsafe fn pack_width<const B: usize>(input: *const u16, output: *mut u8) {
         if std::arch::is_x86_feature_detected!("sse2") {
             if B == 2 {
                 pack_b2_sse2(input, output)
+            } else if B == 16 {
+                core::ptr::copy_nonoverlapping(input.cast(), output, 256)
             } else {
-                pack_sse2::<B>(input, output)
+                pack_sse2(input, output, B as u32)
             }
         } else {
             pack_scalar::<B>(input, output)
@@ -265,12 +373,24 @@ unsafe fn pack_width<const B: usize>(input: *const u16, output: *mut u8) {
 unsafe fn unpack_width<const B: usize>(input: *const u8, output: *mut u16) {
     #[cfg(target_arch = "x86_64")]
     {
-        unpack_sse2::<B>(input, output)
+        if B == 2 {
+            unpack_b2_sse2(input, output)
+        } else if B == 16 {
+            core::ptr::copy_nonoverlapping(input, output.cast(), 256)
+        } else {
+            unpack_sse2(input, output, B as u32)
+        }
     }
     #[cfg(target_arch = "x86")]
     {
         if std::arch::is_x86_feature_detected!("sse2") {
-            unpack_sse2::<B>(input, output)
+            if B == 2 {
+                unpack_b2_sse2(input, output)
+            } else if B == 16 {
+                core::ptr::copy_nonoverlapping(input, output.cast(), 256)
+            } else {
+                unpack_sse2(input, output, B as u32)
+            }
         } else {
             unpack_scalar::<B>(input, output)
         }

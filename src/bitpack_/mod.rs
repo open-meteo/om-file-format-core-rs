@@ -9,6 +9,7 @@
 //! The horizontal and vertical layouts are deliberately separate and both
 //! match the original C `bitpack_.h` wire format.
 
+mod horizontal;
 pub mod scalar;
 pub mod unpack16;
 pub mod vertical16;
