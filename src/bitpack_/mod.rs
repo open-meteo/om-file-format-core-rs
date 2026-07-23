@@ -10,6 +10,8 @@
 //! match the original C `bitpack_.h` wire format.
 
 mod horizontal;
+#[cfg(target_arch = "x86_64")]
+mod horizontal_x86;
 pub mod scalar;
 pub mod unpack16;
 pub mod vertical16;
@@ -26,6 +28,13 @@ pub use vertical32::{bitpack128v32, bitunpack128v32};
 /// - `out` must have capacity for at least `ceil(n * b / 8)` bytes (rounded up to 4).
 #[inline]
 pub unsafe fn bitpack32(inp: *const u32, n: usize, out: *mut u8, b: u32) -> *mut u8 {
+    if b == 0 {
+        return out;
+    }
+    if b == 32 {
+        core::ptr::copy_nonoverlapping(inp.cast(), out, n * 4);
+        return out.add(n * 4);
+    }
     scalar::bitpack32(inp, n, out, b)
 }
 

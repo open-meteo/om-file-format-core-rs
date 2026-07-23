@@ -113,8 +113,72 @@ macro_rules! pack_sse2_width {
     }};
 }
 
+// The C kernels stream completed words immediately. That schedule is better for
+// widths with few live accumulators, while the parallel accumulator form above
+// gives LLVM more freedom at the wider widths. Keep the choice at width dispatch.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+macro_rules! pack_sse2_stream_item {
+    ($width:literal, $item:literal, $input:ident, $output:ident, $current:ident) => {{
+        const BIT: usize = $item * $width;
+        const WORD: usize = BIT / 32;
+        const SHIFT: i32 = (BIT & 31) as i32;
+        let value = _mm_loadu_si128($input.add($item * 4).cast());
+        $current = if SHIFT == 0 {
+            value
+        } else {
+            _mm_or_si128($current, _mm_slli_epi32::<SHIFT>(value))
+        };
+        if SHIFT as usize + $width >= 32 {
+            _mm_storeu_si128($output.add(WORD * 16).cast(), $current);
+            if SHIFT as usize + $width > 32 {
+                $current = _mm_srli_epi32::<{ 32 - SHIFT }>(value);
+            }
+        }
+    }};
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+macro_rules! pack_sse2_stream_width {
+    ($width:literal, $input:ident, $output:ident) => {{
+        let mut current = _mm_setzero_si128();
+        pack_sse2_stream_item!($width, 0, $input, $output, current);
+        pack_sse2_stream_item!($width, 1, $input, $output, current);
+        pack_sse2_stream_item!($width, 2, $input, $output, current);
+        pack_sse2_stream_item!($width, 3, $input, $output, current);
+        pack_sse2_stream_item!($width, 4, $input, $output, current);
+        pack_sse2_stream_item!($width, 5, $input, $output, current);
+        pack_sse2_stream_item!($width, 6, $input, $output, current);
+        pack_sse2_stream_item!($width, 7, $input, $output, current);
+        pack_sse2_stream_item!($width, 8, $input, $output, current);
+        pack_sse2_stream_item!($width, 9, $input, $output, current);
+        pack_sse2_stream_item!($width, 10, $input, $output, current);
+        pack_sse2_stream_item!($width, 11, $input, $output, current);
+        pack_sse2_stream_item!($width, 12, $input, $output, current);
+        pack_sse2_stream_item!($width, 13, $input, $output, current);
+        pack_sse2_stream_item!($width, 14, $input, $output, current);
+        pack_sse2_stream_item!($width, 15, $input, $output, current);
+        pack_sse2_stream_item!($width, 16, $input, $output, current);
+        pack_sse2_stream_item!($width, 17, $input, $output, current);
+        pack_sse2_stream_item!($width, 18, $input, $output, current);
+        pack_sse2_stream_item!($width, 19, $input, $output, current);
+        pack_sse2_stream_item!($width, 20, $input, $output, current);
+        pack_sse2_stream_item!($width, 21, $input, $output, current);
+        pack_sse2_stream_item!($width, 22, $input, $output, current);
+        pack_sse2_stream_item!($width, 23, $input, $output, current);
+        pack_sse2_stream_item!($width, 24, $input, $output, current);
+        pack_sse2_stream_item!($width, 25, $input, $output, current);
+        pack_sse2_stream_item!($width, 26, $input, $output, current);
+        pack_sse2_stream_item!($width, 27, $input, $output, current);
+        pack_sse2_stream_item!($width, 28, $input, $output, current);
+        pack_sse2_stream_item!($width, 29, $input, $output, current);
+        pack_sse2_stream_item!($width, 30, $input, $output, current);
+        pack_sse2_stream_item!($width, 31, $input, $output, current);
+    }};
+}
+
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[inline(always)]
+#[allow(unused_assignments)]
 unsafe fn pack_sse2(input: *const u32, output: *mut u8, width: u32) {
     macro_rules! dispatch {
         ($($width:literal),+ $(,)?) => {
@@ -124,10 +188,18 @@ unsafe fn pack_sse2(input: *const u32, output: *mut u8, width: u32) {
             }
         };
     }
-    dispatch!(
-        1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-        27, 28, 29, 30, 31
-    );
+    match width {
+        5 => pack_sse2_stream_width!(5, input, output),
+        6 => pack_sse2_stream_width!(6, input, output),
+        7 => pack_sse2_stream_width!(7, input, output),
+        12 => pack_sse2_stream_width!(12, input, output),
+        18 => pack_sse2_stream_width!(18, input, output),
+        20 => pack_sse2_stream_width!(20, input, output),
+        21 => pack_sse2_stream_width!(21, input, output),
+        _ => dispatch!(
+            1, 3, 4, 8, 9, 10, 11, 13, 14, 15, 16, 17, 19, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+        ),
+    }
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -479,12 +551,44 @@ unsafe fn pack_b2_sse2(input: *const u32, output: *mut u8) {
     );
 }
 
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+unsafe fn pack_b16_sse2(input: *const u32, output: *mut u8) {
+    macro_rules! pair {
+        ($word:literal) => {{
+            let low = _mm_loadu_si128(input.add($word * 8).cast());
+            let high = _mm_loadu_si128(input.add($word * 8 + 4).cast());
+            _mm_storeu_si128(
+                output.add($word * 16).cast(),
+                _mm_or_si128(low, _mm_slli_epi32::<16>(high)),
+            );
+        }};
+    }
+    pair!(0);
+    pair!(1);
+    pair!(2);
+    pair!(3);
+    pair!(4);
+    pair!(5);
+    pair!(6);
+    pair!(7);
+    pair!(8);
+    pair!(9);
+    pair!(10);
+    pair!(11);
+    pair!(12);
+    pair!(13);
+    pair!(14);
+    pair!(15);
+}
+
 #[inline(always)]
 unsafe fn pack_width<const B: usize>(input: *const u32, output: *mut u8) {
     #[cfg(target_arch = "x86_64")]
     {
         if B == 2 {
             pack_b2_sse2(input, output)
+        } else if B == 16 {
+            pack_b16_sse2(input, output)
         } else if B == 32 {
             core::ptr::copy_nonoverlapping(input.cast(), output, 512)
         } else {
@@ -496,6 +600,8 @@ unsafe fn pack_width<const B: usize>(input: *const u32, output: *mut u8) {
         if std::arch::is_x86_feature_detected!("sse2") {
             if B == 2 {
                 pack_b2_sse2(input, output)
+            } else if B == 16 {
+                pack_b16_sse2(input, output)
             } else if B == 32 {
                 core::ptr::copy_nonoverlapping(input.cast(), output, 512)
             } else {
@@ -536,7 +642,7 @@ unsafe fn unpack_width<const B: usize>(input: *const u8, output: *mut u32) {
 /// # Safety
 /// `input` must reference 128 readable values and `output` must reference
 /// `bit_width * 16` writable bytes. `bit_width` must be at most 32.
-#[inline(always)]
+#[inline(never)]
 pub unsafe fn bitpack128v32(input: *const u32, output: *mut u8, bit_width: u32) -> *mut u8 {
     macro_rules! dispatch {
         ($($width:literal),+ $(,)?) => {
@@ -559,12 +665,20 @@ pub unsafe fn bitpack128v32(input: *const u32, output: *mut u8, bit_width: u32) 
 /// # Safety
 /// `input` must reference `bit_width * 16` readable bytes and `output` must
 /// reference 128 writable values. `bit_width` must be at most 32.
-#[inline(always)]
+#[inline(never)]
 pub unsafe fn bitunpack128v32(input: *const u8, output: *mut u32, bit_width: u32) -> *const u8 {
     macro_rules! dispatch {
         ($($width:literal),+ $(,)?) => {
             match bit_width {
                 0 => {
+                    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+                    {
+                        let zero = _mm_setzero_si128();
+                        for index in 0..32 {
+                            _mm_storeu_si128(output.add(index * 4).cast(), zero);
+                        }
+                    }
+                    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
                     core::ptr::write_bytes(output, 0, 128);
                     return input;
                 }

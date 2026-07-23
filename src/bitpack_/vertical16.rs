@@ -52,21 +52,22 @@ use core::arch::x86::*;
 use core::arch::x86_64::*;
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-macro_rules! pack_sse2_item {
-    ($width:literal, $item:literal, $input:ident, $words:ident) => {{
+macro_rules! pack_sse2_stream_item {
+    ($width:literal, $item:literal, $input:ident, $output:ident, $current:ident) => {{
         const BIT: usize = $item * $width;
         const WORD: usize = BIT / 16;
         const SHIFT: i32 = (BIT & 15) as i32;
         let value = _mm_loadu_si128($input.add($item * 8).cast());
-        let low = if SHIFT == 0 {
+        $current = if SHIFT == 0 {
             value
         } else {
-            _mm_slli_epi16::<SHIFT>(value)
+            _mm_or_si128($current, _mm_slli_epi16::<SHIFT>(value))
         };
-        $words[WORD] = _mm_or_si128($words[WORD], low);
-        if SHIFT as usize + $width > 16 {
-            let high = _mm_srli_epi16::<{ 16 - SHIFT }>(value);
-            $words[WORD + 1] = _mm_or_si128($words[WORD + 1], high);
+        if SHIFT as usize + $width >= 16 {
+            _mm_storeu_si128($output.add(WORD * 16).cast(), $current);
+            if SHIFT as usize + $width > 16 {
+                $current = _mm_srli_epi16::<{ 16 - SHIFT }>(value);
+            }
         }
     }};
 }
@@ -74,26 +75,23 @@ macro_rules! pack_sse2_item {
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 macro_rules! pack_sse2_width {
     ($width:literal, $input:ident, $output:ident) => {{
-        let mut words = [_mm_setzero_si128(); 16];
-        pack_sse2_item!($width, 0, $input, words);
-        pack_sse2_item!($width, 1, $input, words);
-        pack_sse2_item!($width, 2, $input, words);
-        pack_sse2_item!($width, 3, $input, words);
-        pack_sse2_item!($width, 4, $input, words);
-        pack_sse2_item!($width, 5, $input, words);
-        pack_sse2_item!($width, 6, $input, words);
-        pack_sse2_item!($width, 7, $input, words);
-        pack_sse2_item!($width, 8, $input, words);
-        pack_sse2_item!($width, 9, $input, words);
-        pack_sse2_item!($width, 10, $input, words);
-        pack_sse2_item!($width, 11, $input, words);
-        pack_sse2_item!($width, 12, $input, words);
-        pack_sse2_item!($width, 13, $input, words);
-        pack_sse2_item!($width, 14, $input, words);
-        pack_sse2_item!($width, 15, $input, words);
-        for index in 0..$width {
-            _mm_storeu_si128($output.add(index * 16).cast(), words[index]);
-        }
+        let mut current = _mm_setzero_si128();
+        pack_sse2_stream_item!($width, 0, $input, $output, current);
+        pack_sse2_stream_item!($width, 1, $input, $output, current);
+        pack_sse2_stream_item!($width, 2, $input, $output, current);
+        pack_sse2_stream_item!($width, 3, $input, $output, current);
+        pack_sse2_stream_item!($width, 4, $input, $output, current);
+        pack_sse2_stream_item!($width, 5, $input, $output, current);
+        pack_sse2_stream_item!($width, 6, $input, $output, current);
+        pack_sse2_stream_item!($width, 7, $input, $output, current);
+        pack_sse2_stream_item!($width, 8, $input, $output, current);
+        pack_sse2_stream_item!($width, 9, $input, $output, current);
+        pack_sse2_stream_item!($width, 10, $input, $output, current);
+        pack_sse2_stream_item!($width, 11, $input, $output, current);
+        pack_sse2_stream_item!($width, 12, $input, $output, current);
+        pack_sse2_stream_item!($width, 13, $input, $output, current);
+        pack_sse2_stream_item!($width, 14, $input, $output, current);
+        pack_sse2_stream_item!($width, 15, $input, $output, current);
     }};
 }
 
@@ -144,6 +142,7 @@ macro_rules! unpack_sse2_width {
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[inline(always)]
+#[allow(unused_assignments)]
 unsafe fn pack_sse2(input: *const u16, output: *mut u8, width: u32) {
     macro_rules! dispatch {
         ($($width:literal),+ $(,)?) => {
@@ -406,7 +405,7 @@ unsafe fn unpack_width<const B: usize>(input: *const u8, output: *mut u16) {
 /// # Safety
 /// `input` must reference 128 readable values and `output` must reference
 /// `bit_width * 16` writable bytes. `bit_width` must be at most 16.
-#[inline(always)]
+#[inline(never)]
 pub unsafe fn bitpack128v16(input: *const u16, output: *mut u8, bit_width: u32) -> *mut u8 {
     macro_rules! dispatch {
         ($($width:literal),+ $(,)?) => {
@@ -426,12 +425,20 @@ pub unsafe fn bitpack128v16(input: *const u16, output: *mut u8, bit_width: u32) 
 /// # Safety
 /// `input` must reference `bit_width * 16` readable bytes and `output` must
 /// reference 128 writable values. `bit_width` must be at most 16.
-#[inline(always)]
+#[inline(never)]
 pub unsafe fn bitunpack128v16(input: *const u8, output: *mut u16, bit_width: u32) -> *const u8 {
     macro_rules! dispatch {
         ($($width:literal),+ $(,)?) => {
             match bit_width {
                 0 => {
+                    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+                    {
+                        let zero = _mm_setzero_si128();
+                        for index in 0..16 {
+                            _mm_storeu_si128(output.add(index * 8).cast(), zero);
+                        }
+                    }
+                    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
                     core::ptr::write_bytes(output, 0, 128);
                     return input;
                 }

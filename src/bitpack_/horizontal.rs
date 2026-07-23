@@ -24,6 +24,211 @@ unsafe fn store32(output: &mut [u8], offset: usize, value: u32) {
     (output.as_mut_ptr().add(offset) as *mut [u8; 4]).write_unaligned(value.to_le_bytes());
 }
 
+macro_rules! for_each_32 {
+    ($operation:ident) => {
+        $operation!(0);
+        $operation!(1);
+        $operation!(2);
+        $operation!(3);
+        $operation!(4);
+        $operation!(5);
+        $operation!(6);
+        $operation!(7);
+        $operation!(8);
+        $operation!(9);
+        $operation!(10);
+        $operation!(11);
+        $operation!(12);
+        $operation!(13);
+        $operation!(14);
+        $operation!(15);
+        $operation!(16);
+        $operation!(17);
+        $operation!(18);
+        $operation!(19);
+        $operation!(20);
+        $operation!(21);
+        $operation!(22);
+        $operation!(23);
+        $operation!(24);
+        $operation!(25);
+        $operation!(26);
+        $operation!(27);
+        $operation!(28);
+        $operation!(29);
+        $operation!(30);
+        $operation!(31);
+    };
+}
+
+#[inline(always)]
+#[allow(unused_assignments)]
+unsafe fn pack_compact<const B: u32>(input: &[u32], output: &mut [u8]) {
+    let input = &input[..32];
+    let output = &mut output[..B as usize * 4];
+    let mut accumulator = 0u64;
+    let mut bits = 0u32;
+    let mut word = 0usize;
+    macro_rules! pack_item {
+        ($index:literal) => {{
+            accumulator |= (input[$index] as u64) << bits;
+            bits += B;
+            if bits >= 32 {
+                store32(output, word * 4, accumulator as u32);
+                accumulator >>= 32;
+                bits -= 32;
+                word += 1;
+            }
+        }};
+    }
+    for_each_32!(pack_item);
+    debug_assert_eq!(bits, 0);
+    debug_assert_eq!(word, B as usize);
+}
+
+/// Pack output words in a regular loop so LLVM can vectorize independent
+/// wire-word construction across one horizontal block.
+#[inline(always)]
+#[allow(unused_assignments)]
+unsafe fn pack_output_words<const B: u32>(input: &[u32], output: &mut [u8]) {
+    let input = &input[..32];
+    let output = &mut output[..B as usize * 4];
+    for word in 0..B as usize / 2 {
+        let start = word * 64;
+        let first = start / B as usize;
+        let offset = start % B as usize;
+        let mut packed = (input[first] as u64) >> offset;
+        let mut shift = B as usize - offset;
+        macro_rules! append {
+            ($next:literal) => {
+                if shift < 64 {
+                    packed |= (input[first + $next] as u64) << shift;
+                    shift += B as usize;
+                }
+            };
+        }
+        append!(1);
+        append!(2);
+        append!(3);
+        append!(4);
+        append!(5);
+        append!(6);
+        store64(output, word * 8, packed);
+    }
+    if B & 1 != 0 {
+        let word = B as usize / 2;
+        let start = word * 64;
+        let first = start / B as usize;
+        let offset = start % B as usize;
+        let mut packed = (input[first] as u64) >> offset;
+        let mut shift = B as usize - offset;
+        macro_rules! append_tail {
+            ($next:literal) => {
+                if shift < 32 {
+                    packed |= (input[first + $next] as u64) << shift;
+                    shift += B as usize;
+                }
+            };
+        }
+        append_tail!(1);
+        append_tail!(2);
+        append_tail!(3);
+        store32(output, word * 8, packed as u32);
+    }
+}
+
+/// Compile-time-expand the output-word formulation when a dynamic word loop
+/// leads LLVM to choose expensive gathers.
+#[inline(always)]
+#[allow(unused_assignments)]
+unsafe fn pack_output_words_unrolled<const B: u32>(input: &[u32], output: &mut [u8]) {
+    let input = &input[..32];
+    let output = &mut output[..B as usize * 4];
+    macro_rules! pack_word {
+        ($word:literal) => {
+            if $word < B as usize / 2 {
+                const WORD: usize = $word;
+                let start = WORD * 64;
+                let first = start / B as usize;
+                let offset = start % B as usize;
+                let mut packed = (input[first] as u64) >> offset;
+                let mut shift = B as usize - offset;
+                macro_rules! append {
+                    ($next:literal) => {
+                        if shift < 64 {
+                            packed |= (input[first + $next] as u64) << shift;
+                            shift += B as usize;
+                        }
+                    };
+                }
+                append!(1);
+                append!(2);
+                append!(3);
+                append!(4);
+                store64(output, WORD * 8, packed);
+            }
+        };
+    }
+    pack_word!(0);
+    pack_word!(1);
+    pack_word!(2);
+    pack_word!(3);
+    pack_word!(4);
+    pack_word!(5);
+    pack_word!(6);
+    pack_word!(7);
+    pack_word!(8);
+    pack_word!(9);
+    pack_word!(10);
+    if B & 1 != 0 {
+        let word = B as usize / 2;
+        let start = word * 64;
+        let first = start / B as usize;
+        let offset = start % B as usize;
+        let mut packed = (input[first] as u64) >> offset;
+        let mut shift = B as usize - offset;
+        macro_rules! append_tail {
+            ($next:literal) => {
+                if shift < 32 {
+                    packed |= (input[first + $next] as u64) << shift;
+                    shift += B as usize;
+                }
+            };
+        }
+        append_tail!(1);
+        append_tail!(2);
+        store32(output, word * 8, packed as u32);
+    }
+}
+
+/// Pack through independent 32-bit wire words.
+///
+/// This form has no accumulator dependency chain. LLVM can schedule the
+/// compile-time-indexed shifts and ORs independently while the exact slices
+/// preserve the input/output no-alias contract.
+#[inline(always)]
+unsafe fn pack_words<const B: u32>(input: &[u32], output: &mut [u8]) {
+    let input = &input[..32];
+    let output = &mut output[..B as usize * 4];
+    let mut words = [0u32; 32];
+    macro_rules! pack_item {
+        ($index:literal) => {{
+            const INDEX: usize = $index;
+            let bit = INDEX * B as usize;
+            let word = bit / 32;
+            let shift = bit & 31;
+            words[word] |= input[INDEX] << shift;
+            if shift + B as usize > 32 {
+                words[word + 1] |= input[INDEX] >> (32 - shift);
+            }
+        }};
+    }
+    for_each_32!(pack_item);
+    for (index, word) in words[..B as usize].iter().copied().enumerate() {
+        store32(output, index * 4, word);
+    }
+}
+
 #[inline(always)]
 unsafe fn pack_b1(input: &[u32], output: &mut [u8]) {
     let input = &input[..32];
@@ -3600,6 +3805,13 @@ pub unsafe fn pack_slices<const B: u32>(input: &[u32], output: &mut [u8]) {
         return;
     }
     match B {
+        26 | 29 => return pack_compact::<B>(input, output),
+        1 | 30 => return pack_words::<B>(input, output),
+        11 | 19 | 21 => return pack_output_words::<B>(input, output),
+        22 | 23 => return pack_output_words_unrolled::<B>(input, output),
+        _ => {}
+    }
+    match B {
         1 => pack_b1(input, output),
         2 => pack_b2(input, output),
         3 => pack_b3(input, output),
@@ -3635,33 +3847,43 @@ pub unsafe fn pack_slices<const B: u32>(input: &[u32], output: &mut [u8]) {
     }
 }
 
-/// Pack a complete stream while keeping each 32-value block opaque to the
-/// outer loop vectorizer. This avoids gather/scatter code across blocks.
+/// Pack one exact non-overlapping block.
+#[inline(always)]
+unsafe fn pack_block<const B: u32>(input: &[u32; 32], output: &mut [u8]) {
+    debug_assert_eq!(output.len(), B as usize * 4);
+    pack_slices::<B>(input, output);
+}
+
+/// Pack a complete stream while keeping vectorization within each 32-value block.
 #[inline(never)]
 pub unsafe fn pack_stream<const B: u32>(input: &[u32], output: &mut [u8]) {
     debug_assert!(B > 0 && B < 32);
     debug_assert_eq!(output.len(), input.len() * B as usize / 8);
     debug_assert_eq!(input.len() % 32, 0);
+    #[cfg(target_arch = "x86_64")]
+    if B == 1 && std::arch::is_x86_feature_detected!("avx2") {
+        super::horizontal_x86::pack_b1_stream(input, output);
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if matches!(B, 19 | 21 | 22) && std::arch::is_x86_feature_detected!("avx512f") {
+        super::horizontal_x86::pack_high_stream::<B>(input, output);
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if B == 23 && std::arch::is_x86_feature_detected!("avx512f") {
+        super::horizontal_x86::pack_b23_stream(input, output);
+        return;
+    }
     let block_bytes = B as usize * 4;
     for block in 0..input.len() / 32 {
-        let mut block_input = input.as_ptr().add(block * 32);
-        let mut block_output = output.as_mut_ptr().add(block * block_bytes);
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        core::arch::asm!(
-            "/* {0} {1} */",
-            inout(reg) block_input,
-            inout(reg) block_output,
-            options(nostack, preserves_flags)
+        let block = core::hint::black_box(block);
+        let block_input = &*input.as_ptr().add(block * 32).cast::<[u32; 32]>();
+        let block_output = core::slice::from_raw_parts_mut(
+            output.as_mut_ptr().add(block * block_bytes),
+            block_bytes,
         );
-        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-        {
-            block_input = core::hint::black_box(block_input);
-            block_output = core::hint::black_box(block_output);
-        }
-        pack_slices::<B>(
-            core::slice::from_raw_parts(block_input, 32),
-            core::slice::from_raw_parts_mut(block_output, block_bytes),
-        );
+        pack_block::<B>(block_input, block_output);
     }
 }
 
@@ -3675,70 +3897,69 @@ pub unsafe fn unpack_slices<const B: u32>(input: &[u8], output: &mut [u32]) {
         core::ptr::copy_nonoverlapping(input.as_ptr(), output.as_mut_ptr().cast(), 128);
         return;
     }
+    debug_assert!(B < 32);
     match B {
-        1 => unpack_b1(input, output),
-        2 => unpack_b2(input, output),
-        3 => unpack_b3(input, output),
-        4 => unpack_b4(input, output),
-        5 => unpack_b5(input, output),
-        6 => unpack_b6(input, output),
-        7 => unpack_b7(input, output),
-        8 => unpack_b8(input, output),
-        9 => unpack_b9(input, output),
-        10 => unpack_b10(input, output),
-        11 => unpack_b11(input, output),
-        12 => unpack_b12(input, output),
-        13 => unpack_b13(input, output),
-        14 => unpack_b14(input, output),
-        15 => unpack_b15(input, output),
-        16 => unpack_b16(input, output),
-        17 => unpack_b17(input, output),
-        18 => unpack_b18(input, output),
-        19 => unpack_b19(input, output),
-        20 => unpack_b20(input, output),
-        21 => unpack_b21(input, output),
-        22 => unpack_b22(input, output),
-        23 => unpack_b23(input, output),
-        24 => unpack_b24(input, output),
-        25 => unpack_b25(input, output),
-        26 => unpack_b26(input, output),
-        27 => unpack_b27(input, output),
-        28 => unpack_b28(input, output),
-        29 => unpack_b29(input, output),
-        30 => unpack_b30(input, output),
-        31 => unpack_b31(input, output),
-        _ => unreachable!("horizontal bit width must be <= 32"),
+        2 => return unpack_b2(input, output),
+        3 => return unpack_b3(input, output),
+        5 => return unpack_b5(input, output),
+        6 => return unpack_b6(input, output),
+        12 => return unpack_b12(input, output),
+        24 => return unpack_b24(input, output),
+        _ => {}
     }
+    let input = &input[..B as usize * 4];
+    let output = &mut output[..32];
+    let mask = (1u32 << B) - 1;
+    macro_rules! unpack_item {
+        ($index:literal) => {{
+            const INDEX: usize = $index;
+            let bit = INDEX * B as usize;
+            let word = bit / 32;
+            let shift = bit & 31;
+            let low = u32::from_le(input.as_ptr().add(word * 4).cast::<u32>().read_unaligned());
+            let decoded = if shift + B as usize <= 32 {
+                low >> shift
+            } else {
+                let high = u32::from_le(
+                    input
+                        .as_ptr()
+                        .add((word + 1) * 4)
+                        .cast::<u32>()
+                        .read_unaligned(),
+                );
+                (low >> shift) | (high << (32 - shift))
+            };
+            output[INDEX] = decoded & mask;
+        }};
+    }
+    for_each_32!(unpack_item);
 }
 
-/// Process a complete stream behind one dispatch boundary. The opaque
-/// per-block pointers prevent LLVM from turning contiguous block stores into
-/// slower gather/scatter operations across unrelated blocks.
+/// Unpack one exact non-overlapping block.
+#[inline(always)]
+unsafe fn unpack_block<const B: u32>(input: &[u8], output: &mut [u32; 32]) {
+    debug_assert_eq!(input.len(), B as usize * 4);
+    unpack_slices::<B>(input, output);
+}
+
+/// Unpack a complete stream while keeping vectorization within each 32-value block.
 #[inline(never)]
 pub unsafe fn unpack_stream<const B: u32>(input: &[u8], output: &mut [u32]) {
     debug_assert!(B > 0 && B < 32);
     debug_assert_eq!(input.len(), output.len() * B as usize / 8);
     debug_assert_eq!(output.len() % 32, 0);
+    #[cfg(target_arch = "x86_64")]
+    if matches!(B, 3 | 5 | 12 | 24) && std::arch::is_x86_feature_detected!("avx2") {
+        super::horizontal_x86::unpack_stream::<B>(input, output);
+        return;
+    }
     let block_bytes = B as usize * 4;
     for block in 0..output.len() / 32 {
-        let mut block_input = input.as_ptr().add(block * block_bytes);
-        let mut block_output = output.as_mut_ptr().add(block * 32);
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        core::arch::asm!(
-            "/* {0} {1} */",
-            inout(reg) block_input,
-            inout(reg) block_output,
-            options(nostack, preserves_flags)
-        );
-        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-        {
-            block_input = core::hint::black_box(block_input);
-            block_output = core::hint::black_box(block_output);
-        }
-        unpack_slices::<B>(
-            core::slice::from_raw_parts(block_input, block_bytes),
-            core::slice::from_raw_parts_mut(block_output, 32),
-        );
+        let block = core::hint::black_box(block);
+        let block_input =
+            core::slice::from_raw_parts(input.as_ptr().add(block * block_bytes), block_bytes);
+        let block_output = &mut *output.as_mut_ptr().add(block * 32).cast::<[u32; 32]>();
+        unpack_block::<B>(block_input, block_output);
     }
 }
 
