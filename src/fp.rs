@@ -4,6 +4,13 @@ pub const VSIZE: usize = 128;
 #[repr(C, align(32))]
 struct AlignedBuf<T, const N: usize>([T; N]);
 
+/// Uninitialized aligned scratch used only through raw pointers.
+///
+/// Decoders must initialize an element before any kernel loads it. No reference to
+/// the complete backing array is constructed while any element is uninitialized.
+#[repr(C, align(32))]
+struct AlignedBufUninit<T, const N: usize>(core::mem::MaybeUninit<[T; N]>);
+
 impl<T: Copy, const N: usize> AlignedBuf<T, N> {
     #[inline(always)]
     fn filled(value: T) -> Self {
@@ -13,6 +20,18 @@ impl<T: Copy, const N: usize> AlignedBuf<T, N> {
     #[inline(always)]
     fn as_mut_slice(&mut self) -> &mut [T; N] {
         &mut self.0
+    }
+}
+
+impl<T, const N: usize> AlignedBufUninit<T, N> {
+    #[inline(always)]
+    fn new() -> Self {
+        Self(core::mem::MaybeUninit::uninit())
+    }
+
+    #[inline(always)]
+    fn as_mut_ptr(&mut self) -> *mut T {
+        self.0.as_mut_ptr().cast()
     }
 }
 
@@ -193,8 +212,134 @@ pub unsafe fn fpxenc32(inp: *const u32, n: usize, out: *mut u8, start: u32) -> u
     (op as usize) - (out as usize)
 }
 
+/// Reverse the bits within each u32 lane, matching C's `mm256_rbit_epi32`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn reverse_bits32_avx2(value: core::arch::x86_64::__m256i) -> core::arch::x86_64::__m256i {
+    use core::arch::x86_64::*;
+
+    let reverse_bytes = _mm256_setr_epi8(
+        3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8,
+        15, 14, 13, 12,
+    );
+    let reverse_nibbles = _mm256_setr_epi8(
+        0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15, 0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5,
+        13, 3, 11, 7, 15,
+    );
+    let nibble_mask = _mm256_set1_epi8(0x0f);
+    let bytes = _mm256_shuffle_epi8(value, reverse_bytes);
+    let low = _mm256_shuffle_epi8(reverse_nibbles, _mm256_and_si256(bytes, nibble_mask));
+    let high = _mm256_shuffle_epi8(
+        reverse_nibbles,
+        _mm256_and_si256(_mm256_srli_epi64::<4>(bytes), nibble_mask),
+    );
+    _mm256_or_si256(_mm256_slli_epi64::<4>(low), high)
+}
+
+/// Reconstruct one full TurboFloat block after VP4 unpacking.
+///
+/// Safety: `packed` points to 128 initialized u32 values and `output` points to
+/// writable storage for 128 u32 values. The regions may not overlap.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn xor_decode_block32_avx2(
+    packed: *const u32,
+    output: *mut u32,
+    shift: u32,
+    mut previous: u32,
+) -> u32 {
+    use core::arch::x86_64::*;
+
+    if shift >= 32 {
+        let repeated = _mm256_set1_epi32(previous as i32);
+        for offset in (0..VSIZE).step_by(8) {
+            _mm256_storeu_si256(output.add(offset).cast(), repeated);
+        }
+        return previous;
+    }
+
+    let shift_count = _mm_cvtsi32_si128(shift as i32);
+    let mut previous_vec = _mm_set1_epi32(previous as i32);
+    for offset in (0..VSIZE).step_by(8) {
+        let packed_values = _mm256_loadu_si256(packed.add(offset).cast());
+        let reversed = reverse_bits32_avx2(packed_values);
+        let mut scan = _mm256_srl_epi32(reversed, shift_count);
+        // Byte shifts operate independently in both 128-bit halves, so one pair
+        // computes both four-lane prefix scans.
+        scan = _mm256_xor_si256(scan, _mm256_slli_si256::<4>(scan));
+        scan = _mm256_xor_si256(scan, _mm256_slli_si256::<8>(scan));
+
+        let low = _mm_xor_si128(_mm256_castsi256_si128(scan), previous_vec);
+        previous_vec = _mm_shuffle_epi32::<0xff>(low);
+        let high = _mm_xor_si128(_mm256_extracti128_si256::<1>(scan), previous_vec);
+        previous_vec = _mm_shuffle_epi32::<0xff>(high);
+
+        _mm256_storeu_si256(output.add(offset).cast(), _mm256_set_m128i(high, low));
+    }
+    previous = _mm_cvtsi128_si32(previous_vec) as u32;
+    previous
+}
+
+/// Keep the large variable-mode VP4 decoder outside the compact TurboFloat loop.
+///
+/// C also calls this block decoder out of line. Inlining it duplicates every VP4
+/// mode inside `fpxdec32` and materially increases stack use and instruction-cache
+/// pressure without eliminating the indirect rare-mode calls.
+#[inline(never)]
+unsafe fn fpxdec32_unpack_block(inp: *const u8, out: *mut u32) -> *mut u8 {
+    crate::vp4::p4dec128v32(inp, VSIZE as u32, out)
+}
+
+/// AVX2 full-block decoder. Runtime feature detection occurs in `fpxdec32`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn fpxdec32_avx2(inp: *const u8, n: usize, out: *mut u32, start: u32) -> usize {
+    let mut ip = inp;
+    let mut op = out;
+    let mut start_val = start;
+    let end = out.add(n & !(VSIZE - 1));
+
+    while op != end {
+        let shift = *ip as u32;
+        ip = ip.add(1);
+        let mut packed = AlignedBufUninit::<u32, { VSIZE + 32 }>::new();
+        ip = fpxdec32_unpack_block(ip, packed.as_mut_ptr());
+        start_val = xor_decode_block32_avx2(packed.as_mut_ptr(), op, shift, start_val);
+        op = op.add(VSIZE);
+    }
+
+    let remaining = out.add(n).offset_from(op) as usize;
+    if remaining > 0 {
+        let shift = *ip as u32;
+        ip = ip.add(1);
+        let mut packed = AlignedBuf::<u32, { VSIZE + 32 }>::filled(0);
+        let packed = packed.as_mut_slice();
+        ip = crate::vp4::p4dec32(ip, remaining as u32, packed.as_mut_ptr());
+        if shift >= 32 {
+            for value in &mut *core::slice::from_raw_parts_mut(op, remaining) {
+                *value = start_val;
+            }
+        } else {
+            for index in 0..remaining {
+                let delta = rbit32(packed[index]) >> shift;
+                start_val ^= delta;
+                *op.add(index) = start_val;
+            }
+        }
+    }
+
+    ip.offset_from(inp) as usize
+}
+
 #[inline(always)]
 pub unsafe fn fpxdec32(inp: *const u8, n: usize, out: *mut u32, start: u32) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        return fpxdec32_avx2(inp, n, out, start);
+    }
+
     let mut ip = inp;
     let mut op = out;
     let mut start_val = start;
@@ -311,8 +456,118 @@ pub unsafe fn fpxenc64(inp: *const u64, n: usize, out: *mut u8, start: u64) -> u
     (op as usize) - (out as usize)
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn reverse_bits64_avx2(value: core::arch::x86_64::__m256i) -> core::arch::x86_64::__m256i {
+    use core::arch::x86_64::*;
+
+    let reverse_bytes = _mm256_setr_epi8(
+        7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13,
+        12, 11, 10, 9, 8,
+    );
+    let reverse_nibbles = _mm256_setr_epi8(
+        0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15, 0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5,
+        13, 3, 11, 7, 15,
+    );
+    let nibble_mask = _mm256_set1_epi8(0x0f);
+    let bytes = _mm256_shuffle_epi8(value, reverse_bytes);
+    let low = _mm256_shuffle_epi8(reverse_nibbles, _mm256_and_si256(bytes, nibble_mask));
+    let high = _mm256_shuffle_epi8(
+        reverse_nibbles,
+        _mm256_and_si256(_mm256_srli_epi64::<4>(bytes), nibble_mask),
+    );
+    _mm256_or_si256(_mm256_slli_epi64::<4>(low), high)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn xor_decode_block64_avx2(
+    packed: *const u64,
+    output: *mut u64,
+    shift: u32,
+    previous: u64,
+) -> u64 {
+    use core::arch::x86_64::*;
+
+    if shift >= 64 {
+        let repeated = _mm256_set1_epi64x(previous as i64);
+        for offset in (0..VSIZE).step_by(4) {
+            _mm256_storeu_si256(output.add(offset).cast(), repeated);
+        }
+        return previous;
+    }
+
+    let shift_count = _mm_cvtsi32_si128(shift as i32);
+    let mut previous_vec = _mm_set1_epi64x(previous as i64);
+    for offset in (0..VSIZE).step_by(4) {
+        let packed_values = _mm256_loadu_si256(packed.add(offset).cast());
+        let reversed = reverse_bits64_avx2(packed_values);
+        let mut scan = _mm256_srl_epi64(reversed, shift_count);
+        scan = _mm256_xor_si256(scan, _mm256_slli_si256::<8>(scan));
+
+        let low = _mm_xor_si128(_mm256_castsi256_si128(scan), previous_vec);
+        previous_vec = _mm_unpackhi_epi64(low, low);
+        let high = _mm_xor_si128(_mm256_extracti128_si256::<1>(scan), previous_vec);
+        previous_vec = _mm_unpackhi_epi64(high, high);
+        _mm256_storeu_si256(output.add(offset).cast(), _mm256_set_m128i(high, low));
+    }
+    _mm_cvtsi128_si64(previous_vec) as u64
+}
+
+#[inline(never)]
+unsafe fn fpxdec64_unpack_block(inp: *const u8, out: *mut u64) -> *mut u8 {
+    crate::vp4::p4dec128v64(inp, VSIZE as u32, out)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn fpxdec64_avx2(inp: *const u8, n: usize, out: *mut u64, start: u64) -> usize {
+    let mut ip = inp;
+    let mut op = out;
+    let mut start_val = start;
+    let end = out.add(n & !(VSIZE - 1));
+
+    while op != end {
+        let shift = *ip as u32;
+        ip = ip.add(1);
+        let mut packed = AlignedBufUninit::<u64, { VSIZE + 32 }>::new();
+        ip = fpxdec64_unpack_block(ip, packed.as_mut_ptr());
+        start_val = xor_decode_block64_avx2(packed.as_mut_ptr(), op, shift, start_val);
+        op = op.add(VSIZE);
+    }
+
+    let remaining = ((out.add(n) as usize) - (op as usize)) / 8;
+    if remaining > 0 {
+        let shift = *ip as u32;
+        ip = ip.add(1);
+        let mut p = AlignedBuf::<u64, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
+        ip = crate::vp4::p4dec64(ip, remaining as u32, p.as_mut_ptr());
+        if shift >= 64 {
+            for i in 0..remaining {
+                *op.add(i) = start_val;
+            }
+        } else {
+            for i in 0..remaining {
+                let u = rbit64(p[i]) >> shift;
+                let v = u ^ start_val;
+                *op.add(i) = v;
+                start_val = v;
+            }
+        }
+    }
+
+    (ip as usize) - (inp as usize)
+}
+
 #[inline(always)]
 pub unsafe fn fpxdec64(inp: *const u8, n: usize, out: *mut u64, start: u64) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        return fpxdec64_avx2(inp, n, out, start);
+    }
+
     let mut ip = inp;
     let mut op = out;
     let mut start_val = start;
@@ -583,6 +838,58 @@ mod tests {
                 (output[0], output[n + 1]),
                 (0xdead_beef_dead_beef, 0xdead_beef_dead_beef)
             );
+        }
+    }
+
+    #[test]
+    fn floating_point_special_values_cross_block_boundaries() {
+        let f32_patterns = [
+            0.0f32.to_bits(),
+            (-0.0f32).to_bits(),
+            1.0f32.to_bits(),
+            (-1.0f32).to_bits(),
+            f32::INFINITY.to_bits(),
+            f32::NEG_INFINITY.to_bits(),
+            f32::NAN.to_bits(),
+            0x7fc0_1234,
+            f32::MIN_POSITIVE.to_bits(),
+            1u32,
+            f32::MAX.to_bits(),
+        ];
+        let f64_patterns = [
+            0.0f64.to_bits(),
+            (-0.0f64).to_bits(),
+            1.0f64.to_bits(),
+            (-1.0f64).to_bits(),
+            f64::INFINITY.to_bits(),
+            f64::NEG_INFINITY.to_bits(),
+            f64::NAN.to_bits(),
+            0x7ff8_0000_0000_1234,
+            f64::MIN_POSITIVE.to_bits(),
+            1u64,
+            f64::MAX.to_bits(),
+        ];
+
+        for n in [0, 1, 127, 128, 129, 257] {
+            let input32: Vec<u32> = (0..n)
+                .map(|index| f32_patterns[index % f32_patterns.len()])
+                .collect();
+            let mut encoded32 = vec![0u8; 8192];
+            let encoded_len32 = unsafe { fpxenc32(input32.as_ptr(), n, encoded32.as_mut_ptr(), 0) };
+            let mut output32 = vec![0u32; n];
+            let consumed32 = unsafe { fpxdec32(encoded32.as_ptr(), n, output32.as_mut_ptr(), 0) };
+            assert_eq!(consumed32, encoded_len32);
+            assert_eq!(output32, input32);
+
+            let input64: Vec<u64> = (0..n)
+                .map(|index| f64_patterns[index % f64_patterns.len()])
+                .collect();
+            let mut encoded64 = vec![0u8; 16384];
+            let encoded_len64 = unsafe { fpxenc64(input64.as_ptr(), n, encoded64.as_mut_ptr(), 0) };
+            let mut output64 = vec![0u64; n];
+            let consumed64 = unsafe { fpxdec64(encoded64.as_ptr(), n, output64.as_mut_ptr(), 0) };
+            assert_eq!(consumed64, encoded_len64);
+            assert_eq!(output64, input64);
         }
     }
 

@@ -205,6 +205,119 @@ unsafe fn merge_exceptions_ssse3_u32(
     }
 }
 
+/// Unpack a full vertical u32 block and merge bitmap exceptions in the same pass.
+///
+/// This mirrors TurboPFor's `_bitunpack128v32`: each unpacked four-value lane is
+/// combined with its exception nibble before being stored. Keeping the operations
+/// fused avoids writing and rereading the entire 512-byte base-value block.
+///
+/// Safety: `input` contains `b * 16` readable bytes, `output` has room for 128
+/// values, `exceptions` contains every bitmap-selected value plus three initialized
+/// padding values, and `bitmap` contains 16 readable bytes.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "ssse3")]
+#[inline(never)]
+#[allow(unused_assignments)] // Each width's final unrolled lane advances a now-dead cursor.
+unsafe fn bitunpack128v32_exceptions_ssse3(
+    input: *const u8,
+    output: *mut u32,
+    b: u32,
+    mut exceptions: *const u32,
+    bitmap: *const u8,
+) -> *mut u8 {
+    use core::arch::x86_64::*;
+
+    macro_rules! unpack_lane {
+        ($width:literal, $lane:literal) => {{
+            const BIT: usize = $lane * $width;
+            const WORD: usize = BIT / 32;
+            const SHIFT: i32 = (BIT & 31) as i32;
+            let word = _mm_loadu_si128(input.add(WORD * 16).cast());
+            let mut base = if SHIFT == 0 {
+                word
+            } else {
+                _mm_srli_epi32::<SHIFT>(word)
+            };
+            if SHIFT as usize + $width > 32 {
+                let high = _mm_loadu_si128(input.add((WORD + 1) * 16).cast());
+                base = _mm_or_si128(base, _mm_slli_epi32::<{ 32 - SHIFT }>(high));
+            }
+            let mask = _mm_set1_epi32(if $width == 32 {
+                -1
+            } else {
+                ((1u32 << $width) - 1) as i32
+            });
+            base = _mm_and_si128(base, mask);
+
+            let bitmap_byte = *bitmap.add($lane / 2);
+            let nibble = if $lane & 1 == 0 {
+                bitmap_byte & 0x0f
+            } else {
+                bitmap_byte >> 4
+            };
+            let exception_values = _mm_loadu_si128(exceptions.cast());
+            let shift_count = _mm_cvtsi32_si128(b as i32);
+            let exception_values = _mm_sll_epi32(exception_values, shift_count);
+            let shuffle = _mm_loadu_si128(SHUFFLE_32[nibble as usize].as_ptr().cast::<__m128i>());
+            let merged = _mm_add_epi32(base, _mm_shuffle_epi8(exception_values, shuffle));
+            _mm_storeu_si128(output.add($lane * 4).cast(), merged);
+            exceptions = exceptions.add(nibble.count_ones() as usize);
+        }};
+    }
+
+    macro_rules! unpack_width {
+        ($width:literal) => {{
+            unpack_lane!($width, 0);
+            unpack_lane!($width, 1);
+            unpack_lane!($width, 2);
+            unpack_lane!($width, 3);
+            unpack_lane!($width, 4);
+            unpack_lane!($width, 5);
+            unpack_lane!($width, 6);
+            unpack_lane!($width, 7);
+            unpack_lane!($width, 8);
+            unpack_lane!($width, 9);
+            unpack_lane!($width, 10);
+            unpack_lane!($width, 11);
+            unpack_lane!($width, 12);
+            unpack_lane!($width, 13);
+            unpack_lane!($width, 14);
+            unpack_lane!($width, 15);
+            unpack_lane!($width, 16);
+            unpack_lane!($width, 17);
+            unpack_lane!($width, 18);
+            unpack_lane!($width, 19);
+            unpack_lane!($width, 20);
+            unpack_lane!($width, 21);
+            unpack_lane!($width, 22);
+            unpack_lane!($width, 23);
+            unpack_lane!($width, 24);
+            unpack_lane!($width, 25);
+            unpack_lane!($width, 26);
+            unpack_lane!($width, 27);
+            unpack_lane!($width, 28);
+            unpack_lane!($width, 29);
+            unpack_lane!($width, 30);
+            unpack_lane!($width, 31);
+        }};
+    }
+
+    macro_rules! dispatch_width {
+        ($($width:literal),+ $(,)?) => {
+            match b {
+                $($width => unpack_width!($width),)+
+                _ => unreachable!("bitmap base width must be in 1..=31"),
+            }
+        };
+    }
+    dispatch_width!(
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+        26, 27, 28, 29, 30, 31
+    );
+    let _ = exceptions;
+    input.add(b as usize * 16) as *mut u8
+}
+
 #[inline(always)]
 unsafe fn prefetch_input<T>(ip: *const T) {
     #[cfg(target_arch = "x86_64")]
@@ -347,7 +460,11 @@ unsafe fn bitpack128v32_block(inp: *const u32, _n: u32, out: *mut u8, b: u32) ->
 
 /// Unpack exactly 128 u32 values using the vertical SSE-compatible layout.
 /// Used by `_p4dec128v32` for full CSIZE=128 blocks.
-#[inline]
+///
+/// Keep the width dispatcher out of callers: expanding all 32 straight-line
+/// kernels into every VP4/TurboFloat wrapper causes severe instruction-cache
+/// growth, while C likewise retains one out-of-line dispatcher.
+#[inline(never)]
 unsafe fn bitunpack128v32_block(inp: *const u8, _n: u32, out: *mut u32, b: u32) -> *mut u8 {
     crate::bitpack_::bitunpack128v32(inp, out, b) as *mut u8
 }
@@ -500,12 +617,8 @@ unsafe fn bitunpack64(inp: *const u8, n: u32, out: *mut u64, b: u32) -> *mut u8 
         return inp as *mut u8;
     }
     if b == 64 {
-        let mut ip = inp;
-        for i in 0..n as usize {
-            *out.add(i) = load64(ip);
-            ip = ip.add(8);
-        }
-        return ip as *mut u8;
+        core::ptr::copy_nonoverlapping(inp, out.cast::<u8>(), n as usize * 8);
+        return inp.add(n as usize * 8) as *mut u8;
     }
     let mask = bzhi64(u64::MAX, b);
     let mut bw = load64(inp);
@@ -537,12 +650,60 @@ unsafe fn bitunpack64(inp: *const u8, n: u32, out: *mut u64, b: u32) -> *mut u8 
     inp.add(((n * b + 7) / 8) as usize) as *mut u8
 }
 
+/// Direct indexed full-block unpack for C's horizontal u64 layout.
+///
+/// Const widths remove the loop-carried bit-window dependency in `bitunpack64`.
+/// The final three values use exact byte loads so the kernel never reads beyond
+/// the block's declared payload.
+#[inline(always)]
+unsafe fn bitunpack128v64_horizontal_width<const B: usize>(
+    inp: *const u8,
+    out: *mut u64,
+) -> *mut u8 {
+    const VALUES: usize = 128;
+    let mask = if B == 64 { u64::MAX } else { (1u64 << B) - 1 };
+    for index in 0..VALUES - 3 {
+        let bit = index * B;
+        let byte = bit / 8;
+        let shift = bit & 7;
+        let window = core::ptr::read_unaligned(inp.add(byte).cast::<u128>());
+        *out.add(index) = ((window >> shift) as u64) & mask;
+    }
+    for index in VALUES - 3..VALUES {
+        let bit = index * B;
+        let byte = bit / 8;
+        let shift = bit & 7;
+        let bytes = (shift + B).div_ceil(8);
+        let mut window = 0u128;
+        for offset in 0..bytes {
+            window |= (*inp.add(byte + offset) as u128) << (offset * 8);
+        }
+        *out.add(index) = ((window >> shift) as u64) & mask;
+    }
+    inp.add(B * 16) as *mut u8
+}
+
 /// Match C's `bitunpack128v64`, widening the vertical 32-bit lanes for base
 /// widths through 32 and retaining horizontal unpacking for wider bases.
-#[inline(always)]
+#[inline(never)]
 unsafe fn bitunpack128v64_block(inp: *const u8, n: u32, out: *mut u64, b: u32) -> *mut u8 {
     if b > 32 {
-        return bitunpack64(inp, n, out, b);
+        debug_assert_eq!(n, CSIZE as u32);
+        if b == 64 {
+            return bitunpack64(inp, n, out, b);
+        }
+        macro_rules! dispatch {
+            ($($width:literal),+ $(,)?) => {
+                return match b {
+                    $($width => bitunpack128v64_horizontal_width::<$width>(inp, out),)+
+                    _ => unreachable!("u64 horizontal width must be in 33..64"),
+                };
+            };
+        }
+        dispatch!(
+            33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54,
+            55, 56, 57, 58, 59, 60, 61, 62, 63
+        );
     }
 
     debug_assert_eq!(n, CSIZE as u32);
@@ -1508,6 +1669,7 @@ unsafe fn _p4dec128v32(inp: *const u8, n: u32, out: *mut u32, b: u32, bx: u32) -
     }
     if bx <= 32 {
         // Bitmap exceptions path.
+        let bitmap = inp;
         let p4dn = (n + 63) / 64;
         let bm_words = p4dn as usize;
         let mut bb = [0u64; 4];
@@ -1530,10 +1692,21 @@ unsafe fn _p4dec128v32(inp: *const u8, n: u32, out: *mut u32, b: u32, bx: u32) -
         let mut ex = AlignedBufUninit::<u32, { P4D_MAX + 64 }>::new();
         // Exceptions: horizontal unpack (matches encoder's bitpack32 for exceptions)
         let ip = bitunpack32(inp.add(bm_len), num, ex.as_mut_ptr(), bx);
-        // Base values: vertical unpack (matches encoder's bitpack128v32_block for base)
+        // SIMD loads four exception values at a time, including the final partial
+        // group. Initialize its small padding tail without zeroing the whole scratch.
+        for index in num as usize..num as usize + 4 {
+            ex.write(index, 0);
+        }
+
+        // Full vertical blocks fuse base unpacking and exception insertion, as the C
+        // implementation does. Partial/non-SSSE3 paths retain the portable two-pass
+        // implementation.
+        #[cfg(target_arch = "x86_64")]
+        if n == CSIZE as u32 && b != 0 && b < 32 && std::arch::is_x86_feature_detected!("ssse3") {
+            return bitunpack128v32_exceptions_ssse3(ip, out, b, ex.as_ptr(), bitmap);
+        }
+
         let ip = bitunpack128v32_block(ip, n, out, b);
-        // Merge exceptions: SSSE3 shuffle path (4 exceptions per _mm_shuffle_epi8 op),
-        // falling back to scalar ctz loop when SSSE3 is unavailable.
         #[cfg(target_arch = "x86_64")]
         if std::arch::is_x86_feature_detected!("ssse3") {
             merge_exceptions_ssse3_u32(out, &bb, ex.as_ptr(), b, n as usize);
@@ -1603,7 +1776,11 @@ macro_rules! def_p4dec_pub {
                 } else {
                     0u32
                 };
-                $dec_fn(ip, n, out, b, bx) as *mut u8
+                if bx == 0 {
+                    $bitunpack(ip, n, out, b) as *mut u8
+                } else {
+                    $dec_fn(ip, n, out, b, bx) as *mut u8
+                }
             } else {
                 // VB exceptions path.
                 let b = hdr & 0x3f;

@@ -291,8 +291,23 @@ pub fn om_common_copy_double_to_int64(
             i64::MAX
         } else {
             let s = (val + add_offset as f64) * scale_factor as f64;
-            let clamped = s.clamp(i64::MIN as f64, i64::MAX as f64);
-            clamped.round() as i64
+            let rounded = s.round();
+            if rounded.is_nan() {
+                0
+            } else {
+                let positive_overflow = rounded >= 9_223_372_036_854_775_808.0;
+                let clamped =
+                    rounded.clamp(-9_223_372_036_854_775_808.0, 9_223_372_036_854_774_784.0);
+                // `i64::MAX as f64` rounds to 2^63, which is not representable
+                // as i64. Clamp to the preceding f64 and select MAX separately
+                // so LLVM can use packed float-to-i64 conversion instructions.
+                let converted = unsafe { clamped.to_int_unchecked::<i64>() };
+                if positive_overflow {
+                    i64::MAX
+                } else {
+                    converted
+                }
+            }
         };
     }
 }
