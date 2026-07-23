@@ -1469,27 +1469,29 @@ macro_rules! def_p4enc {
                 ((1 as $T) << b).wrapping_sub(1)
             };
 
+            // Match C's branchless MISS pass. On exception-heavy blocks the
+            // conditional append otherwise becomes an unpredictable branch for
+            // every value. Keeping one shared collection pass also avoids
+            // duplicating the large bitmap and VByte paths in generated code.
+            let mut _in = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
+            let mut xin = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
+            let mut xmap = [0u64; 4];
+            let mut miss = [0u32; P4D_MAX];
+            let mut xn = 0usize;
+            for i in 0..n as usize {
+                let v = *inp.add(i);
+                miss[xn] = i as u32;
+                xn += usize::from(v > msk);
+                _in.write(i, v & msk);
+            }
+            for i in 0..xn {
+                let c = miss[i] as usize;
+                xmap[c >> 6] |= 1u64 << (c & 0x3f);
+                xin.write(i, *inp.add(c) >> b);
+            }
+
             if bx <= $USIZE {
                 // Bitmap exceptions path.
-                let mut _in = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
-                let mut xin = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
-                let mut xmap = [0u64; 4];
-                let mut miss = [0u32; P4D_MAX];
-                let mut xn: u32 = 0;
-
-                for i in 0..n as usize {
-                    let v = *inp.add(i);
-                    if v > msk {
-                        miss[xn as usize] = i as u32;
-                        xn += 1;
-                    }
-                    _in.write(i, v & msk);
-                }
-                for i in 0..xn as usize {
-                    let c = miss[i] as usize;
-                    xmap[c >> 6] |= 1u64 << (c & 0x3f);
-                    xin.write(i, *inp.add(c) >> b);
-                }
                 // Write bitmap (ceil(n/8) bytes).
                 let bm_len = pad8(n) as usize;
                 let bm_words = (n + 63) / 64;
@@ -1498,40 +1500,23 @@ macro_rules! def_p4enc {
                 }
                 let out = out.add(bm_len);
                 // Write exceptions at bx bits.
-                let out = $exception_bitpack(xin.as_ptr(), xn, out, bx);
+                let out = $exception_bitpack(xin.as_ptr(), xn as u32, out, bx);
                 // Write base values at b bits.
                 $base_bitpack(_in.as_ptr(), n, out, b)
             } else {
                 // VB exceptions path (bx == USIZE+1).
-                let mut _in = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
-                let mut xin = AlignedBufUninit::<$T, { P4D_MAX + 32 }>::new();
-                let mut miss = [0u8; P4D_MAX];
-                let mut xn: u32 = 0;
-
-                for i in 0..n as usize {
-                    let v = *inp.add(i);
-                    if v > msk {
-                        miss[xn as usize] = i as u8;
-                        xn += 1;
-                    }
-                    _in.write(i, v & msk);
-                }
-                for i in 0..xn as usize {
-                    let c = miss[i] as usize;
-                    xin.write(i, *inp.add(c) >> b);
-                }
                 // Write count of exceptions.
                 *out = xn as u8;
                 let out = out.add(1);
                 // Write base values at b bits.
                 let out = $base_bitpack(_in.as_ptr(), n, out, b);
                 // Write exception values using vbenc.
-                let out = $vbenc(xin.as_ptr(), xn, out);
+                let out = $vbenc(xin.as_ptr(), xn as u32, out);
                 // Write exception positions.
-                for i in 0..xn as usize {
-                    *out.add(i) = miss[i];
+                for i in 0..xn {
+                    *out.add(i) = miss[i] as u8;
                 }
-                out.add(xn as usize)
+                out.add(xn)
             }
         }
     };
