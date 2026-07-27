@@ -104,7 +104,7 @@ macro_rules! define_delta2d_wrapping {
         $decode:ident,
         $encode:ident,
         $type:ty
-        $(, $feature:tt, $condition:ident, $decode_simd:ident, $encode_simd:ident)?
+        $(, $feature:ident, $condition:ident, $decode_simd:ident, $encode_simd:ident)?
     ) => {
         /// Applies the inverse row-wise delta transform in place.
         ///
@@ -123,7 +123,7 @@ macro_rules! define_delta2d_wrapping {
             let data = chunk_buffer[..length].as_mut_ptr();
             $(
                 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-                if $condition(length1) && is_x86_feature_detected!($feature) {
+                if $condition(length1) && crate::cpu::$feature() {
                     $decode_simd(length0, length1, data);
                     return;
                 }
@@ -157,7 +157,7 @@ macro_rules! define_delta2d_wrapping {
             let data = chunk_buffer[..length].as_mut_ptr();
             $(
                 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-                if $condition(length1) && is_x86_feature_detected!($feature) {
+                if $condition(length1) && crate::cpu::$feature() {
                     $encode_simd(length0, length1, data);
                     return;
                 }
@@ -179,7 +179,7 @@ define_delta2d_wrapping!(
     delta2d_decode8,
     delta2d_encode8,
     i8,
-    "avx512bw",
+    avx512bw,
     is_i8_avx512_width,
     delta2d_decode8_avx512,
     delta2d_encode8_avx512
@@ -235,7 +235,7 @@ pub unsafe fn delta2d_decode16(length0: usize, length1: usize, chunk_buffer: &mu
         .expect("delta2d dimensions overflow");
     let data = chunk_buffer[..length].as_mut_ptr();
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if length1 == 128 && is_x86_feature_detected!("avx2") {
+    if length1 == 128 && crate::cpu::avx2() {
         delta2d_decode16_avx2(length0, length1, data);
         return;
     }
@@ -530,18 +530,17 @@ pub unsafe fn delta2d_decode_xor_double(length0: usize, length1: usize, chunk_bu
         .expect("delta2d dimensions overflow");
     let exact_buffer = &mut chunk_buffer[..length];
     let words_len = length.checked_mul(2).expect("delta2d word count overflow");
-    // The C implementation casts double* → int* and XORs with stride length1
-    // (not length1*2). This means it only touches the first `length1` 32-bit
-    // words per row — the second half of each f64 is left untouched.
-    // We replicate this exactly to maintain bit-identical output with C.
+    // The legacy wire algorithm treats f64 storage as i32 words while retaining
+    // the element stride. It touches the first `length1` words per row and leaves
+    // the second half of each f64 untouched. Preserve this for byte-identical files.
     let buf_i32 = std::slice::from_raw_parts_mut(exact_buffer.as_mut_ptr() as *mut i32, words_len);
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if is_xor_avx512_width(length1) && is_x86_feature_detected!("avx512f") {
+    if is_xor_avx512_width(length1) && crate::cpu::avx512f() {
         delta2d_decode_xor_words_avx512(length0, length1, buf_i32.as_mut_ptr());
         return;
     }
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if is_x86_feature_detected!("avx2") {
+    if crate::cpu::avx2() {
         if length1 == 128 {
             delta2d_decode_xor_words_128_avx2(length0, buf_i32.as_mut_ptr());
         } else {
@@ -575,12 +574,12 @@ pub unsafe fn delta2d_encode_xor_double(length0: usize, length1: usize, chunk_bu
     // Same as decode: replicate C's int* cast with stride length1 (not length1*2).
     let buf_i32 = std::slice::from_raw_parts_mut(exact_buffer.as_mut_ptr() as *mut i32, words_len);
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if is_xor_avx512_width(length1) && is_x86_feature_detected!("avx512f") {
+    if is_xor_avx512_width(length1) && crate::cpu::avx512f() {
         delta2d_encode_xor_words_avx512(length0, length1, buf_i32.as_mut_ptr());
         return;
     }
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if is_x86_feature_detected!("avx2") {
+    if crate::cpu::avx2() {
         if length1 == 128 {
             delta2d_encode_xor_words_128_avx2(length0, buf_i32.as_mut_ptr());
         } else {

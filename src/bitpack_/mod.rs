@@ -33,7 +33,7 @@ pub unsafe fn bitpack32(inp: *const u32, n: usize, out: *mut u8, b: u32) -> *mut
     }
     if b == 32 {
         #[cfg(target_arch = "x86_64")]
-        if std::arch::is_x86_feature_detected!("avx512f") {
+        if crate::cpu::avx512f() {
             let input = core::slice::from_raw_parts(inp, n);
             let output = core::slice::from_raw_parts_mut(out, n * 4);
             horizontal_x86::copy_u32_stream_avx512(input, output);

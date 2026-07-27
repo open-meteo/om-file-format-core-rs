@@ -2,11 +2,14 @@
 #![cfg_attr(feature = "portable-simd", feature(portable_simd))]
 
 pub mod api;
+#[cfg(feature = "benchmark-support")]
+pub mod benchmark_support;
 pub mod bitpack_;
 pub mod bitutil;
 pub mod c_api;
 pub mod common;
 pub mod conf;
+mod cpu;
 pub mod decoder;
 pub mod delta2d;
 pub mod encoder;

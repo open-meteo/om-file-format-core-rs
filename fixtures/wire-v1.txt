@@ -1,0 +1,14 @@
+# OM core golden wire fixture v1
+#
+# Canonical little-endian OM byte sequences for deterministic literal inputs.
+# Every stored nibble and bit is meaningful. The cursor is the exact byte
+# advancement required by the wire format.
+#
+# Format: name|cursor|hex bytes
+horizontal_b5_n8|5|2088418a39
+vertical32_b1|16|00000000ffffffff00000000ffffffff
+vertical16_b1|16|0000ffff0000ffff0000ffff0000ffff
+vp4_u16_n16|18|008504007e2153e90208418c825a11278104
+fpx32_n8|12|00810bbcfe00c87f000a5436
+header_v3|3|4f4d03
+trailer_100_200|24|4f4d0300000000006400000000000000c800000000000000

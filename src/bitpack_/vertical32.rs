@@ -562,7 +562,7 @@ unsafe fn pack_width<const B: usize>(input: &[u32; 128], output: &mut [u8]) {
     }
     #[cfg(target_arch = "x86")]
     {
-        if std::arch::is_x86_feature_detected!("sse2") {
+        if crate::cpu::sse2() {
             if B == 2 {
                 pack_b2_sse2(input, output)
             } else if B == 16 {
@@ -596,7 +596,7 @@ unsafe fn unpack_width<const B: usize>(input: &[u8], output: &mut [u32; 128]) {
     }
     #[cfg(target_arch = "x86")]
     {
-        if std::arch::is_x86_feature_detected!("sse2") {
+        if crate::cpu::sse2() {
             if B == 32 {
                 core::ptr::copy_nonoverlapping(input, output.cast(), 512)
             } else {

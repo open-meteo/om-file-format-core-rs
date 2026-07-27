@@ -230,7 +230,7 @@ unsafe fn dispatch16<const MODE: u8>(out: *mut u16, n: usize, previous: u16) -> 
     }
     #[cfg(target_arch = "x86")]
     {
-        if std::arch::is_x86_feature_detected!("sse2") {
+        if crate::cpu::sse2() {
             decode16_sse2::<MODE>(out, n, previous);
             true
         } else {
@@ -248,14 +248,14 @@ unsafe fn dispatch16<const MODE: u8>(out: *mut u16, n: usize, previous: u16) -> 
 unsafe fn dispatch32<const MODE: u8>(out: *mut u32, n: usize, previous: u32) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::arch::is_x86_feature_detected!("avx512f") {
+        if crate::cpu::avx512f() {
             decode32_from_avx512::<MODE>(out, out, n, previous);
             return true;
         }
     }
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
-        if std::arch::is_x86_feature_detected!("avx2") {
+        if crate::cpu::avx2() {
             decode32_avx2::<MODE>(out, n, previous);
             return true;
         }
@@ -267,7 +267,7 @@ unsafe fn dispatch32<const MODE: u8>(out: *mut u32, n: usize, previous: u32) -> 
     }
     #[cfg(target_arch = "x86")]
     {
-        if std::arch::is_x86_feature_detected!("sse2") {
+        if crate::cpu::sse2() {
             decode32_sse2::<MODE>(out, n, previous);
             true
         } else {

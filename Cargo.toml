@@ -2,15 +2,36 @@
 name = "om-file-format-core"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.89"
+description = "Native Rust implementation of the Open-Meteo OM file format codec"
 license = "GPL-2.0-only"
+readme = "README.md"
+repository = "https://github.com/open-meteo/om-file-format-core-rs"
+authors = ["Open-Meteo"]
+categories = ["compression", "encoding"]
+keywords = ["open-meteo", "weather", "file-format", "compression"]
+include = [
+    "/benches/**",
+    "/fixtures/**",
+    "/scripts/**",
+    "/src/**",
+    "/tests/**",
+    "/Cargo.toml",
+    "/README.md",
+    "/build.rs",
+]
 
 [lib]
 crate-type = ["staticlib", "lib"]
-
-[dev-dependencies]
-rand = "0.8"
 
 [features]
 default = []
 portable-simd = []
 benchmark-no-export = []
+benchmark-support = []
+force-scalar = []
+
+[[bench]]
+name = "native_bench"
+harness = false
+required-features = ["benchmark-support"]

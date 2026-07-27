@@ -133,7 +133,7 @@ unsafe fn hor256(v: core::arch::x86_64::__m256i) -> u32 {
 #[inline]
 unsafe fn xor_encode_block32(ip: *const u32, p: *mut u32, start: &mut u32) -> u32 {
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
+    if crate::cpu::avx2() {
         use core::arch::x86_64::*;
         let b_vec = _mm256_setzero_si256();
         let (b_vec, new_start) = xor_encode_block32_avx2(ip, p, b_vec, *start);
@@ -336,7 +336,7 @@ unsafe fn fpxdec32_avx2(inp: *const u8, n: usize, out: *mut u32, start: u32) -> 
 #[inline(always)]
 pub unsafe fn fpxdec32(inp: *const u8, n: usize, out: *mut u32, start: u32) -> usize {
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
+    if crate::cpu::avx2() {
         return fpxdec32_avx2(inp, n, out, start);
     }
 
@@ -679,11 +679,11 @@ unsafe fn fpxdec64_avx2(inp: *const u8, n: usize, out: *mut u64, start: u64) -> 
 #[inline(always)]
 pub unsafe fn fpxdec64(inp: *const u8, n: usize, out: *mut u64, start: u64) -> usize {
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx512bw") {
+    if crate::cpu::avx512bw() {
         return fpxdec64_avx512(inp, n, out, start);
     }
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
+    if crate::cpu::avx2() {
         return fpxdec64_avx2(inp, n, out, start);
     }
 

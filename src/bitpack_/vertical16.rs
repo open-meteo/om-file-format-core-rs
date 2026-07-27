@@ -382,7 +382,7 @@ unsafe fn pack_width<const B: usize>(input: &[u16; 128], output: &mut [u8]) {
     }
     #[cfg(target_arch = "x86")]
     {
-        if std::arch::is_x86_feature_detected!("sse2") {
+        if crate::cpu::sse2() {
             if B == 2 {
                 pack_b2_sse2(input, output)
             } else if B == 16 {
@@ -407,7 +407,7 @@ unsafe fn unpack_width<const B: usize>(input: *const u8, output: *mut u16) {
         if B == 2 {
             unpack_b2_sse2(input, output)
         } else if B == 8 {
-            if std::arch::is_x86_feature_detected!("avx2") {
+            if crate::cpu::avx2() {
                 unpack_b8_avx2(input, output)
             } else {
                 unpack_b8_sse2(input, output)
@@ -420,11 +420,11 @@ unsafe fn unpack_width<const B: usize>(input: *const u8, output: *mut u16) {
     }
     #[cfg(target_arch = "x86")]
     {
-        if std::arch::is_x86_feature_detected!("sse2") {
+        if crate::cpu::sse2() {
             if B == 2 {
                 unpack_b2_sse2(input, output)
             } else if B == 8 {
-                if std::arch::is_x86_feature_detected!("avx2") {
+                if crate::cpu::avx2() {
                     unpack_b8_avx2(input, output)
                 } else {
                     unpack_b8_sse2(input, output)

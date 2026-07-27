@@ -832,7 +832,7 @@ unsafe fn bitunpack128v64_block(inp: *const u8, n: u32, out: *mut u64, b: u32) -
             return bitunpack64(inp, n, out, b);
         }
         #[cfg(target_arch = "x86_64")]
-        if std::arch::is_x86_feature_detected!("avx512vbmi") {
+        if crate::cpu::avx512vbmi() {
             macro_rules! dispatch_avx512 {
                 ($($width:literal),+ $(,)?) => {
                     match b {
@@ -1889,10 +1889,7 @@ unsafe fn _p4dec128v32(inp: *const u8, n: u32, out: *mut u32, b: u32, bx: u32) -
         // implementation does. Partial/non-SSSE3 paths retain the portable two-pass
         // implementation.
         #[cfg(target_arch = "x86_64")]
-        if n == CSIZE as u32
-            && (26..32).contains(&b)
-            && std::arch::is_x86_feature_detected!("ssse3")
-        {
+        if n == CSIZE as u32 && (26..32).contains(&b) && crate::cpu::ssse3() {
             let packed = core::slice::from_raw_parts(ip, b as usize * 16);
             let output = &mut *out.cast::<[u32; CSIZE]>();
             let exceptions = core::slice::from_raw_parts(ex.as_ptr(), num as usize + 4);
@@ -1902,7 +1899,7 @@ unsafe fn _p4dec128v32(inp: *const u8, n: u32, out: *mut u32, b: u32, bx: u32) -
 
         let ip = bitunpack128v32_block(ip, n, out, b);
         #[cfg(target_arch = "x86_64")]
-        if std::arch::is_x86_feature_detected!("ssse3") {
+        if crate::cpu::ssse3() {
             merge_exceptions_ssse3_u32(out, &bb, ex.as_ptr(), b, n as usize);
         } else {
             merge_exceptions_scalar_u32(out, &bb, ex.as_ptr(), b, n as usize);
@@ -2497,17 +2494,17 @@ macro_rules! def_p4nddec128v_hl {
             let mut op = out.add(1);
             let remaining = n - 1;
             #[cfg(target_arch = "x86_64")]
-            let simd = if std::arch::is_x86_feature_detected!("avx512f") {
+            let simd = if crate::cpu::avx512f() {
                 3
-            } else if std::arch::is_x86_feature_detected!("avx2") {
+            } else if crate::cpu::avx2() {
                 2
             } else {
                 1
             };
             #[cfg(target_arch = "x86")]
-            let simd = if std::arch::is_x86_feature_detected!("avx2") {
+            let simd = if crate::cpu::avx2() {
                 2
-            } else if std::arch::is_x86_feature_detected!("sse2") {
+            } else if crate::cpu::sse2() {
                 1
             } else {
                 0
@@ -2671,17 +2668,17 @@ unsafe fn p4nzdec128v16_hl_with_strategy(
     let remaining = n - 1;
 
     #[cfg(target_arch = "x86_64")]
-    let simd = if std::arch::is_x86_feature_detected!("avx512f") {
+    let simd = if crate::cpu::avx512f() {
         3
-    } else if std::arch::is_x86_feature_detected!("avx2") {
+    } else if crate::cpu::avx2() {
         2
     } else {
         1
     };
     #[cfg(target_arch = "x86")]
-    let simd = if std::arch::is_x86_feature_detected!("avx2") {
+    let simd = if crate::cpu::avx2() {
         2
-    } else if std::arch::is_x86_feature_detected!("sse2") {
+    } else if crate::cpu::sse2() {
         1
     } else {
         0
