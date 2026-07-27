@@ -515,9 +515,124 @@ unsafe fn xor_decode_block64_avx2(
     _mm_cvtsi128_si64(previous_vec) as u64
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw")]
+unsafe fn reverse_bits64_avx512(value: core::arch::x86_64::__m512i) -> core::arch::x86_64::__m512i {
+    use core::arch::x86_64::*;
+
+    let reverse_bytes: [i8; 64] = [
+        7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13,
+        12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2,
+        1, 0, 15, 14, 13, 12, 11, 10, 9, 8,
+    ];
+    let reverse_nibbles: [i8; 64] = [
+        0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15, 0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5,
+        13, 3, 11, 7, 15, 0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15, 0, 8, 4, 12, 2, 10,
+        6, 14, 1, 9, 5, 13, 3, 11, 7, 15,
+    ];
+    let reverse_bytes = _mm512_loadu_si512(reverse_bytes.as_ptr().cast());
+    let reverse_nibbles = _mm512_loadu_si512(reverse_nibbles.as_ptr().cast());
+    let nibble_mask = _mm512_set1_epi8(0x0f);
+    let bytes = _mm512_shuffle_epi8(value, reverse_bytes);
+    let low = _mm512_shuffle_epi8(reverse_nibbles, _mm512_and_si512(bytes, nibble_mask));
+    let high = _mm512_shuffle_epi8(
+        reverse_nibbles,
+        _mm512_and_si512(_mm512_srli_epi64::<4>(bytes), nibble_mask),
+    );
+    _mm512_or_si512(_mm512_slli_epi64::<4>(low), high)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw")]
+unsafe fn xor_decode_block64_avx512(
+    packed: *const u64,
+    output: *mut u64,
+    shift: u32,
+    mut previous: u64,
+) -> u64 {
+    use core::arch::x86_64::*;
+
+    if shift >= 64 {
+        let repeated = _mm512_set1_epi64(previous as i64);
+        for offset in (0..VSIZE).step_by(8) {
+            _mm512_storeu_si512(output.add(offset).cast(), repeated);
+        }
+        return previous;
+    }
+
+    let shift_count = _mm512_set1_epi64(shift as i64);
+    let first_quarter = _mm512_setr_epi64(0, 0, 1, 1, 1, 1, 1, 1);
+    let second_quarter = _mm512_setr_epi64(0, 0, 0, 0, 3, 3, 3, 3);
+    let third_quarter = _mm512_setr_epi64(0, 0, 0, 0, 0, 0, 5, 5);
+    for offset in (0..VSIZE).step_by(8) {
+        let packed_values = _mm512_loadu_si512(packed.add(offset).cast());
+        let reversed = reverse_bits64_avx512(packed_values);
+        let mut scan = _mm512_srlv_epi64(reversed, shift_count);
+        scan = _mm512_xor_si512(scan, _mm512_bslli_epi128::<8>(scan));
+        let local_scan = scan;
+        scan = _mm512_xor_si512(
+            scan,
+            _mm512_maskz_permutexvar_epi64(0xfc, first_quarter, local_scan),
+        );
+        scan = _mm512_xor_si512(
+            scan,
+            _mm512_maskz_permutexvar_epi64(0xf0, second_quarter, local_scan),
+        );
+        scan = _mm512_xor_si512(
+            scan,
+            _mm512_maskz_permutexvar_epi64(0xc0, third_quarter, local_scan),
+        );
+        scan = _mm512_xor_si512(scan, _mm512_set1_epi64(previous as i64));
+        _mm512_storeu_si512(output.add(offset).cast(), scan);
+        previous = _mm_extract_epi64::<1>(_mm512_extracti32x4_epi32::<3>(scan)) as u64;
+    }
+    previous
+}
+
 #[inline(never)]
 unsafe fn fpxdec64_unpack_block(inp: *const u8, out: *mut u64) -> *mut u8 {
     crate::vp4::p4dec128v64(inp, VSIZE as u32, out)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw")]
+unsafe fn fpxdec64_avx512(inp: *const u8, n: usize, out: *mut u64, start: u64) -> usize {
+    let mut ip = inp;
+    let mut op = out;
+    let mut start_val = start;
+    let end = out.add(n & !(VSIZE - 1));
+
+    while op != end {
+        let shift = *ip as u32;
+        ip = ip.add(1);
+        let mut packed = AlignedBufUninit::<u64, { VSIZE + 32 }>::new();
+        ip = fpxdec64_unpack_block(ip, packed.as_mut_ptr());
+        start_val = xor_decode_block64_avx512(packed.as_mut_ptr(), op, shift, start_val);
+        op = op.add(VSIZE);
+    }
+
+    let remaining = ((out.add(n) as usize) - (op as usize)) / 8;
+    if remaining > 0 {
+        let shift = *ip as u32;
+        ip = ip.add(1);
+        let mut p = AlignedBuf::<u64, { VSIZE + 32 }>::filled(0);
+        let p = p.as_mut_slice();
+        ip = crate::vp4::p4dec64(ip, remaining as u32, p.as_mut_ptr());
+        if shift >= 64 {
+            for i in 0..remaining {
+                *op.add(i) = start_val;
+            }
+        } else {
+            for i in 0..remaining {
+                let u = rbit64(p[i]) >> shift;
+                let v = u ^ start_val;
+                *op.add(i) = v;
+                start_val = v;
+            }
+        }
+    }
+
+    (ip as usize) - (inp as usize)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -563,6 +678,10 @@ unsafe fn fpxdec64_avx2(inp: *const u8, n: usize, out: *mut u64, start: u64) -> 
 
 #[inline(always)]
 pub unsafe fn fpxdec64(inp: *const u8, n: usize, out: *mut u64, start: u64) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx512bw") {
+        return fpxdec64_avx512(inp, n, out, start);
+    }
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") {
         return fpxdec64_avx2(inp, n, out, start);

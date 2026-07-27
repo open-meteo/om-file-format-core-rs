@@ -3866,6 +3866,11 @@ pub unsafe fn pack_stream<const B: u32>(input: &[u32], output: &mut [u8]) {
         return;
     }
     #[cfg(target_arch = "x86_64")]
+    if B == 12 && std::arch::is_x86_feature_detected!("avx512f") {
+        super::horizontal_x86::pack_b12_stream(input, output);
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
     if matches!(B, 19 | 21 | 22) && std::arch::is_x86_feature_detected!("avx512f") {
         super::horizontal_x86::pack_high_stream::<B>(input, output);
         return;
@@ -3949,7 +3954,7 @@ pub unsafe fn unpack_stream<const B: u32>(input: &[u8], output: &mut [u32]) {
     debug_assert_eq!(input.len(), output.len() * B as usize / 8);
     debug_assert_eq!(output.len() % 32, 0);
     #[cfg(target_arch = "x86_64")]
-    if matches!(B, 3 | 5 | 12 | 24) && std::arch::is_x86_feature_detected!("avx2") {
+    if matches!(B, 3 | 5 | 11 | 12 | 13 | 24) && std::arch::is_x86_feature_detected!("avx2") {
         super::horizontal_x86::unpack_stream::<B>(input, output);
         return;
     }

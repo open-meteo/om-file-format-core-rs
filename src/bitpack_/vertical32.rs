@@ -193,12 +193,18 @@ unsafe fn pack_sse2(input: *const u32, output: *mut u8, width: u32) {
         6 => pack_sse2_stream_width!(6, input, output),
         7 => pack_sse2_stream_width!(7, input, output),
         12 => pack_sse2_stream_width!(12, input, output),
+        17 => pack_sse2_stream_width!(17, input, output),
         18 => pack_sse2_stream_width!(18, input, output),
+        19 => pack_sse2_stream_width!(19, input, output),
         20 => pack_sse2_stream_width!(20, input, output),
         21 => pack_sse2_stream_width!(21, input, output),
-        _ => dispatch!(
-            1, 3, 4, 8, 9, 10, 11, 13, 14, 15, 16, 17, 19, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-        ),
+        23 => pack_sse2_stream_width!(23, input, output),
+        24 => pack_sse2_stream_width!(24, input, output),
+        25 => pack_sse2_stream_width!(25, input, output),
+        28 => pack_sse2_stream_width!(28, input, output),
+        30 => pack_sse2_stream_width!(30, input, output),
+        31 => pack_sse2_stream_width!(31, input, output),
+        _ => dispatch!(1, 3, 4, 8, 9, 10, 11, 13, 14, 15, 16, 22, 26, 27, 29),
     }
 }
 
@@ -473,82 +479,39 @@ pub(crate) unsafe fn bitd1unpack128v32_b5_sse2(input: *const u8, output: *mut u3
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[inline(always)]
 unsafe fn pack_b2_sse2(input: *const u32, output: *mut u8) {
-    macro_rules! load_shift {
-        ($item:literal, 0) => {
-            _mm_loadu_si128(input.add($item * 4).cast())
-        };
-        ($item:literal, $shift:literal) => {
-            _mm_slli_epi32::<$shift>(_mm_loadu_si128(input.add($item * 4).cast()))
+    let mut first = _mm_loadu_si128(input.cast());
+    let mut second = _mm_loadu_si128(input.add(16 * 4).cast());
+    macro_rules! add_pair {
+        ($first_item:literal, $second_item:literal, $shift:literal) => {
+            first = _mm_or_si128(
+                first,
+                _mm_slli_epi32::<$shift>(_mm_loadu_si128(input.add($first_item * 4).cast())),
+            );
+            second = _mm_or_si128(
+                second,
+                _mm_slli_epi32::<$shift>(_mm_loadu_si128(input.add($second_item * 4).cast())),
+            );
         };
     }
-    macro_rules! packed_word {
-        ($(($item:literal, $shift:literal)),+ $(,)?) => {{
-            let values = [$(load_shift!($item, $shift)),+];
-            let pairs = [
-                _mm_or_si128(values[0], values[1]),
-                _mm_or_si128(values[2], values[3]),
-                _mm_or_si128(values[4], values[5]),
-                _mm_or_si128(values[6], values[7]),
-                _mm_or_si128(values[8], values[9]),
-                _mm_or_si128(values[10], values[11]),
-                _mm_or_si128(values[12], values[13]),
-                _mm_or_si128(values[14], values[15]),
-            ];
-            let quads = [
-                _mm_or_si128(pairs[0], pairs[1]),
-                _mm_or_si128(pairs[2], pairs[3]),
-                _mm_or_si128(pairs[4], pairs[5]),
-                _mm_or_si128(pairs[6], pairs[7]),
-            ];
-            _mm_or_si128(
-                _mm_or_si128(quads[0], quads[1]),
-                _mm_or_si128(quads[2], quads[3]),
-            )
-        }};
-    }
-    _mm_storeu_si128(
-        output.cast(),
-        packed_word!(
-            (0, 0),
-            (1, 2),
-            (2, 4),
-            (3, 6),
-            (4, 8),
-            (5, 10),
-            (6, 12),
-            (7, 14),
-            (8, 16),
-            (9, 18),
-            (10, 20),
-            (11, 22),
-            (12, 24),
-            (13, 26),
-            (14, 28),
-            (15, 30),
-        ),
-    );
-    _mm_storeu_si128(
-        output.add(16).cast(),
-        packed_word!(
-            (16, 0),
-            (17, 2),
-            (18, 4),
-            (19, 6),
-            (20, 8),
-            (21, 10),
-            (22, 12),
-            (23, 14),
-            (24, 16),
-            (25, 18),
-            (26, 20),
-            (27, 22),
-            (28, 24),
-            (29, 26),
-            (30, 28),
-            (31, 30),
-        ),
-    );
+    add_pair!(1, 17, 2);
+    add_pair!(2, 18, 4);
+    add_pair!(3, 19, 6);
+    add_pair!(4, 20, 8);
+    add_pair!(5, 21, 10);
+    add_pair!(6, 22, 12);
+    add_pair!(7, 23, 14);
+    add_pair!(8, 24, 16);
+    add_pair!(9, 25, 18);
+    add_pair!(10, 26, 20);
+    add_pair!(11, 27, 22);
+    add_pair!(12, 28, 24);
+    add_pair!(13, 29, 26);
+    add_pair!(14, 30, 28);
+    add_pair!(15, 31, 30);
+    _mm_storeu_si128(output.cast(), first);
+    _mm_storeu_si128(output.add(16).cast(), second);
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -582,7 +545,9 @@ unsafe fn pack_b16_sse2(input: *const u32, output: *mut u8) {
 }
 
 #[inline(always)]
-unsafe fn pack_width<const B: usize>(input: *const u32, output: *mut u8) {
+unsafe fn pack_width<const B: usize>(input: &[u32; 128], output: &mut [u8]) {
+    let input = input.as_ptr();
+    let output = output.as_mut_ptr();
     #[cfg(target_arch = "x86_64")]
     {
         if B == 2 {
@@ -617,23 +582,37 @@ unsafe fn pack_width<const B: usize>(input: *const u32, output: *mut u8) {
     }
 }
 
-#[inline(always)]
-unsafe fn unpack_width<const B: usize>(input: *const u8, output: *mut u32) {
+#[inline(never)]
+unsafe fn unpack_width<const B: usize>(input: &[u8], output: &mut [u32; 128]) {
+    let input = input.as_ptr();
+    let output = output.as_mut_ptr();
     #[cfg(target_arch = "x86_64")]
     {
-        unpack_sse2(input, output, B as u32)
+        if B == 32 {
+            core::ptr::copy_nonoverlapping(input, output.cast(), 512)
+        } else {
+            unpack_sse2(input, output, B as u32)
+        }
     }
     #[cfg(target_arch = "x86")]
     {
         if std::arch::is_x86_feature_detected!("sse2") {
-            unpack_sse2(input, output, B as u32)
+            if B == 32 {
+                core::ptr::copy_nonoverlapping(input, output.cast(), 512)
+            } else {
+                unpack_sse2(input, output, B as u32)
+            }
         } else {
             unpack_scalar::<B>(input, output)
         }
     }
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
     {
-        unpack_scalar::<B>(input, output)
+        if B == 32 {
+            core::ptr::copy_nonoverlapping(input, output.cast(), 512)
+        } else {
+            unpack_scalar::<B>(input, output)
+        }
     }
 }
 
@@ -641,14 +620,19 @@ unsafe fn unpack_width<const B: usize>(input: *const u8, output: *mut u32) {
 ///
 /// # Safety
 /// `input` must reference 128 readable values and `output` must reference
-/// `bit_width * 16` writable bytes. `bit_width` must be at most 32.
-#[inline(never)]
+/// `bit_width * 16` writable bytes. The buffers must not overlap and
+/// `bit_width` must be at most 32.
+#[inline(always)]
 pub unsafe fn bitpack128v32(input: *const u32, output: *mut u8, bit_width: u32) -> *mut u8 {
     macro_rules! dispatch {
         ($($width:literal),+ $(,)?) => {
             match bit_width {
                 0 => return output,
-                $($width => pack_width::<$width>(input, output),)+
+                $($width => {
+                    let input = &*input.cast::<[u32; 128]>();
+                    let output = core::slice::from_raw_parts_mut(output, $width * 16);
+                    pack_width::<$width>(input, output)
+                },)+
                 _ => unreachable!("bitpack128v32: bit width must be <= 32"),
             }
         };
@@ -664,8 +648,9 @@ pub unsafe fn bitpack128v32(input: *const u32, output: *mut u8, bit_width: u32) 
 ///
 /// # Safety
 /// `input` must reference `bit_width * 16` readable bytes and `output` must
-/// reference 128 writable values. `bit_width` must be at most 32.
-#[inline(never)]
+/// reference 128 writable values. The buffers must not overlap and
+/// `bit_width` must be at most 32.
+#[inline(always)]
 pub unsafe fn bitunpack128v32(input: *const u8, output: *mut u32, bit_width: u32) -> *const u8 {
     macro_rules! dispatch {
         ($($width:literal),+ $(,)?) => {
@@ -682,7 +667,11 @@ pub unsafe fn bitunpack128v32(input: *const u8, output: *mut u32, bit_width: u32
                     core::ptr::write_bytes(output, 0, 128);
                     return input;
                 }
-                $($width => unpack_width::<$width>(input, output),)+
+                $($width => {
+                    let input = core::slice::from_raw_parts(input, $width * 16);
+                    let output = &mut *output.cast::<[u32; 128]>();
+                    unpack_width::<$width>(input, output)
+                },)+
                 _ => unreachable!("bitunpack128v32: bit width must be <= 32"),
             }
         };

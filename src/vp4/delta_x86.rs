@@ -168,6 +168,59 @@ unsafe fn decode32_from_avx2<const MODE: u8>(
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+unsafe fn decode32_from_avx512<const MODE: u8>(
+    input: *const u32,
+    out: *mut u32,
+    n: usize,
+    mut previous: u32,
+) {
+    let full = n / 16 * 16;
+    let shift1 = _mm512_setr_epi32(0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
+    let shift2 = _mm512_setr_epi32(0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7);
+    let shift3 = _mm512_setr_epi32(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3);
+    let increments = _mm512_setr_epi32(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+    for index in (0..full).step_by(16) {
+        let mut value = _mm512_loadu_si512(input.add(index).cast());
+        if MODE == ZIGZAG {
+            let low_bits = _mm512_and_si512(value, _mm512_set1_epi32(1));
+            value = _mm512_xor_si512(
+                _mm512_srli_epi32::<1>(value),
+                _mm512_sub_epi32(_mm512_setzero_si512(), low_bits),
+            );
+        }
+        value = _mm512_add_epi32(value, _mm512_bslli_epi128::<4>(value));
+        value = _mm512_add_epi32(value, _mm512_bslli_epi128::<8>(value));
+        let quarter_sums = _mm512_shuffle_epi32::<0xff>(value);
+        let carry1 = _mm512_maskz_permutexvar_epi32(0xfff0, shift1, quarter_sums);
+        let carry2 = _mm512_maskz_permutexvar_epi32(0xff00, shift2, quarter_sums);
+        let carry3 = _mm512_maskz_permutexvar_epi32(0xf000, shift3, quarter_sums);
+        let mut state = _mm512_add_epi32(
+            value,
+            _mm512_add_epi32(
+                _mm512_set1_epi32(previous as i32),
+                _mm512_add_epi32(carry1, _mm512_add_epi32(carry2, carry3)),
+            ),
+        );
+        if MODE == DELTA1 {
+            state = _mm512_add_epi32(state, increments);
+        }
+        _mm512_storeu_si512(out.add(index).cast(), state);
+        previous = _mm_extract_epi32::<3>(_mm512_extracti32x4_epi32::<3>(state)) as u32;
+    }
+    for index in full..n {
+        let encoded = *input.add(index);
+        let delta = if MODE == ZIGZAG {
+            (encoded >> 1) ^ 0u32.wrapping_sub(encoded & 1)
+        } else {
+            encoded.wrapping_add((MODE == DELTA1) as u32)
+        };
+        previous = previous.wrapping_add(delta);
+        *out.add(index) = previous;
+    }
+}
+
 #[inline(always)]
 unsafe fn dispatch16<const MODE: u8>(out: *mut u16, n: usize, previous: u16) -> bool {
     #[cfg(target_arch = "x86_64")]
@@ -193,6 +246,13 @@ unsafe fn dispatch16<const MODE: u8>(out: *mut u16, n: usize, previous: u16) -> 
 
 #[inline(always)]
 unsafe fn dispatch32<const MODE: u8>(out: *mut u32, n: usize, previous: u32) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx512f") {
+            decode32_from_avx512::<MODE>(out, out, n, previous);
+            return true;
+        }
+    }
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
         if std::arch::is_x86_feature_detected!("avx2") {
@@ -270,4 +330,46 @@ pub unsafe fn delta1_unpack32_sse2(input: *const u8, out: *mut u32, n: usize, pr
 #[inline]
 pub unsafe fn zigzag_unpack32_sse2(input: *const u8, out: *mut u32, n: usize, previous: u32) {
     decode32_from_sse2::<ZIGZAG>(input.cast(), out, n, previous)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+#[inline]
+pub unsafe fn delta_unpack32_avx2(input: *const u8, out: *mut u32, n: usize, previous: u32) {
+    decode32_from_avx2::<DELTA>(input.cast(), out, n, previous)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+#[inline]
+pub unsafe fn delta1_unpack32_avx2(input: *const u8, out: *mut u32, n: usize, previous: u32) {
+    decode32_from_avx2::<DELTA1>(input.cast(), out, n, previous)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+#[inline]
+pub unsafe fn zigzag_unpack32_avx2(input: *const u8, out: *mut u32, n: usize, previous: u32) {
+    decode32_from_avx2::<ZIGZAG>(input.cast(), out, n, previous)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+#[inline]
+pub unsafe fn delta_unpack32_avx512(input: *const u8, out: *mut u32, n: usize, previous: u32) {
+    decode32_from_avx512::<DELTA>(input.cast(), out, n, previous)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+#[inline]
+pub unsafe fn delta1_unpack32_avx512(input: *const u8, out: *mut u32, n: usize, previous: u32) {
+    decode32_from_avx512::<DELTA1>(input.cast(), out, n, previous)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+#[inline]
+pub unsafe fn zigzag_unpack32_avx512(input: *const u8, out: *mut u32, n: usize, previous: u32) {
+    decode32_from_avx512::<ZIGZAG>(input.cast(), out, n, previous)
 }

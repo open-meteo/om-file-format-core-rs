@@ -2,6 +2,60 @@
 
 use core::arch::x86_64::*;
 
+/// Copy an uncompressed horizontal stream sixteen cache lines at a time.
+///
+/// # Safety
+///
+/// The slices must have equal byte lengths, must not overlap, and the CPU must
+/// support AVX-512F.
+#[target_feature(enable = "avx512f")]
+pub unsafe fn copy_u32_stream_avx512(input: &[u32], output: &mut [u8]) {
+    debug_assert_eq!(output.len(), input.len() * 4);
+    let groups = input.len() / 256;
+    for group in 0..groups {
+        let source = input.as_ptr().add(group * 256);
+        let destination = output.as_mut_ptr().add(group * 1024);
+        let values0 = _mm512_loadu_si512(source.cast());
+        let values1 = _mm512_loadu_si512(source.add(16).cast());
+        let values2 = _mm512_loadu_si512(source.add(32).cast());
+        let values3 = _mm512_loadu_si512(source.add(48).cast());
+        let values4 = _mm512_loadu_si512(source.add(64).cast());
+        let values5 = _mm512_loadu_si512(source.add(80).cast());
+        let values6 = _mm512_loadu_si512(source.add(96).cast());
+        let values7 = _mm512_loadu_si512(source.add(112).cast());
+        let values8 = _mm512_loadu_si512(source.add(128).cast());
+        let values9 = _mm512_loadu_si512(source.add(144).cast());
+        let values10 = _mm512_loadu_si512(source.add(160).cast());
+        let values11 = _mm512_loadu_si512(source.add(176).cast());
+        let values12 = _mm512_loadu_si512(source.add(192).cast());
+        let values13 = _mm512_loadu_si512(source.add(208).cast());
+        let values14 = _mm512_loadu_si512(source.add(224).cast());
+        let values15 = _mm512_loadu_si512(source.add(240).cast());
+        _mm512_storeu_si512(destination.cast(), values0);
+        _mm512_storeu_si512(destination.add(64).cast(), values1);
+        _mm512_storeu_si512(destination.add(128).cast(), values2);
+        _mm512_storeu_si512(destination.add(192).cast(), values3);
+        _mm512_storeu_si512(destination.add(256).cast(), values4);
+        _mm512_storeu_si512(destination.add(320).cast(), values5);
+        _mm512_storeu_si512(destination.add(384).cast(), values6);
+        _mm512_storeu_si512(destination.add(448).cast(), values7);
+        _mm512_storeu_si512(destination.add(512).cast(), values8);
+        _mm512_storeu_si512(destination.add(576).cast(), values9);
+        _mm512_storeu_si512(destination.add(640).cast(), values10);
+        _mm512_storeu_si512(destination.add(704).cast(), values11);
+        _mm512_storeu_si512(destination.add(768).cast(), values12);
+        _mm512_storeu_si512(destination.add(832).cast(), values13);
+        _mm512_storeu_si512(destination.add(896).cast(), values14);
+        _mm512_storeu_si512(destination.add(960).cast(), values15);
+    }
+    let copied = groups * 256;
+    core::ptr::copy_nonoverlapping(
+        input.as_ptr().add(copied).cast(),
+        output.as_mut_ptr().add(copied * 4),
+        (input.len() - copied) * 4,
+    );
+}
+
 /// Pack width-one horizontal blocks with AVX2 sign-bit extraction.
 ///
 /// # Safety
@@ -113,7 +167,31 @@ unsafe fn pack_high_first8<const B: u32>(source0: __m512i, source1: __m512i) -> 
     append!(2);
     append!(3);
     append!(4);
+    append!(5);
     packed
+}
+
+/// Pack complete width-12 horizontal blocks from register-resident input.
+///
+/// # Safety
+///
+/// The slices must contain the same number of complete blocks and the CPU must
+/// support AVX-512F.
+#[target_feature(enable = "avx512f")]
+pub unsafe fn pack_b12_stream(input: &[u32], output: &mut [u8]) {
+    debug_assert_eq!(input.len() % 32, 0);
+    debug_assert_eq!(output.len(), input.len() * 12 / 8);
+    for block in 0..input.len() / 32 {
+        let source = input.as_ptr().add(block * 32);
+        let destination = output.as_mut_ptr().add(block * 48);
+        let source0 = _mm512_loadu_si512(source.cast());
+        let source1 = _mm512_loadu_si512(source.add(16).cast());
+        _mm512_mask_storeu_epi64(
+            destination.cast(),
+            __mmask8::from(0x3f),
+            pack_high_first8::<12>(source0, source1),
+        );
+    }
 }
 
 /// Pack complete horizontal blocks for high widths whose portable
@@ -259,6 +337,22 @@ unsafe fn padded_12(input: *const u8) -> __m128i {
 }
 
 #[inline(always)]
+unsafe fn padded_11(input: *const u8) -> __m128i {
+    let low = _mm_loadl_epi64(input.cast());
+    let high =
+        input.add(8).cast::<u16>().read_unaligned() as i32 | i32::from(input.add(10).read()) << 16;
+    _mm_or_si128(low, _mm_slli_si128::<8>(_mm_cvtsi32_si128(high)))
+}
+
+#[inline(always)]
+unsafe fn padded_13(input: *const u8) -> __m128i {
+    let low = _mm_loadl_epi64(input.cast());
+    let high = u64::from(input.add(8).cast::<u32>().read_unaligned())
+        | u64::from(input.add(12).read()) << 32;
+    _mm_or_si128(low, _mm_slli_si128::<8>(_mm_cvtsi64_si128(high as i64)))
+}
+
+#[inline(always)]
 unsafe fn decode8(source: __m128i, shuffle: __m256i, shifts: __m256i, mask: i32) -> __m256i {
     let lanes = _mm256_broadcastsi128_si256(source);
     let gathered = _mm256_shuffle_epi8(lanes, shuffle);
@@ -286,6 +380,16 @@ unsafe fn decode8_b5(source: __m128i) -> __m256i {
 }
 
 #[inline(always)]
+unsafe fn decode8_b11(source: __m128i) -> __m256i {
+    let shuffle = _mm256_setr_epi8(
+        0, 1, 2, 3, 1, 2, 3, 4, 2, 3, 4, 5, 4, 5, 6, 7, 5, 6, 7, 8, 6, 7, 8, 9, 8, 9, 10, 11, 9,
+        10, 11, 12,
+    );
+    let shifts = _mm256_setr_epi32(0, 3, 6, 1, 4, 7, 2, 5);
+    decode8(source, shuffle, shifts, 0x7ff)
+}
+
+#[inline(always)]
 unsafe fn decode8_b12(source: __m128i) -> __m256i {
     let shuffle = _mm256_setr_epi8(
         0, 1, 2, 3, 1, 2, 3, 4, 3, 4, 5, 6, 4, 5, 6, 7, 6, 7, 8, 9, 7, 8, 9, 10, 9, 10, 11, 12, 10,
@@ -293,6 +397,16 @@ unsafe fn decode8_b12(source: __m128i) -> __m256i {
     );
     let shifts = _mm256_setr_epi32(0, 4, 0, 4, 0, 4, 0, 4);
     decode8(source, shuffle, shifts, 0xfff)
+}
+
+#[inline(always)]
+unsafe fn decode8_b13(source: __m128i) -> __m256i {
+    let shuffle = _mm256_setr_epi8(
+        0, 1, 2, 3, 1, 2, 3, 4, 3, 4, 5, 6, 4, 5, 6, 7, 6, 7, 8, 9, 8, 9, 10, 11, 9, 10, 11, 12,
+        11, 12, 13, 14,
+    );
+    let shifts = _mm256_setr_epi32(0, 5, 2, 7, 4, 1, 6, 3);
+    decode8(source, shuffle, shifts, 0x1fff)
 }
 
 #[inline(always)]
@@ -346,12 +460,28 @@ unsafe fn unpack_block_b5(input: *const u8, output: *mut u32) {
 }
 
 #[inline(always)]
+unsafe fn unpack_block_b11(input: *const u8, output: *mut u32) {
+    _mm256_storeu_si256(output.cast(), decode8_b11(load128(input)));
+    _mm256_storeu_si256(output.add(8).cast(), decode8_b11(load128(input.add(11))));
+    _mm256_storeu_si256(output.add(16).cast(), decode8_b11(load128(input.add(22))));
+    _mm256_storeu_si256(output.add(24).cast(), decode8_b11(padded_11(input.add(33))));
+}
+
+#[inline(always)]
 unsafe fn unpack_block_b12(input: *const u8, output: *mut u32) {
     _mm256_storeu_si256(output.cast(), decode8_b12(load128(input)));
     _mm256_storeu_si256(output.add(8).cast(), decode8_b12(load128(input.add(12))));
     _mm256_storeu_si256(output.add(16).cast(), decode8_b12(load128(input.add(24))));
     let tail = _mm_srli_si128::<4>(load128(input.add(32)));
     _mm256_storeu_si256(output.add(24).cast(), decode8_b12(tail));
+}
+
+#[inline(always)]
+unsafe fn unpack_block_b13(input: *const u8, output: *mut u32) {
+    _mm256_storeu_si256(output.cast(), decode8_b13(load128(input)));
+    _mm256_storeu_si256(output.add(8).cast(), decode8_b13(load128(input.add(13))));
+    _mm256_storeu_si256(output.add(16).cast(), decode8_b13(load128(input.add(26))));
+    _mm256_storeu_si256(output.add(24).cast(), decode8_b13(padded_13(input.add(39))));
 }
 
 #[inline(always)]
@@ -379,11 +509,11 @@ unsafe fn unpack_block_b24(input: *const u8, output: *mut u32) {
 ///
 /// # Safety
 ///
-/// `B` must be 3, 5, 12, or 24; the slices must contain a whole number of
+/// `B` must be 3, 5, 11, 12, 13, or 24; the slices must contain a whole number of
 /// exact horizontal blocks; and the CPU must support AVX2.
 #[target_feature(enable = "avx2")]
 pub unsafe fn unpack_stream<const B: u32>(input: &[u8], output: &mut [u32]) {
-    debug_assert!(matches!(B, 3 | 5 | 12 | 24));
+    debug_assert!(matches!(B, 3 | 5 | 11 | 12 | 13 | 24));
     debug_assert_eq!(output.len() % 32, 0);
     debug_assert_eq!(input.len(), output.len() * B as usize / 8);
     let block_bytes = B as usize * 4;
@@ -393,7 +523,9 @@ pub unsafe fn unpack_stream<const B: u32>(input: &[u8], output: &mut [u32]) {
         match B {
             3 => unpack_block_b3(block_input, block_output),
             5 => unpack_block_b5(block_input, block_output),
+            11 => unpack_block_b11(block_input, block_output),
             12 => unpack_block_b12(block_input, block_output),
+            13 => unpack_block_b13(block_input, block_output),
             24 => unpack_block_b24(block_input, block_output),
             _ => core::hint::unreachable_unchecked(),
         }

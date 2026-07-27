@@ -192,22 +192,42 @@ pub unsafe fn vbdec16_simple(inp: *const u8, n: u32, out: *mut u16) -> *mut u8 {
     }
 
     let mut ip = inp;
-    for i in 0..n as usize {
-        let b0 = *ip as u32;
-        let x = if b0 < VB_OFS1 {
-            ip = ip.add(1);
-            b0
-        } else if b0 < VB_BA2 {
-            let value =
-                ((b0 << 8) + *ip.add(1) as u32).wrapping_add(VB_OFS1.wrapping_sub(VB_OFS1 << 8));
-            ip = ip.add(2);
-            value
-        } else {
-            let value = ctou16(ip.add(1)) as u32 + ((b0 - VB_BA2) << 16) + VB_OFS2;
-            ip = ip.add(3);
-            value
-        };
-        *out.add(i) = x as u16;
+    macro_rules! decode_one {
+        ($index:expr) => {{
+            let b0 = *ip as u32;
+            let x = if b0 < VB_OFS1 {
+                ip = ip.add(1);
+                b0
+            } else if b0 < VB_BA2 {
+                let value = ((b0 << 8) + *ip.add(1) as u32)
+                    .wrapping_add(VB_OFS1.wrapping_sub(VB_OFS1 << 8));
+                ip = ip.add(2);
+                value
+            } else {
+                let value = ctou16(ip.add(1)) as u32 + ((b0 - VB_BA2) << 16) + VB_OFS2;
+                ip = ip.add(3);
+                value
+            };
+            *out.add($index) = x as u16;
+        }};
+    }
+
+    // Match the reference decoder's eight-way straight-line group. Exception
+    // payloads are short and branchy, so relying on a runtime-count loop here
+    // leaves a measurable loop-carried branch cost in VByte-heavy OM chunks.
+    let full = n as usize & !7;
+    for i in (0..full).step_by(8) {
+        decode_one!(i);
+        decode_one!(i + 1);
+        decode_one!(i + 2);
+        decode_one!(i + 3);
+        decode_one!(i + 4);
+        decode_one!(i + 5);
+        decode_one!(i + 6);
+        decode_one!(i + 7);
+    }
+    for i in full..n as usize {
+        decode_one!(i);
     }
     ip.cast_mut()
 }

@@ -19,8 +19,8 @@ use crate::variable::{
     OmMemoryLayout_t, OmVariableArrayV3_t,
 };
 use crate::vp4::{
-    p4nddec128v16, p4nddec128v32, p4nddec64, p4nddec8, p4nzdec128v16, p4nzdec128v32, p4nzdec64,
-    p4nzdec8,
+    p4nddec128v16, p4nddec128v32, p4nddec64, p4nddec8, p4nzdec128v16, p4nzdec128v16_single_chunk,
+    p4nzdec128v32, p4nzdec64, p4nzdec8,
 };
 
 // ─── Public struct layout (must match C exactly on x86-64 LP64) ────────────
@@ -95,13 +95,18 @@ unsafe fn om_decode_decompress(
     input: *const u8,
     count: u64,
     output: *mut u8,
+    single_chunk_batch: bool,
 ) -> u64 {
     use OmCompression_t::*;
     use OmDataType_t::*;
     let n = count as usize;
     match compression_type {
         COMPRESSION_PFOR_DELTA2D_INT16 | COMPRESSION_PFOR_DELTA2D_INT16_LOGARITHMIC => {
-            p4nzdec128v16(input, n, output as *mut u16) as u64
+            if single_chunk_batch {
+                p4nzdec128v16_single_chunk(input, n, output as *mut u16) as u64
+            } else {
+                p4nzdec128v16(input, n, output as *mut u16) as u64
+            }
         }
         COMPRESSION_FPX_XOR2D => match data_type {
             DATA_TYPE_FLOAT_ARRAY => fpxdec32(input, n, output as *mut u32, 0) as u64,
@@ -111,6 +116,9 @@ unsafe fn om_decode_decompress(
         COMPRESSION_PFOR_DELTA2D => match data_type {
             DATA_TYPE_INT8_ARRAY => p4nzdec8(input, n, output as *mut u8) as u64,
             DATA_TYPE_UINT8_ARRAY => p4nddec8(input, n, output as *mut u8) as u64,
+            DATA_TYPE_INT16_ARRAY if single_chunk_batch => {
+                p4nzdec128v16_single_chunk(input, n, output as *mut u16) as u64
+            }
             DATA_TYPE_INT16_ARRAY => p4nzdec128v16(input, n, output as *mut u16) as u64,
             DATA_TYPE_UINT16_ARRAY => p4nddec128v16(input, n, output as *mut u16) as u64,
             DATA_TYPE_INT32_ARRAY => p4nzdec128v32(input, n, output as *mut u32) as u64,
@@ -811,6 +819,7 @@ fn decode_chunk(
     data: *const u8,
     into: *mut u8,
     chunk_buffer: *mut u8,
+    single_chunk_batch: bool,
 ) -> u64 {
     let dims = decoder.dimensions_count as usize;
     let mut rolling_multiply: u64 = 1;
@@ -893,7 +902,14 @@ fn decode_chunk(
     let bpe_c = decoder.bytes_per_element_compressed as usize;
     let bpe = decoder.bytes_per_element as usize;
     let uncompressed_bytes = unsafe {
-        om_decode_decompress(data_type, compression, data, length_in_chunk, chunk_buffer)
+        om_decode_decompress(
+            data_type,
+            compression,
+            data,
+            length_in_chunk,
+            chunk_buffer,
+            single_chunk_batch,
+        )
     };
 
     if no_data {
@@ -1028,6 +1044,8 @@ pub unsafe extern "C" fn om_decoder_decode_chunks(
     let data_ptr = data as *const u8;
     let into_ptr = into as *mut u8;
     let buf_ptr = chunk_buffer as *mut u8;
+    let single_chunk_batch = chunk.upperBound.saturating_sub(chunk.lowerBound) == 1
+        && (0..dec.dimensions_count as usize).all(|i| *dec.read_count.add(i) <= *dec.chunks.add(i));
 
     let mut pos: u64 = 0;
     for chunk_num in chunk.lowerBound..chunk.upperBound {
@@ -1048,6 +1066,7 @@ pub unsafe extern "C" fn om_decoder_decode_chunks(
             data_ptr.add(pos as usize),
             into_ptr,
             buf_ptr,
+            single_chunk_batch,
         );
         pos += uncompressed;
     }
