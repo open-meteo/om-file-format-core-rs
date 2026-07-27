@@ -501,7 +501,7 @@ pub unsafe fn om_encoder_init(
     chunks: *const u64,
     dimension_count: u64,
 ) -> OmError_t {
-    om_encoder_init_ffi(
+    om_encoder_init_impl(
         encoder,
         scale_factor,
         add_offset,
@@ -513,8 +513,7 @@ pub unsafe fn om_encoder_init(
     )
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), export_name = "om_encoder_init")]
-pub unsafe extern "C" fn om_encoder_init_ffi(
+pub(crate) unsafe fn om_encoder_init_impl(
     encoder: *mut OmEncoder_t,
     scale_factor: f32,
     add_offset: f32,
@@ -633,8 +632,7 @@ pub fn om_encoder_count_chunks(encoder: &OmEncoder_t) -> u64 {
     n
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_encoder_count_chunks_in_array(
+pub(crate) unsafe fn om_encoder_count_chunks_in_array_impl(
     encoder: *const OmEncoder_t,
     array_count: *const u64,
 ) -> u64 {
@@ -689,8 +687,7 @@ pub fn om_encoder_compressed_chunk_buffer_size(encoder: &OmEncoder_t) -> u64 {
         .unwrap_or(0)
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_encoder_lut_buffer_size(
+pub(crate) unsafe fn om_encoder_lut_buffer_size_impl(
     look_up_table: *const u64,
     look_up_table_count: u64,
 ) -> u64 {
@@ -713,8 +710,7 @@ pub unsafe extern "C" fn om_encoder_lut_buffer_size(
         .unwrap_or(0)
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_encoder_compress_lut(
+pub(crate) unsafe fn om_encoder_compress_lut_impl(
     look_up_table: *const u64,
     look_up_table_count: u64,
     out: *mut u8,
@@ -754,8 +750,7 @@ pub unsafe extern "C" fn om_encoder_compress_lut(
     ) as u64
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_encoder_compress_chunk(
+pub(crate) unsafe fn om_encoder_compress_chunk_impl(
     encoder: *const OmEncoder_t,
     array: *const c_void,
     array_dimensions: *const u64,
@@ -883,6 +878,7 @@ pub unsafe extern "C" fn om_encoder_compress_chunk(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::c_api::{om_encoder_compress_lut, om_encoder_init as om_encoder_init_ffi};
     use core::mem::size_of;
 
     #[test]

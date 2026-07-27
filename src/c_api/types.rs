@@ -1,5 +1,6 @@
 #[repr(i32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(non_camel_case_types, reason = "C ABI spelling")]
 pub enum OmError_t {
     ERROR_OK = 0,
     ERROR_INVALID_COMPRESSION_TYPE = 1,
@@ -40,6 +41,7 @@ impl TryFrom<i32> for OmError_t {
 
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(non_camel_case_types, reason = "C ABI spelling")]
 pub enum OmDataType_t {
     DATA_TYPE_NONE = 0,
     DATA_TYPE_INT8 = 1,
@@ -103,6 +105,7 @@ impl TryFrom<u8> for OmDataType_t {
 
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(non_camel_case_types, reason = "C ABI spelling")]
 pub enum OmCompression_t {
     COMPRESSION_PFOR_DELTA2D_INT16 = 0,
     COMPRESSION_FPX_XOR2D = 1,
@@ -173,13 +176,6 @@ pub fn om_error_string(error: OmError_t) -> *const i8 {
         OmError_t::ERROR_INVALID_CUBE_OFFSET => c"Invalid cube offset".as_ptr(),
         OmError_t::ERROR_INVALID_PARAMETER => c"Invalid parameter".as_ptr(),
     }
-}
-
-#[cfg_attr(not(feature = "benchmark-no-export"), export_name = "om_error_string")]
-pub unsafe extern "C" fn om_error_string_ffi(error: i32) -> *const i8 {
-    OmError_t::try_from(error)
-        .map(om_error_string)
-        .unwrap_or_else(|()| c"Unknown error".as_ptr())
 }
 
 #[inline]
@@ -501,7 +497,7 @@ mod tests {
 
     #[test]
     fn c_error_string_accepts_arbitrary_integer_representations() {
-        let pointer = unsafe { om_error_string_ffi(i32::MAX) };
+        let pointer = unsafe { crate::c_api::common::om_error_string_ffi(i32::MAX) };
         let text = unsafe { core::ffi::CStr::from_ptr(pointer) };
         assert_eq!(text.to_bytes(), b"Unknown error");
     }

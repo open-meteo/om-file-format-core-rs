@@ -49,24 +49,14 @@ pub struct OmDecoder_t {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[allow(non_snake_case, reason = "C ABI field spelling")]
 pub struct OmRange_t {
     pub lowerBound: u64,
     pub upperBound: u64,
 }
 
-/// 48 bytes: offset(8) + count(8) + indexRange(16) + chunkIndex(16) + nextChunk(16) = 64? Let's count:
-/// offset u64 = 8, count u64 = 8, indexRange OmRange_t = 16, chunkIndex OmRange_t = 16, nextChunk OmRange_t = 16
-/// Total = 8 + 8 + 16 + 16 + 16 = 64? But header says 48 bytes.
-/// Wait — the C struct is:
-///   uint64_t offset;       (8)
-///   uint64_t count;        (8)
-///   OmRange_t indexRange;  (16)
-///   OmRange_t chunkIndex;  (16)  => total so far: 48
-///   OmRange_t nextChunk;   (16)  => total: 64
-/// But comments in old code say 48. Let me re-count the C struct definition:
-///   offset(8) + count(8) + indexRange(16) + chunkIndex(16) + nextChunk(16) = 64 bytes.
-/// The original stub had [u8; 48] which was wrong. Correct size is 64.
 #[repr(C)]
+#[allow(non_snake_case, reason = "C ABI field spelling")]
 pub struct OmDecoder_indexRead_t {
     pub offset: u64,
     pub count: u64,
@@ -75,6 +65,7 @@ pub struct OmDecoder_indexRead_t {
     pub nextChunk: OmRange_t,
 }
 
+#[allow(non_camel_case_types, reason = "C ABI spelling")]
 pub type OmDecoder_dataRead_t = OmDecoder_indexRead_t;
 
 // ─── Size assertions ────────────────────────────────────────────────────────
@@ -82,8 +73,6 @@ pub type OmDecoder_dataRead_t = OmDecoder_indexRead_t;
 const _: () = assert!(size_of::<OmRange_t>() == 16);
 const _: () = assert!(size_of::<OmDecoder_indexRead_t>() == 64);
 const _: () = assert!(size_of::<OmDecoder_t>() == 112);
-// Note: AGENTS.md stated 88 bytes, but the actual C struct (verified via sizeof) is 112 bytes.
-// 6 u64 fields (48) + 6 pointer fields (48) + 2 f32 (8) + 4 u8 (4) = 108, padded to 112.
 
 // ─── Internal helpers ────────────────────────────────────────────────────────
 
@@ -386,10 +375,7 @@ pub(crate) unsafe fn om_decode_copy(
     }
 }
 
-// ─── Public extern "C" functions ─────────────────────────────────────────────
-
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_decoder_init(
+pub(crate) unsafe fn om_decoder_init_impl(
     decoder: *mut OmDecoder_t,
     variable: *const c_void,
     dimension_count: u64,
@@ -555,8 +541,7 @@ pub unsafe extern "C" fn om_decoder_init(
     error
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_decoder_init_index_read(
+pub(crate) unsafe fn om_decoder_init_index_read_impl(
     decoder: *const OmDecoder_t,
     index_read: *mut OmDecoder_indexRead_t,
 ) {
@@ -567,8 +552,7 @@ pub unsafe extern "C" fn om_decoder_init_index_read(
     write_index_read_ffi(&mut *index_read, &state);
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_decoder_next_index_read(
+pub(crate) unsafe fn om_decoder_next_index_read_impl(
     decoder: *const OmDecoder_t,
     index_read: *mut OmDecoder_indexRead_t,
 ) -> bool {
@@ -581,8 +565,7 @@ pub unsafe extern "C" fn om_decoder_next_index_read(
     more
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_decoder_init_data_read(
+pub(crate) unsafe fn om_decoder_init_data_read_impl(
     data_read: *mut OmDecoder_dataRead_t,
     index_read: *const OmDecoder_indexRead_t,
 ) {
@@ -605,8 +588,7 @@ pub unsafe extern "C" fn om_decoder_init_data_read(
     };
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_decoder_next_data_read(
+pub(crate) unsafe fn om_decoder_next_data_read_impl(
     decoder: *const OmDecoder_t,
     data_read: *mut OmDecoder_dataRead_t,
     index_data: *const c_void,
@@ -699,8 +681,7 @@ pub unsafe extern "C" fn om_decoder_next_data_read(
     }
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_decoder_read_buffer_size(decoder: *const OmDecoder_t) -> u64 {
+pub(crate) unsafe fn om_decoder_read_buffer_size_impl(decoder: *const OmDecoder_t) -> u64 {
     if decoder.is_null() {
         return 0;
     }
@@ -717,8 +698,7 @@ pub unsafe extern "C" fn om_decoder_read_buffer_size(decoder: *const OmDecoder_t
         .unwrap_or(0)
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_decoder_decode_chunks(
+pub(crate) unsafe fn om_decoder_decode_chunks_impl(
     decoder: *const OmDecoder_t,
     chunk: OmRange_t,
     data: *const c_void,
@@ -958,6 +938,7 @@ pub unsafe extern "C" fn om_decoder_decode_chunks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::c_api::{om_decoder_decode_chunks, om_decoder_init, om_decoder_read_buffer_size};
 
     #[test]
     fn test_struct_sizes() {

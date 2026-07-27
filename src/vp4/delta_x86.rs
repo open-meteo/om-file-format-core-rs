@@ -1,19 +1,16 @@
 //! Stable x86 SIMD reconstruction for decoded VP4 blocks.
 //!
 //! Unlike the portable-SIMD implementation, these kernels are available on
-//! stable Rust. SSE2 is part of the x86-64 baseline and is detected at runtime
-//! on 32-bit x86.
+//! stable Rust. SSE2 is part of the x86_64 baseline.
 
 const DELTA: u8 = 0;
 const DELTA1: u8 = 1;
 const ZIGZAG: u8 = 2;
 
-#[cfg(target_arch = "x86")]
-use core::arch::x86::*;
 #[cfg(target_arch = "x86_64")]
 use core::arch::x86_64::*;
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 unsafe fn zigzag16(value: __m128i) -> __m128i {
     let low_bits = _mm_and_si128(value, _mm_set1_epi16(1));
@@ -23,7 +20,7 @@ unsafe fn zigzag16(value: __m128i) -> __m128i {
     )
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 unsafe fn zigzag32(value: __m128i) -> __m128i {
     let low_bits = _mm_and_si128(value, _mm_set1_epi32(1));
@@ -33,7 +30,7 @@ unsafe fn zigzag32(value: __m128i) -> __m128i {
     )
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
 unsafe fn decode16_sse2<const MODE: u8>(out: *mut u16, n: usize, mut previous: u16) {
     let full = n / 8 * 8;
@@ -65,13 +62,13 @@ unsafe fn decode16_sse2<const MODE: u8>(out: *mut u16, n: usize, mut previous: u
     }
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
 unsafe fn decode32_sse2<const MODE: u8>(out: *mut u32, n: usize, previous: u32) {
     decode32_from_sse2::<MODE>(out, out, n, previous);
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
 unsafe fn decode32_from_sse2<const MODE: u8>(
     input: *const u32,
@@ -112,13 +109,13 @@ unsafe fn decode32_from_sse2<const MODE: u8>(
     }
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn decode32_avx2<const MODE: u8>(out: *mut u32, n: usize, previous: u32) {
     decode32_from_avx2::<MODE>(out, out, n, previous);
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn decode32_from_avx2<const MODE: u8>(
     input: *const u32,
@@ -228,16 +225,7 @@ unsafe fn dispatch16<const MODE: u8>(out: *mut u16, n: usize, previous: u16) -> 
         decode16_sse2::<MODE>(out, n, previous);
         true
     }
-    #[cfg(target_arch = "x86")]
-    {
-        if crate::cpu::sse2() {
-            decode16_sse2::<MODE>(out, n, previous);
-            true
-        } else {
-            false
-        }
-    }
-    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(not(target_arch = "x86_64"))]
     {
         let _ = (out, n, previous);
         false
@@ -253,7 +241,7 @@ unsafe fn dispatch32<const MODE: u8>(out: *mut u32, n: usize, previous: u32) -> 
             return true;
         }
     }
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[cfg(target_arch = "x86_64")]
     {
         if crate::cpu::avx2() {
             decode32_avx2::<MODE>(out, n, previous);
@@ -265,16 +253,7 @@ unsafe fn dispatch32<const MODE: u8>(out: *mut u32, n: usize, previous: u32) -> 
         decode32_sse2::<MODE>(out, n, previous);
         true
     }
-    #[cfg(target_arch = "x86")]
-    {
-        if crate::cpu::sse2() {
-            decode32_sse2::<MODE>(out, n, previous);
-            true
-        } else {
-            false
-        }
-    }
-    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(not(target_arch = "x86_64"))]
     {
         let _ = (out, n, previous);
         false
@@ -311,42 +290,42 @@ pub unsafe fn zigzag_decode32(out: *mut u32, n: usize, previous: u32) -> bool {
     dispatch32::<ZIGZAG>(out, n, previous)
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
 #[inline]
 pub unsafe fn delta_unpack32_sse2(input: *const u8, out: *mut u32, n: usize, previous: u32) {
     decode32_from_sse2::<DELTA>(input.cast(), out, n, previous)
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
 #[inline]
 pub unsafe fn delta1_unpack32_sse2(input: *const u8, out: *mut u32, n: usize, previous: u32) {
     decode32_from_sse2::<DELTA1>(input.cast(), out, n, previous)
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
 #[inline]
 pub unsafe fn zigzag_unpack32_sse2(input: *const u8, out: *mut u32, n: usize, previous: u32) {
     decode32_from_sse2::<ZIGZAG>(input.cast(), out, n, previous)
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline]
 pub unsafe fn delta_unpack32_avx2(input: *const u8, out: *mut u32, n: usize, previous: u32) {
     decode32_from_avx2::<DELTA>(input.cast(), out, n, previous)
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline]
 pub unsafe fn delta1_unpack32_avx2(input: *const u8, out: *mut u32, n: usize, previous: u32) {
     decode32_from_avx2::<DELTA1>(input.cast(), out, n, previous)
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline]
 pub unsafe fn zigzag_unpack32_avx2(input: *const u8, out: *mut u32, n: usize, previous: u32) {

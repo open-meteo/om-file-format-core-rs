@@ -4,25 +4,32 @@
 //! C and Swift consumers. New Rust code should use [`crate::api`]. Root-level
 //! re-exports remain temporarily available for source compatibility.
 
-pub use crate::common::{
-    om_error_string, OmCompression_t, OmDataType_t, OmError_t, LUT_CHUNK_COUNT,
+pub(crate) mod common;
+mod decoder;
+mod encoder;
+mod file;
+pub(crate) mod variable;
+
+pub use crate::decoder::{OmDecoder_dataRead_t, OmDecoder_indexRead_t, OmDecoder_t, OmRange_t};
+pub use crate::encoder::{
+    om_encoder_chunk_buffer_size, om_encoder_compressed_chunk_buffer_size, om_encoder_count_chunks,
+    OmEncoder_t,
 };
-pub use crate::decoder::{
+pub use common::{om_error_string, OmCompression_t, OmDataType_t, OmError_t, LUT_CHUNK_COUNT};
+pub use decoder::{
     om_decoder_decode_chunks, om_decoder_init, om_decoder_init_data_read,
     om_decoder_init_index_read, om_decoder_next_data_read, om_decoder_next_index_read,
-    om_decoder_read_buffer_size, OmDecoder_dataRead_t, OmDecoder_indexRead_t, OmDecoder_t,
-    OmRange_t,
+    om_decoder_read_buffer_size,
 };
-pub use crate::encoder::{
-    om_encoder_chunk_buffer_size, om_encoder_compress_chunk, om_encoder_compress_lut,
-    om_encoder_compressed_chunk_buffer_size, om_encoder_count_chunks,
-    om_encoder_count_chunks_in_array, om_encoder_init, om_encoder_lut_buffer_size, OmEncoder_t,
+pub use encoder::{
+    om_encoder_compress_chunk, om_encoder_compress_lut, om_encoder_count_chunks_in_array,
+    om_encoder_init, om_encoder_lut_buffer_size,
 };
-pub use crate::file::{
+pub use file::{
     om_header_size, om_header_type, om_header_write, om_header_write_size, om_trailer_read,
     om_trailer_size, om_trailer_write, OmHeaderType_t, OmTrailer_t,
 };
-pub use crate::variable::{
+pub use variable::{
     om_variable_get_add_offset, om_variable_get_children, om_variable_get_children_count,
     om_variable_get_chunks, om_variable_get_compression, om_variable_get_dimensions,
     om_variable_get_dimensions_count, om_variable_get_name, om_variable_get_scalar,

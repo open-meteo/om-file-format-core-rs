@@ -27,8 +27,25 @@ crate-type = ["staticlib", "lib"]
 [features]
 default = []
 benchmark-no-export = []
-benchmark-support = []
+benchmark-support = ["conformance"]
+conformance = []
 force-scalar = []
+
+[[test]]
+name = "native_bitpack"
+required-features = ["conformance"]
+
+[[test]]
+name = "native_delta2d"
+required-features = ["conformance"]
+
+[[test]]
+name = "native_fp"
+required-features = ["conformance"]
+
+[[test]]
+name = "native_vp4"
+required-features = ["conformance"]
 
 [[bench]]
 name = "native_bench"

@@ -20,6 +20,7 @@ const _: () = assert!(size_of::<OmTrailer_t>() == 24);
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types, reason = "C ABI spelling")]
 pub enum OmHeaderType_t {
     OM_HEADER_INVALID = 0,
     OM_HEADER_LEGACY = 1,

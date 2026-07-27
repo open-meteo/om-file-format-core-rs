@@ -11,10 +11,8 @@ fn integer_filters_round_trip_all_types_and_representative_shapes() {
                     })
                     .collect();
                 let mut values = original.clone();
-                unsafe {
-                    $encode(rows, columns, &mut values);
-                    $decode(rows, columns, &mut values);
-                }
+                $encode(rows, columns, &mut values);
+                $decode(rows, columns, &mut values);
                 assert_eq!(values, original, "{}x{}", rows, columns);
             }
         };
@@ -32,10 +30,8 @@ fn xor_filters_preserve_every_float_bit() {
             .map(|index| f32::from_bits((index as u32).wrapping_mul(0x9e37_79b9)))
             .collect();
         let mut values32 = original32.clone();
-        unsafe {
-            delta2d::delta2d_encode_xor(rows, columns, &mut values32);
-            delta2d::delta2d_decode_xor(rows, columns, &mut values32);
-        }
+        delta2d::delta2d_encode_xor(rows, columns, &mut values32);
+        delta2d::delta2d_decode_xor(rows, columns, &mut values32);
         assert_eq!(
             values32
                 .iter()
@@ -51,10 +47,8 @@ fn xor_filters_preserve_every_float_bit() {
             .map(|index| f64::from_bits((index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)))
             .collect();
         let mut values64 = original64.clone();
-        unsafe {
-            delta2d::delta2d_encode_xor_double(rows, columns, &mut values64);
-            delta2d::delta2d_decode_xor_double(rows, columns, &mut values64);
-        }
+        delta2d::delta2d_encode_xor_double(rows, columns, &mut values64);
+        delta2d::delta2d_decode_xor_double(rows, columns, &mut values64);
         assert_eq!(
             values64
                 .iter()

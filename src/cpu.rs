@@ -5,11 +5,6 @@
 //! without depending on the host CPU.
 
 #[inline(always)]
-pub(crate) fn sse2() -> bool {
-    !cfg!(feature = "force-scalar") && detected_sse2()
-}
-
-#[inline(always)]
 pub(crate) fn ssse3() -> bool {
     !cfg!(feature = "force-scalar") && detected_ssse3()
 }
@@ -32,12 +27,6 @@ pub(crate) fn avx512bw() -> bool {
 #[inline(always)]
 pub(crate) fn avx512vbmi() -> bool {
     !cfg!(feature = "force-scalar") && detected_avx512vbmi()
-}
-
-#[cfg(target_arch = "x86_64")]
-#[inline(always)]
-fn detected_sse2() -> bool {
-    std::arch::is_x86_feature_detected!("sse2")
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -71,11 +60,6 @@ fn detected_avx512vbmi() -> bool {
 }
 
 #[cfg(not(target_arch = "x86_64"))]
-fn detected_sse2() -> bool {
-    false
-}
-
-#[cfg(not(target_arch = "x86_64"))]
 fn detected_ssse3() -> bool {
     false
 }
@@ -105,7 +89,6 @@ mod tests {
     #[test]
     fn force_scalar_disables_every_x86_backend() {
         if cfg!(feature = "force-scalar") {
-            assert!(!super::sse2());
             assert!(!super::ssse3());
             assert!(!super::avx2());
             assert!(!super::avx512f());

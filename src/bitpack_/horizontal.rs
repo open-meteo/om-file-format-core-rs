@@ -272,44 +272,6 @@ unsafe fn pack_b1(input: &[u32], output: &mut [u8]) {
 }
 
 #[inline(always)]
-unsafe fn unpack_b1(input: &[u8], output: &mut [u32]) {
-    let input = &input[..4];
-    let output = &mut output[..32];
-    output[0] = (load32(input, 0) & ((1u64 << 1) - 1)) as u32;
-    output[1] = ((load32(input, 0) >> 1) & ((1u64 << 1) - 1)) as u32;
-    output[2] = ((load32(input, 0) >> 2) & ((1u64 << 1) - 1)) as u32;
-    output[3] = ((load32(input, 0) >> 3) & ((1u64 << 1) - 1)) as u32;
-    output[4] = ((load32(input, 0) >> 4) & ((1u64 << 1) - 1)) as u32;
-    output[5] = ((load32(input, 0) >> 5) & ((1u64 << 1) - 1)) as u32;
-    output[6] = ((load32(input, 0) >> 6) & ((1u64 << 1) - 1)) as u32;
-    output[7] = ((load32(input, 0) >> 7) & ((1u64 << 1) - 1)) as u32;
-    output[8] = ((load32(input, 0) >> 8) & ((1u64 << 1) - 1)) as u32;
-    output[9] = ((load32(input, 0) >> 9) & ((1u64 << 1) - 1)) as u32;
-    output[10] = ((load32(input, 0) >> 10) & ((1u64 << 1) - 1)) as u32;
-    output[11] = ((load32(input, 0) >> 11) & ((1u64 << 1) - 1)) as u32;
-    output[12] = ((load32(input, 0) >> 12) & ((1u64 << 1) - 1)) as u32;
-    output[13] = ((load32(input, 0) >> 13) & ((1u64 << 1) - 1)) as u32;
-    output[14] = ((load32(input, 0) >> 14) & ((1u64 << 1) - 1)) as u32;
-    output[15] = ((load32(input, 0) >> 15) & ((1u64 << 1) - 1)) as u32;
-    output[16] = ((load32(input, 0) >> 16) & ((1u64 << 1) - 1)) as u32;
-    output[17] = ((load32(input, 0) >> 17) & ((1u64 << 1) - 1)) as u32;
-    output[18] = ((load32(input, 0) >> 18) & ((1u64 << 1) - 1)) as u32;
-    output[19] = ((load32(input, 0) >> 19) & ((1u64 << 1) - 1)) as u32;
-    output[20] = ((load32(input, 0) >> 20) & ((1u64 << 1) - 1)) as u32;
-    output[21] = ((load32(input, 0) >> 21) & ((1u64 << 1) - 1)) as u32;
-    output[22] = ((load32(input, 0) >> 22) & ((1u64 << 1) - 1)) as u32;
-    output[23] = ((load32(input, 0) >> 23) & ((1u64 << 1) - 1)) as u32;
-    output[24] = ((load32(input, 0) >> 24) & ((1u64 << 1) - 1)) as u32;
-    output[25] = ((load32(input, 0) >> 25) & ((1u64 << 1) - 1)) as u32;
-    output[26] = ((load32(input, 0) >> 26) & ((1u64 << 1) - 1)) as u32;
-    output[27] = ((load32(input, 0) >> 27) & ((1u64 << 1) - 1)) as u32;
-    output[28] = ((load32(input, 0) >> 28) & ((1u64 << 1) - 1)) as u32;
-    output[29] = ((load32(input, 0) >> 29) & ((1u64 << 1) - 1)) as u32;
-    output[30] = ((load32(input, 0) >> 30) & ((1u64 << 1) - 1)) as u32;
-    output[31] = ((load32(input, 0) >> 31) & ((1u64 << 1) - 1)) as u32;
-}
-
-#[inline(always)]
 unsafe fn pack_b2(input: &[u32], output: &mut [u8]) {
     let input = &input[..32];
     let output = &mut output[..8];
@@ -520,44 +482,6 @@ unsafe fn pack_b4(input: &[u32], output: &mut [u8]) {
             | (input[30] as u64) << 56
             | (input[31] as u64) << 60,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b4(input: &[u8], output: &mut [u32]) {
-    let input = &input[..16];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 4) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 4) & ((1u64 << 4) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 8) & ((1u64 << 4) - 1)) as u32;
-    output[3] = ((load64(input, 0) >> 12) & ((1u64 << 4) - 1)) as u32;
-    output[4] = ((load64(input, 0) >> 16) & ((1u64 << 4) - 1)) as u32;
-    output[5] = ((load64(input, 0) >> 20) & ((1u64 << 4) - 1)) as u32;
-    output[6] = ((load64(input, 0) >> 24) & ((1u64 << 4) - 1)) as u32;
-    output[7] = ((load64(input, 0) >> 28) & ((1u64 << 4) - 1)) as u32;
-    output[8] = ((load64(input, 0) >> 32) & ((1u64 << 4) - 1)) as u32;
-    output[9] = ((load64(input, 0) >> 36) & ((1u64 << 4) - 1)) as u32;
-    output[10] = ((load64(input, 0) >> 40) & ((1u64 << 4) - 1)) as u32;
-    output[11] = ((load64(input, 0) >> 44) & ((1u64 << 4) - 1)) as u32;
-    output[12] = ((load64(input, 0) >> 48) & ((1u64 << 4) - 1)) as u32;
-    output[13] = ((load64(input, 0) >> 52) & ((1u64 << 4) - 1)) as u32;
-    output[14] = ((load64(input, 0) >> 56) & ((1u64 << 4) - 1)) as u32;
-    output[15] = ((load64(input, 0) >> 60) & ((1u64 << 4) - 1)) as u32;
-    output[16] = (load64(input, 8) & ((1u64 << 4) - 1)) as u32;
-    output[17] = ((load64(input, 8) >> 4) & ((1u64 << 4) - 1)) as u32;
-    output[18] = ((load64(input, 8) >> 8) & ((1u64 << 4) - 1)) as u32;
-    output[19] = ((load64(input, 8) >> 12) & ((1u64 << 4) - 1)) as u32;
-    output[20] = ((load64(input, 8) >> 16) & ((1u64 << 4) - 1)) as u32;
-    output[21] = ((load64(input, 8) >> 20) & ((1u64 << 4) - 1)) as u32;
-    output[22] = ((load64(input, 8) >> 24) & ((1u64 << 4) - 1)) as u32;
-    output[23] = ((load64(input, 8) >> 28) & ((1u64 << 4) - 1)) as u32;
-    output[24] = ((load64(input, 8) >> 32) & ((1u64 << 4) - 1)) as u32;
-    output[25] = ((load64(input, 8) >> 36) & ((1u64 << 4) - 1)) as u32;
-    output[26] = ((load64(input, 8) >> 40) & ((1u64 << 4) - 1)) as u32;
-    output[27] = ((load64(input, 8) >> 44) & ((1u64 << 4) - 1)) as u32;
-    output[28] = ((load64(input, 8) >> 48) & ((1u64 << 4) - 1)) as u32;
-    output[29] = ((load64(input, 8) >> 52) & ((1u64 << 4) - 1)) as u32;
-    output[30] = ((load64(input, 8) >> 56) & ((1u64 << 4) - 1)) as u32;
-    output[31] = ((load64(input, 8) >> 60) & ((1u64 << 4) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -798,45 +722,6 @@ unsafe fn pack_b7(input: &[u32], output: &mut [u8]) {
 }
 
 #[inline(always)]
-unsafe fn unpack_b7(input: &[u8], output: &mut [u32]) {
-    let input = &input[..28];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 7) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 7) & ((1u64 << 7) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 14) & ((1u64 << 7) - 1)) as u32;
-    output[3] = ((load64(input, 0) >> 21) & ((1u64 << 7) - 1)) as u32;
-    output[4] = ((load64(input, 0) >> 28) & ((1u64 << 7) - 1)) as u32;
-    output[5] = ((load64(input, 0) >> 35) & ((1u64 << 7) - 1)) as u32;
-    output[6] = ((load64(input, 0) >> 42) & ((1u64 << 7) - 1)) as u32;
-    output[7] = ((load64(input, 0) >> 49) & ((1u64 << 7) - 1)) as u32;
-    output[8] = ((load64(input, 0) >> 56) & ((1u64 << 7) - 1)) as u32;
-    output[9] = (((load64(input, 0) >> 63) | (load64(input, 8) << 1)) & ((1u64 << 7) - 1)) as u32;
-    output[10] = ((load64(input, 8) >> 6) & ((1u64 << 7) - 1)) as u32;
-    output[11] = ((load64(input, 8) >> 13) & ((1u64 << 7) - 1)) as u32;
-    output[12] = ((load64(input, 8) >> 20) & ((1u64 << 7) - 1)) as u32;
-    output[13] = ((load64(input, 8) >> 27) & ((1u64 << 7) - 1)) as u32;
-    output[14] = ((load64(input, 8) >> 34) & ((1u64 << 7) - 1)) as u32;
-    output[15] = ((load64(input, 8) >> 41) & ((1u64 << 7) - 1)) as u32;
-    output[16] = ((load64(input, 8) >> 48) & ((1u64 << 7) - 1)) as u32;
-    output[17] = ((load64(input, 8) >> 55) & ((1u64 << 7) - 1)) as u32;
-    output[18] = (((load64(input, 8) >> 62) | (load64(input, 16) << 2)) & ((1u64 << 7) - 1)) as u32;
-    output[19] = ((load64(input, 16) >> 5) & ((1u64 << 7) - 1)) as u32;
-    output[20] = ((load64(input, 16) >> 12) & ((1u64 << 7) - 1)) as u32;
-    output[21] = ((load64(input, 16) >> 19) & ((1u64 << 7) - 1)) as u32;
-    output[22] = ((load64(input, 16) >> 26) & ((1u64 << 7) - 1)) as u32;
-    output[23] = ((load64(input, 16) >> 33) & ((1u64 << 7) - 1)) as u32;
-    output[24] = ((load64(input, 16) >> 40) & ((1u64 << 7) - 1)) as u32;
-    output[25] = ((load64(input, 16) >> 47) & ((1u64 << 7) - 1)) as u32;
-    output[26] = ((load64(input, 16) >> 54) & ((1u64 << 7) - 1)) as u32;
-    output[27] =
-        (((load64(input, 16) >> 61) | (load32(input, 24) << 3)) & ((1u64 << 7) - 1)) as u32;
-    output[28] = ((load32(input, 24) >> 4) & ((1u64 << 7) - 1)) as u32;
-    output[29] = ((load32(input, 24) >> 11) & ((1u64 << 7) - 1)) as u32;
-    output[30] = ((load32(input, 24) >> 18) & ((1u64 << 7) - 1)) as u32;
-    output[31] = ((load32(input, 24) >> 25) & ((1u64 << 7) - 1)) as u32;
-}
-
-#[inline(always)]
 unsafe fn pack_b8(input: &[u32], output: &mut [u8]) {
     let input = &input[..32];
     let output = &mut output[..32];
@@ -888,44 +773,6 @@ unsafe fn pack_b8(input: &[u32], output: &mut [u8]) {
             | (input[30] as u64) << 48
             | (input[31] as u64) << 56,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b8(input: &[u8], output: &mut [u32]) {
-    let input = &input[..32];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 8) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 8) & ((1u64 << 8) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 16) & ((1u64 << 8) - 1)) as u32;
-    output[3] = ((load64(input, 0) >> 24) & ((1u64 << 8) - 1)) as u32;
-    output[4] = ((load64(input, 0) >> 32) & ((1u64 << 8) - 1)) as u32;
-    output[5] = ((load64(input, 0) >> 40) & ((1u64 << 8) - 1)) as u32;
-    output[6] = ((load64(input, 0) >> 48) & ((1u64 << 8) - 1)) as u32;
-    output[7] = ((load64(input, 0) >> 56) & ((1u64 << 8) - 1)) as u32;
-    output[8] = (load64(input, 8) & ((1u64 << 8) - 1)) as u32;
-    output[9] = ((load64(input, 8) >> 8) & ((1u64 << 8) - 1)) as u32;
-    output[10] = ((load64(input, 8) >> 16) & ((1u64 << 8) - 1)) as u32;
-    output[11] = ((load64(input, 8) >> 24) & ((1u64 << 8) - 1)) as u32;
-    output[12] = ((load64(input, 8) >> 32) & ((1u64 << 8) - 1)) as u32;
-    output[13] = ((load64(input, 8) >> 40) & ((1u64 << 8) - 1)) as u32;
-    output[14] = ((load64(input, 8) >> 48) & ((1u64 << 8) - 1)) as u32;
-    output[15] = ((load64(input, 8) >> 56) & ((1u64 << 8) - 1)) as u32;
-    output[16] = (load64(input, 16) & ((1u64 << 8) - 1)) as u32;
-    output[17] = ((load64(input, 16) >> 8) & ((1u64 << 8) - 1)) as u32;
-    output[18] = ((load64(input, 16) >> 16) & ((1u64 << 8) - 1)) as u32;
-    output[19] = ((load64(input, 16) >> 24) & ((1u64 << 8) - 1)) as u32;
-    output[20] = ((load64(input, 16) >> 32) & ((1u64 << 8) - 1)) as u32;
-    output[21] = ((load64(input, 16) >> 40) & ((1u64 << 8) - 1)) as u32;
-    output[22] = ((load64(input, 16) >> 48) & ((1u64 << 8) - 1)) as u32;
-    output[23] = ((load64(input, 16) >> 56) & ((1u64 << 8) - 1)) as u32;
-    output[24] = (load64(input, 24) & ((1u64 << 8) - 1)) as u32;
-    output[25] = ((load64(input, 24) >> 8) & ((1u64 << 8) - 1)) as u32;
-    output[26] = ((load64(input, 24) >> 16) & ((1u64 << 8) - 1)) as u32;
-    output[27] = ((load64(input, 24) >> 24) & ((1u64 << 8) - 1)) as u32;
-    output[28] = ((load64(input, 24) >> 32) & ((1u64 << 8) - 1)) as u32;
-    output[29] = ((load64(input, 24) >> 40) & ((1u64 << 8) - 1)) as u32;
-    output[30] = ((load64(input, 24) >> 48) & ((1u64 << 8) - 1)) as u32;
-    output[31] = ((load64(input, 24) >> 56) & ((1u64 << 8) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -991,46 +838,6 @@ unsafe fn pack_b9(input: &[u32], output: &mut [u8]) {
 }
 
 #[inline(always)]
-unsafe fn unpack_b9(input: &[u8], output: &mut [u32]) {
-    let input = &input[..36];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 9) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 9) & ((1u64 << 9) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 18) & ((1u64 << 9) - 1)) as u32;
-    output[3] = ((load64(input, 0) >> 27) & ((1u64 << 9) - 1)) as u32;
-    output[4] = ((load64(input, 0) >> 36) & ((1u64 << 9) - 1)) as u32;
-    output[5] = ((load64(input, 0) >> 45) & ((1u64 << 9) - 1)) as u32;
-    output[6] = ((load64(input, 0) >> 54) & ((1u64 << 9) - 1)) as u32;
-    output[7] = (((load64(input, 0) >> 63) | (load64(input, 8) << 1)) & ((1u64 << 9) - 1)) as u32;
-    output[8] = ((load64(input, 8) >> 8) & ((1u64 << 9) - 1)) as u32;
-    output[9] = ((load64(input, 8) >> 17) & ((1u64 << 9) - 1)) as u32;
-    output[10] = ((load64(input, 8) >> 26) & ((1u64 << 9) - 1)) as u32;
-    output[11] = ((load64(input, 8) >> 35) & ((1u64 << 9) - 1)) as u32;
-    output[12] = ((load64(input, 8) >> 44) & ((1u64 << 9) - 1)) as u32;
-    output[13] = ((load64(input, 8) >> 53) & ((1u64 << 9) - 1)) as u32;
-    output[14] = (((load64(input, 8) >> 62) | (load64(input, 16) << 2)) & ((1u64 << 9) - 1)) as u32;
-    output[15] = ((load64(input, 16) >> 7) & ((1u64 << 9) - 1)) as u32;
-    output[16] = ((load64(input, 16) >> 16) & ((1u64 << 9) - 1)) as u32;
-    output[17] = ((load64(input, 16) >> 25) & ((1u64 << 9) - 1)) as u32;
-    output[18] = ((load64(input, 16) >> 34) & ((1u64 << 9) - 1)) as u32;
-    output[19] = ((load64(input, 16) >> 43) & ((1u64 << 9) - 1)) as u32;
-    output[20] = ((load64(input, 16) >> 52) & ((1u64 << 9) - 1)) as u32;
-    output[21] =
-        (((load64(input, 16) >> 61) | (load64(input, 24) << 3)) & ((1u64 << 9) - 1)) as u32;
-    output[22] = ((load64(input, 24) >> 6) & ((1u64 << 9) - 1)) as u32;
-    output[23] = ((load64(input, 24) >> 15) & ((1u64 << 9) - 1)) as u32;
-    output[24] = ((load64(input, 24) >> 24) & ((1u64 << 9) - 1)) as u32;
-    output[25] = ((load64(input, 24) >> 33) & ((1u64 << 9) - 1)) as u32;
-    output[26] = ((load64(input, 24) >> 42) & ((1u64 << 9) - 1)) as u32;
-    output[27] = ((load64(input, 24) >> 51) & ((1u64 << 9) - 1)) as u32;
-    output[28] =
-        (((load64(input, 24) >> 60) | (load32(input, 32) << 4)) & ((1u64 << 9) - 1)) as u32;
-    output[29] = ((load32(input, 32) >> 5) & ((1u64 << 9) - 1)) as u32;
-    output[30] = ((load32(input, 32) >> 14) & ((1u64 << 9) - 1)) as u32;
-    output[31] = ((load32(input, 32) >> 23) & ((1u64 << 9) - 1)) as u32;
-}
-
-#[inline(always)]
 unsafe fn pack_b10(input: &[u32], output: &mut [u8]) {
     let input = &input[..32];
     let output = &mut output[..40];
@@ -1090,47 +897,6 @@ unsafe fn pack_b10(input: &[u32], output: &mut [u8]) {
             | (input[30] as u64) << 44
             | (input[31] as u64) << 54,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b10(input: &[u8], output: &mut [u32]) {
-    let input = &input[..40];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 10) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 10) & ((1u64 << 10) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 20) & ((1u64 << 10) - 1)) as u32;
-    output[3] = ((load64(input, 0) >> 30) & ((1u64 << 10) - 1)) as u32;
-    output[4] = ((load64(input, 0) >> 40) & ((1u64 << 10) - 1)) as u32;
-    output[5] = ((load64(input, 0) >> 50) & ((1u64 << 10) - 1)) as u32;
-    output[6] = (((load64(input, 0) >> 60) | (load64(input, 8) << 4)) & ((1u64 << 10) - 1)) as u32;
-    output[7] = ((load64(input, 8) >> 6) & ((1u64 << 10) - 1)) as u32;
-    output[8] = ((load64(input, 8) >> 16) & ((1u64 << 10) - 1)) as u32;
-    output[9] = ((load64(input, 8) >> 26) & ((1u64 << 10) - 1)) as u32;
-    output[10] = ((load64(input, 8) >> 36) & ((1u64 << 10) - 1)) as u32;
-    output[11] = ((load64(input, 8) >> 46) & ((1u64 << 10) - 1)) as u32;
-    output[12] =
-        (((load64(input, 8) >> 56) | (load64(input, 16) << 8)) & ((1u64 << 10) - 1)) as u32;
-    output[13] = ((load64(input, 16) >> 2) & ((1u64 << 10) - 1)) as u32;
-    output[14] = ((load64(input, 16) >> 12) & ((1u64 << 10) - 1)) as u32;
-    output[15] = ((load64(input, 16) >> 22) & ((1u64 << 10) - 1)) as u32;
-    output[16] = ((load64(input, 16) >> 32) & ((1u64 << 10) - 1)) as u32;
-    output[17] = ((load64(input, 16) >> 42) & ((1u64 << 10) - 1)) as u32;
-    output[18] = ((load64(input, 16) >> 52) & ((1u64 << 10) - 1)) as u32;
-    output[19] =
-        (((load64(input, 16) >> 62) | (load64(input, 24) << 2)) & ((1u64 << 10) - 1)) as u32;
-    output[20] = ((load64(input, 24) >> 8) & ((1u64 << 10) - 1)) as u32;
-    output[21] = ((load64(input, 24) >> 18) & ((1u64 << 10) - 1)) as u32;
-    output[22] = ((load64(input, 24) >> 28) & ((1u64 << 10) - 1)) as u32;
-    output[23] = ((load64(input, 24) >> 38) & ((1u64 << 10) - 1)) as u32;
-    output[24] = ((load64(input, 24) >> 48) & ((1u64 << 10) - 1)) as u32;
-    output[25] =
-        (((load64(input, 24) >> 58) | (load64(input, 32) << 6)) & ((1u64 << 10) - 1)) as u32;
-    output[26] = ((load64(input, 32) >> 4) & ((1u64 << 10) - 1)) as u32;
-    output[27] = ((load64(input, 32) >> 14) & ((1u64 << 10) - 1)) as u32;
-    output[28] = ((load64(input, 32) >> 24) & ((1u64 << 10) - 1)) as u32;
-    output[29] = ((load64(input, 32) >> 34) & ((1u64 << 10) - 1)) as u32;
-    output[30] = ((load64(input, 32) >> 44) & ((1u64 << 10) - 1)) as u32;
-    output[31] = ((load64(input, 32) >> 54) & ((1u64 << 10) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -1196,48 +962,6 @@ unsafe fn pack_b11(input: &[u32], output: &mut [u8]) {
         40,
         ((input[29] as u64) >> 1 | (input[30] as u64) << 10 | (input[31] as u64) << 21) as u32,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b11(input: &[u8], output: &mut [u32]) {
-    let input = &input[..44];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 11) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 11) & ((1u64 << 11) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 22) & ((1u64 << 11) - 1)) as u32;
-    output[3] = ((load64(input, 0) >> 33) & ((1u64 << 11) - 1)) as u32;
-    output[4] = ((load64(input, 0) >> 44) & ((1u64 << 11) - 1)) as u32;
-    output[5] = (((load64(input, 0) >> 55) | (load64(input, 8) << 9)) & ((1u64 << 11) - 1)) as u32;
-    output[6] = ((load64(input, 8) >> 2) & ((1u64 << 11) - 1)) as u32;
-    output[7] = ((load64(input, 8) >> 13) & ((1u64 << 11) - 1)) as u32;
-    output[8] = ((load64(input, 8) >> 24) & ((1u64 << 11) - 1)) as u32;
-    output[9] = ((load64(input, 8) >> 35) & ((1u64 << 11) - 1)) as u32;
-    output[10] = ((load64(input, 8) >> 46) & ((1u64 << 11) - 1)) as u32;
-    output[11] =
-        (((load64(input, 8) >> 57) | (load64(input, 16) << 7)) & ((1u64 << 11) - 1)) as u32;
-    output[12] = ((load64(input, 16) >> 4) & ((1u64 << 11) - 1)) as u32;
-    output[13] = ((load64(input, 16) >> 15) & ((1u64 << 11) - 1)) as u32;
-    output[14] = ((load64(input, 16) >> 26) & ((1u64 << 11) - 1)) as u32;
-    output[15] = ((load64(input, 16) >> 37) & ((1u64 << 11) - 1)) as u32;
-    output[16] = ((load64(input, 16) >> 48) & ((1u64 << 11) - 1)) as u32;
-    output[17] =
-        (((load64(input, 16) >> 59) | (load64(input, 24) << 5)) & ((1u64 << 11) - 1)) as u32;
-    output[18] = ((load64(input, 24) >> 6) & ((1u64 << 11) - 1)) as u32;
-    output[19] = ((load64(input, 24) >> 17) & ((1u64 << 11) - 1)) as u32;
-    output[20] = ((load64(input, 24) >> 28) & ((1u64 << 11) - 1)) as u32;
-    output[21] = ((load64(input, 24) >> 39) & ((1u64 << 11) - 1)) as u32;
-    output[22] = ((load64(input, 24) >> 50) & ((1u64 << 11) - 1)) as u32;
-    output[23] =
-        (((load64(input, 24) >> 61) | (load64(input, 32) << 3)) & ((1u64 << 11) - 1)) as u32;
-    output[24] = ((load64(input, 32) >> 8) & ((1u64 << 11) - 1)) as u32;
-    output[25] = ((load64(input, 32) >> 19) & ((1u64 << 11) - 1)) as u32;
-    output[26] = ((load64(input, 32) >> 30) & ((1u64 << 11) - 1)) as u32;
-    output[27] = ((load64(input, 32) >> 41) & ((1u64 << 11) - 1)) as u32;
-    output[28] = ((load64(input, 32) >> 52) & ((1u64 << 11) - 1)) as u32;
-    output[29] =
-        (((load64(input, 32) >> 63) | (load32(input, 40) << 1)) & ((1u64 << 11) - 1)) as u32;
-    output[30] = ((load32(input, 40) >> 10) & ((1u64 << 11) - 1)) as u32;
-    output[31] = ((load32(input, 40) >> 21) & ((1u64 << 11) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -1418,49 +1142,6 @@ unsafe fn pack_b13(input: &[u32], output: &mut [u8]) {
 }
 
 #[inline(always)]
-unsafe fn unpack_b13(input: &[u8], output: &mut [u32]) {
-    let input = &input[..52];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 13) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 13) & ((1u64 << 13) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 26) & ((1u64 << 13) - 1)) as u32;
-    output[3] = ((load64(input, 0) >> 39) & ((1u64 << 13) - 1)) as u32;
-    output[4] = (((load64(input, 0) >> 52) | (load64(input, 8) << 12)) & ((1u64 << 13) - 1)) as u32;
-    output[5] = ((load64(input, 8) >> 1) & ((1u64 << 13) - 1)) as u32;
-    output[6] = ((load64(input, 8) >> 14) & ((1u64 << 13) - 1)) as u32;
-    output[7] = ((load64(input, 8) >> 27) & ((1u64 << 13) - 1)) as u32;
-    output[8] = ((load64(input, 8) >> 40) & ((1u64 << 13) - 1)) as u32;
-    output[9] =
-        (((load64(input, 8) >> 53) | (load64(input, 16) << 11)) & ((1u64 << 13) - 1)) as u32;
-    output[10] = ((load64(input, 16) >> 2) & ((1u64 << 13) - 1)) as u32;
-    output[11] = ((load64(input, 16) >> 15) & ((1u64 << 13) - 1)) as u32;
-    output[12] = ((load64(input, 16) >> 28) & ((1u64 << 13) - 1)) as u32;
-    output[13] = ((load64(input, 16) >> 41) & ((1u64 << 13) - 1)) as u32;
-    output[14] =
-        (((load64(input, 16) >> 54) | (load64(input, 24) << 10)) & ((1u64 << 13) - 1)) as u32;
-    output[15] = ((load64(input, 24) >> 3) & ((1u64 << 13) - 1)) as u32;
-    output[16] = ((load64(input, 24) >> 16) & ((1u64 << 13) - 1)) as u32;
-    output[17] = ((load64(input, 24) >> 29) & ((1u64 << 13) - 1)) as u32;
-    output[18] = ((load64(input, 24) >> 42) & ((1u64 << 13) - 1)) as u32;
-    output[19] =
-        (((load64(input, 24) >> 55) | (load64(input, 32) << 9)) & ((1u64 << 13) - 1)) as u32;
-    output[20] = ((load64(input, 32) >> 4) & ((1u64 << 13) - 1)) as u32;
-    output[21] = ((load64(input, 32) >> 17) & ((1u64 << 13) - 1)) as u32;
-    output[22] = ((load64(input, 32) >> 30) & ((1u64 << 13) - 1)) as u32;
-    output[23] = ((load64(input, 32) >> 43) & ((1u64 << 13) - 1)) as u32;
-    output[24] =
-        (((load64(input, 32) >> 56) | (load64(input, 40) << 8)) & ((1u64 << 13) - 1)) as u32;
-    output[25] = ((load64(input, 40) >> 5) & ((1u64 << 13) - 1)) as u32;
-    output[26] = ((load64(input, 40) >> 18) & ((1u64 << 13) - 1)) as u32;
-    output[27] = ((load64(input, 40) >> 31) & ((1u64 << 13) - 1)) as u32;
-    output[28] = ((load64(input, 40) >> 44) & ((1u64 << 13) - 1)) as u32;
-    output[29] =
-        (((load64(input, 40) >> 57) | (load32(input, 48) << 7)) & ((1u64 << 13) - 1)) as u32;
-    output[30] = ((load32(input, 48) >> 6) & ((1u64 << 13) - 1)) as u32;
-    output[31] = ((load32(input, 48) >> 19) & ((1u64 << 13) - 1)) as u32;
-}
-
-#[inline(always)]
 unsafe fn pack_b14(input: &[u32], output: &mut [u8]) {
     let input = &input[..32];
     let output = &mut output[..56];
@@ -1530,48 +1211,6 @@ unsafe fn pack_b14(input: &[u32], output: &mut [u8]) {
             | (input[30] as u64) << 36
             | (input[31] as u64) << 50,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b14(input: &[u8], output: &mut [u32]) {
-    let input = &input[..56];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 14) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 14) & ((1u64 << 14) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 28) & ((1u64 << 14) - 1)) as u32;
-    output[3] = ((load64(input, 0) >> 42) & ((1u64 << 14) - 1)) as u32;
-    output[4] = (((load64(input, 0) >> 56) | (load64(input, 8) << 8)) & ((1u64 << 14) - 1)) as u32;
-    output[5] = ((load64(input, 8) >> 6) & ((1u64 << 14) - 1)) as u32;
-    output[6] = ((load64(input, 8) >> 20) & ((1u64 << 14) - 1)) as u32;
-    output[7] = ((load64(input, 8) >> 34) & ((1u64 << 14) - 1)) as u32;
-    output[8] = ((load64(input, 8) >> 48) & ((1u64 << 14) - 1)) as u32;
-    output[9] = (((load64(input, 8) >> 62) | (load64(input, 16) << 2)) & ((1u64 << 14) - 1)) as u32;
-    output[10] = ((load64(input, 16) >> 12) & ((1u64 << 14) - 1)) as u32;
-    output[11] = ((load64(input, 16) >> 26) & ((1u64 << 14) - 1)) as u32;
-    output[12] = ((load64(input, 16) >> 40) & ((1u64 << 14) - 1)) as u32;
-    output[13] =
-        (((load64(input, 16) >> 54) | (load64(input, 24) << 10)) & ((1u64 << 14) - 1)) as u32;
-    output[14] = ((load64(input, 24) >> 4) & ((1u64 << 14) - 1)) as u32;
-    output[15] = ((load64(input, 24) >> 18) & ((1u64 << 14) - 1)) as u32;
-    output[16] = ((load64(input, 24) >> 32) & ((1u64 << 14) - 1)) as u32;
-    output[17] = ((load64(input, 24) >> 46) & ((1u64 << 14) - 1)) as u32;
-    output[18] =
-        (((load64(input, 24) >> 60) | (load64(input, 32) << 4)) & ((1u64 << 14) - 1)) as u32;
-    output[19] = ((load64(input, 32) >> 10) & ((1u64 << 14) - 1)) as u32;
-    output[20] = ((load64(input, 32) >> 24) & ((1u64 << 14) - 1)) as u32;
-    output[21] = ((load64(input, 32) >> 38) & ((1u64 << 14) - 1)) as u32;
-    output[22] =
-        (((load64(input, 32) >> 52) | (load64(input, 40) << 12)) & ((1u64 << 14) - 1)) as u32;
-    output[23] = ((load64(input, 40) >> 2) & ((1u64 << 14) - 1)) as u32;
-    output[24] = ((load64(input, 40) >> 16) & ((1u64 << 14) - 1)) as u32;
-    output[25] = ((load64(input, 40) >> 30) & ((1u64 << 14) - 1)) as u32;
-    output[26] = ((load64(input, 40) >> 44) & ((1u64 << 14) - 1)) as u32;
-    output[27] =
-        (((load64(input, 40) >> 58) | (load64(input, 48) << 6)) & ((1u64 << 14) - 1)) as u32;
-    output[28] = ((load64(input, 48) >> 8) & ((1u64 << 14) - 1)) as u32;
-    output[29] = ((load64(input, 48) >> 22) & ((1u64 << 14) - 1)) as u32;
-    output[30] = ((load64(input, 48) >> 36) & ((1u64 << 14) - 1)) as u32;
-    output[31] = ((load64(input, 48) >> 50) & ((1u64 << 14) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -1650,49 +1289,6 @@ unsafe fn pack_b15(input: &[u32], output: &mut [u8]) {
 }
 
 #[inline(always)]
-unsafe fn unpack_b15(input: &[u8], output: &mut [u32]) {
-    let input = &input[..60];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 15) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 15) & ((1u64 << 15) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 30) & ((1u64 << 15) - 1)) as u32;
-    output[3] = ((load64(input, 0) >> 45) & ((1u64 << 15) - 1)) as u32;
-    output[4] = (((load64(input, 0) >> 60) | (load64(input, 8) << 4)) & ((1u64 << 15) - 1)) as u32;
-    output[5] = ((load64(input, 8) >> 11) & ((1u64 << 15) - 1)) as u32;
-    output[6] = ((load64(input, 8) >> 26) & ((1u64 << 15) - 1)) as u32;
-    output[7] = ((load64(input, 8) >> 41) & ((1u64 << 15) - 1)) as u32;
-    output[8] = (((load64(input, 8) >> 56) | (load64(input, 16) << 8)) & ((1u64 << 15) - 1)) as u32;
-    output[9] = ((load64(input, 16) >> 7) & ((1u64 << 15) - 1)) as u32;
-    output[10] = ((load64(input, 16) >> 22) & ((1u64 << 15) - 1)) as u32;
-    output[11] = ((load64(input, 16) >> 37) & ((1u64 << 15) - 1)) as u32;
-    output[12] =
-        (((load64(input, 16) >> 52) | (load64(input, 24) << 12)) & ((1u64 << 15) - 1)) as u32;
-    output[13] = ((load64(input, 24) >> 3) & ((1u64 << 15) - 1)) as u32;
-    output[14] = ((load64(input, 24) >> 18) & ((1u64 << 15) - 1)) as u32;
-    output[15] = ((load64(input, 24) >> 33) & ((1u64 << 15) - 1)) as u32;
-    output[16] = ((load64(input, 24) >> 48) & ((1u64 << 15) - 1)) as u32;
-    output[17] =
-        (((load64(input, 24) >> 63) | (load64(input, 32) << 1)) & ((1u64 << 15) - 1)) as u32;
-    output[18] = ((load64(input, 32) >> 14) & ((1u64 << 15) - 1)) as u32;
-    output[19] = ((load64(input, 32) >> 29) & ((1u64 << 15) - 1)) as u32;
-    output[20] = ((load64(input, 32) >> 44) & ((1u64 << 15) - 1)) as u32;
-    output[21] =
-        (((load64(input, 32) >> 59) | (load64(input, 40) << 5)) & ((1u64 << 15) - 1)) as u32;
-    output[22] = ((load64(input, 40) >> 10) & ((1u64 << 15) - 1)) as u32;
-    output[23] = ((load64(input, 40) >> 25) & ((1u64 << 15) - 1)) as u32;
-    output[24] = ((load64(input, 40) >> 40) & ((1u64 << 15) - 1)) as u32;
-    output[25] =
-        (((load64(input, 40) >> 55) | (load64(input, 48) << 9)) & ((1u64 << 15) - 1)) as u32;
-    output[26] = ((load64(input, 48) >> 6) & ((1u64 << 15) - 1)) as u32;
-    output[27] = ((load64(input, 48) >> 21) & ((1u64 << 15) - 1)) as u32;
-    output[28] = ((load64(input, 48) >> 36) & ((1u64 << 15) - 1)) as u32;
-    output[29] =
-        (((load64(input, 48) >> 51) | (load32(input, 56) << 13)) & ((1u64 << 15) - 1)) as u32;
-    output[30] = ((load32(input, 56) >> 2) & ((1u64 << 15) - 1)) as u32;
-    output[31] = ((load32(input, 56) >> 17) & ((1u64 << 15) - 1)) as u32;
-}
-
-#[inline(always)]
 unsafe fn pack_b16(input: &[u32], output: &mut [u8]) {
     let input = &input[..32];
     let output = &mut output[..64];
@@ -1760,44 +1356,6 @@ unsafe fn pack_b16(input: &[u32], output: &mut [u8]) {
             | (input[30] as u64) << 32
             | (input[31] as u64) << 48,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b16(input: &[u8], output: &mut [u32]) {
-    let input = &input[..64];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 16) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 16) & ((1u64 << 16) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 32) & ((1u64 << 16) - 1)) as u32;
-    output[3] = ((load64(input, 0) >> 48) & ((1u64 << 16) - 1)) as u32;
-    output[4] = (load64(input, 8) & ((1u64 << 16) - 1)) as u32;
-    output[5] = ((load64(input, 8) >> 16) & ((1u64 << 16) - 1)) as u32;
-    output[6] = ((load64(input, 8) >> 32) & ((1u64 << 16) - 1)) as u32;
-    output[7] = ((load64(input, 8) >> 48) & ((1u64 << 16) - 1)) as u32;
-    output[8] = (load64(input, 16) & ((1u64 << 16) - 1)) as u32;
-    output[9] = ((load64(input, 16) >> 16) & ((1u64 << 16) - 1)) as u32;
-    output[10] = ((load64(input, 16) >> 32) & ((1u64 << 16) - 1)) as u32;
-    output[11] = ((load64(input, 16) >> 48) & ((1u64 << 16) - 1)) as u32;
-    output[12] = (load64(input, 24) & ((1u64 << 16) - 1)) as u32;
-    output[13] = ((load64(input, 24) >> 16) & ((1u64 << 16) - 1)) as u32;
-    output[14] = ((load64(input, 24) >> 32) & ((1u64 << 16) - 1)) as u32;
-    output[15] = ((load64(input, 24) >> 48) & ((1u64 << 16) - 1)) as u32;
-    output[16] = (load64(input, 32) & ((1u64 << 16) - 1)) as u32;
-    output[17] = ((load64(input, 32) >> 16) & ((1u64 << 16) - 1)) as u32;
-    output[18] = ((load64(input, 32) >> 32) & ((1u64 << 16) - 1)) as u32;
-    output[19] = ((load64(input, 32) >> 48) & ((1u64 << 16) - 1)) as u32;
-    output[20] = (load64(input, 40) & ((1u64 << 16) - 1)) as u32;
-    output[21] = ((load64(input, 40) >> 16) & ((1u64 << 16) - 1)) as u32;
-    output[22] = ((load64(input, 40) >> 32) & ((1u64 << 16) - 1)) as u32;
-    output[23] = ((load64(input, 40) >> 48) & ((1u64 << 16) - 1)) as u32;
-    output[24] = (load64(input, 48) & ((1u64 << 16) - 1)) as u32;
-    output[25] = ((load64(input, 48) >> 16) & ((1u64 << 16) - 1)) as u32;
-    output[26] = ((load64(input, 48) >> 32) & ((1u64 << 16) - 1)) as u32;
-    output[27] = ((load64(input, 48) >> 48) & ((1u64 << 16) - 1)) as u32;
-    output[28] = (load64(input, 56) & ((1u64 << 16) - 1)) as u32;
-    output[29] = ((load64(input, 56) >> 16) & ((1u64 << 16) - 1)) as u32;
-    output[30] = ((load64(input, 56) >> 32) & ((1u64 << 16) - 1)) as u32;
-    output[31] = ((load64(input, 56) >> 48) & ((1u64 << 16) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -1882,50 +1440,6 @@ unsafe fn pack_b17(input: &[u32], output: &mut [u8]) {
 }
 
 #[inline(always)]
-unsafe fn unpack_b17(input: &[u8], output: &mut [u32]) {
-    let input = &input[..68];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 17) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 17) & ((1u64 << 17) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 34) & ((1u64 << 17) - 1)) as u32;
-    output[3] = (((load64(input, 0) >> 51) | (load64(input, 8) << 13)) & ((1u64 << 17) - 1)) as u32;
-    output[4] = ((load64(input, 8) >> 4) & ((1u64 << 17) - 1)) as u32;
-    output[5] = ((load64(input, 8) >> 21) & ((1u64 << 17) - 1)) as u32;
-    output[6] = ((load64(input, 8) >> 38) & ((1u64 << 17) - 1)) as u32;
-    output[7] = (((load64(input, 8) >> 55) | (load64(input, 16) << 9)) & ((1u64 << 17) - 1)) as u32;
-    output[8] = ((load64(input, 16) >> 8) & ((1u64 << 17) - 1)) as u32;
-    output[9] = ((load64(input, 16) >> 25) & ((1u64 << 17) - 1)) as u32;
-    output[10] = ((load64(input, 16) >> 42) & ((1u64 << 17) - 1)) as u32;
-    output[11] =
-        (((load64(input, 16) >> 59) | (load64(input, 24) << 5)) & ((1u64 << 17) - 1)) as u32;
-    output[12] = ((load64(input, 24) >> 12) & ((1u64 << 17) - 1)) as u32;
-    output[13] = ((load64(input, 24) >> 29) & ((1u64 << 17) - 1)) as u32;
-    output[14] = ((load64(input, 24) >> 46) & ((1u64 << 17) - 1)) as u32;
-    output[15] =
-        (((load64(input, 24) >> 63) | (load64(input, 32) << 1)) & ((1u64 << 17) - 1)) as u32;
-    output[16] = ((load64(input, 32) >> 16) & ((1u64 << 17) - 1)) as u32;
-    output[17] = ((load64(input, 32) >> 33) & ((1u64 << 17) - 1)) as u32;
-    output[18] =
-        (((load64(input, 32) >> 50) | (load64(input, 40) << 14)) & ((1u64 << 17) - 1)) as u32;
-    output[19] = ((load64(input, 40) >> 3) & ((1u64 << 17) - 1)) as u32;
-    output[20] = ((load64(input, 40) >> 20) & ((1u64 << 17) - 1)) as u32;
-    output[21] = ((load64(input, 40) >> 37) & ((1u64 << 17) - 1)) as u32;
-    output[22] =
-        (((load64(input, 40) >> 54) | (load64(input, 48) << 10)) & ((1u64 << 17) - 1)) as u32;
-    output[23] = ((load64(input, 48) >> 7) & ((1u64 << 17) - 1)) as u32;
-    output[24] = ((load64(input, 48) >> 24) & ((1u64 << 17) - 1)) as u32;
-    output[25] = ((load64(input, 48) >> 41) & ((1u64 << 17) - 1)) as u32;
-    output[26] =
-        (((load64(input, 48) >> 58) | (load64(input, 56) << 6)) & ((1u64 << 17) - 1)) as u32;
-    output[27] = ((load64(input, 56) >> 11) & ((1u64 << 17) - 1)) as u32;
-    output[28] = ((load64(input, 56) >> 28) & ((1u64 << 17) - 1)) as u32;
-    output[29] = ((load64(input, 56) >> 45) & ((1u64 << 17) - 1)) as u32;
-    output[30] =
-        (((load64(input, 56) >> 62) | (load32(input, 64) << 2)) & ((1u64 << 17) - 1)) as u32;
-    output[31] = ((load32(input, 64) >> 15) & ((1u64 << 17) - 1)) as u32;
-}
-
-#[inline(always)]
 unsafe fn pack_b18(input: &[u32], output: &mut [u8]) {
     let input = &input[..32];
     let output = &mut output[..72];
@@ -2005,50 +1519,6 @@ unsafe fn pack_b18(input: &[u32], output: &mut [u8]) {
             | (input[30] as u64) << 28
             | (input[31] as u64) << 46,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b18(input: &[u8], output: &mut [u32]) {
-    let input = &input[..72];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 18) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 18) & ((1u64 << 18) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 36) & ((1u64 << 18) - 1)) as u32;
-    output[3] = (((load64(input, 0) >> 54) | (load64(input, 8) << 10)) & ((1u64 << 18) - 1)) as u32;
-    output[4] = ((load64(input, 8) >> 8) & ((1u64 << 18) - 1)) as u32;
-    output[5] = ((load64(input, 8) >> 26) & ((1u64 << 18) - 1)) as u32;
-    output[6] = ((load64(input, 8) >> 44) & ((1u64 << 18) - 1)) as u32;
-    output[7] = (((load64(input, 8) >> 62) | (load64(input, 16) << 2)) & ((1u64 << 18) - 1)) as u32;
-    output[8] = ((load64(input, 16) >> 16) & ((1u64 << 18) - 1)) as u32;
-    output[9] = ((load64(input, 16) >> 34) & ((1u64 << 18) - 1)) as u32;
-    output[10] =
-        (((load64(input, 16) >> 52) | (load64(input, 24) << 12)) & ((1u64 << 18) - 1)) as u32;
-    output[11] = ((load64(input, 24) >> 6) & ((1u64 << 18) - 1)) as u32;
-    output[12] = ((load64(input, 24) >> 24) & ((1u64 << 18) - 1)) as u32;
-    output[13] = ((load64(input, 24) >> 42) & ((1u64 << 18) - 1)) as u32;
-    output[14] =
-        (((load64(input, 24) >> 60) | (load64(input, 32) << 4)) & ((1u64 << 18) - 1)) as u32;
-    output[15] = ((load64(input, 32) >> 14) & ((1u64 << 18) - 1)) as u32;
-    output[16] = ((load64(input, 32) >> 32) & ((1u64 << 18) - 1)) as u32;
-    output[17] =
-        (((load64(input, 32) >> 50) | (load64(input, 40) << 14)) & ((1u64 << 18) - 1)) as u32;
-    output[18] = ((load64(input, 40) >> 4) & ((1u64 << 18) - 1)) as u32;
-    output[19] = ((load64(input, 40) >> 22) & ((1u64 << 18) - 1)) as u32;
-    output[20] = ((load64(input, 40) >> 40) & ((1u64 << 18) - 1)) as u32;
-    output[21] =
-        (((load64(input, 40) >> 58) | (load64(input, 48) << 6)) & ((1u64 << 18) - 1)) as u32;
-    output[22] = ((load64(input, 48) >> 12) & ((1u64 << 18) - 1)) as u32;
-    output[23] = ((load64(input, 48) >> 30) & ((1u64 << 18) - 1)) as u32;
-    output[24] =
-        (((load64(input, 48) >> 48) | (load64(input, 56) << 16)) & ((1u64 << 18) - 1)) as u32;
-    output[25] = ((load64(input, 56) >> 2) & ((1u64 << 18) - 1)) as u32;
-    output[26] = ((load64(input, 56) >> 20) & ((1u64 << 18) - 1)) as u32;
-    output[27] = ((load64(input, 56) >> 38) & ((1u64 << 18) - 1)) as u32;
-    output[28] =
-        (((load64(input, 56) >> 56) | (load64(input, 64) << 8)) & ((1u64 << 18) - 1)) as u32;
-    output[29] = ((load64(input, 64) >> 10) & ((1u64 << 18) - 1)) as u32;
-    output[30] = ((load64(input, 64) >> 28) & ((1u64 << 18) - 1)) as u32;
-    output[31] = ((load64(input, 64) >> 46) & ((1u64 << 18) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -2138,52 +1608,6 @@ unsafe fn pack_b19(input: &[u32], output: &mut [u8]) {
 }
 
 #[inline(always)]
-unsafe fn unpack_b19(input: &[u8], output: &mut [u32]) {
-    let input = &input[..76];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 19) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 19) & ((1u64 << 19) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 38) & ((1u64 << 19) - 1)) as u32;
-    output[3] = (((load64(input, 0) >> 57) | (load64(input, 8) << 7)) & ((1u64 << 19) - 1)) as u32;
-    output[4] = ((load64(input, 8) >> 12) & ((1u64 << 19) - 1)) as u32;
-    output[5] = ((load64(input, 8) >> 31) & ((1u64 << 19) - 1)) as u32;
-    output[6] =
-        (((load64(input, 8) >> 50) | (load64(input, 16) << 14)) & ((1u64 << 19) - 1)) as u32;
-    output[7] = ((load64(input, 16) >> 5) & ((1u64 << 19) - 1)) as u32;
-    output[8] = ((load64(input, 16) >> 24) & ((1u64 << 19) - 1)) as u32;
-    output[9] = ((load64(input, 16) >> 43) & ((1u64 << 19) - 1)) as u32;
-    output[10] =
-        (((load64(input, 16) >> 62) | (load64(input, 24) << 2)) & ((1u64 << 19) - 1)) as u32;
-    output[11] = ((load64(input, 24) >> 17) & ((1u64 << 19) - 1)) as u32;
-    output[12] = ((load64(input, 24) >> 36) & ((1u64 << 19) - 1)) as u32;
-    output[13] =
-        (((load64(input, 24) >> 55) | (load64(input, 32) << 9)) & ((1u64 << 19) - 1)) as u32;
-    output[14] = ((load64(input, 32) >> 10) & ((1u64 << 19) - 1)) as u32;
-    output[15] = ((load64(input, 32) >> 29) & ((1u64 << 19) - 1)) as u32;
-    output[16] =
-        (((load64(input, 32) >> 48) | (load64(input, 40) << 16)) & ((1u64 << 19) - 1)) as u32;
-    output[17] = ((load64(input, 40) >> 3) & ((1u64 << 19) - 1)) as u32;
-    output[18] = ((load64(input, 40) >> 22) & ((1u64 << 19) - 1)) as u32;
-    output[19] = ((load64(input, 40) >> 41) & ((1u64 << 19) - 1)) as u32;
-    output[20] =
-        (((load64(input, 40) >> 60) | (load64(input, 48) << 4)) & ((1u64 << 19) - 1)) as u32;
-    output[21] = ((load64(input, 48) >> 15) & ((1u64 << 19) - 1)) as u32;
-    output[22] = ((load64(input, 48) >> 34) & ((1u64 << 19) - 1)) as u32;
-    output[23] =
-        (((load64(input, 48) >> 53) | (load64(input, 56) << 11)) & ((1u64 << 19) - 1)) as u32;
-    output[24] = ((load64(input, 56) >> 8) & ((1u64 << 19) - 1)) as u32;
-    output[25] = ((load64(input, 56) >> 27) & ((1u64 << 19) - 1)) as u32;
-    output[26] =
-        (((load64(input, 56) >> 46) | (load64(input, 64) << 18)) & ((1u64 << 19) - 1)) as u32;
-    output[27] = ((load64(input, 64) >> 1) & ((1u64 << 19) - 1)) as u32;
-    output[28] = ((load64(input, 64) >> 20) & ((1u64 << 19) - 1)) as u32;
-    output[29] = ((load64(input, 64) >> 39) & ((1u64 << 19) - 1)) as u32;
-    output[30] =
-        (((load64(input, 64) >> 58) | (load32(input, 72) << 6)) & ((1u64 << 19) - 1)) as u32;
-    output[31] = ((load32(input, 72) >> 13) & ((1u64 << 19) - 1)) as u32;
-}
-
-#[inline(always)]
 unsafe fn pack_b20(input: &[u32], output: &mut [u8]) {
     let input = &input[..32];
     let output = &mut output[..80];
@@ -2267,50 +1691,6 @@ unsafe fn pack_b20(input: &[u32], output: &mut [u8]) {
             | (input[30] as u64) << 24
             | (input[31] as u64) << 44,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b20(input: &[u8], output: &mut [u32]) {
-    let input = &input[..80];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 20) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 20) & ((1u64 << 20) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 40) & ((1u64 << 20) - 1)) as u32;
-    output[3] = (((load64(input, 0) >> 60) | (load64(input, 8) << 4)) & ((1u64 << 20) - 1)) as u32;
-    output[4] = ((load64(input, 8) >> 16) & ((1u64 << 20) - 1)) as u32;
-    output[5] = ((load64(input, 8) >> 36) & ((1u64 << 20) - 1)) as u32;
-    output[6] = (((load64(input, 8) >> 56) | (load64(input, 16) << 8)) & ((1u64 << 20) - 1)) as u32;
-    output[7] = ((load64(input, 16) >> 12) & ((1u64 << 20) - 1)) as u32;
-    output[8] = ((load64(input, 16) >> 32) & ((1u64 << 20) - 1)) as u32;
-    output[9] =
-        (((load64(input, 16) >> 52) | (load64(input, 24) << 12)) & ((1u64 << 20) - 1)) as u32;
-    output[10] = ((load64(input, 24) >> 8) & ((1u64 << 20) - 1)) as u32;
-    output[11] = ((load64(input, 24) >> 28) & ((1u64 << 20) - 1)) as u32;
-    output[12] =
-        (((load64(input, 24) >> 48) | (load64(input, 32) << 16)) & ((1u64 << 20) - 1)) as u32;
-    output[13] = ((load64(input, 32) >> 4) & ((1u64 << 20) - 1)) as u32;
-    output[14] = ((load64(input, 32) >> 24) & ((1u64 << 20) - 1)) as u32;
-    output[15] = ((load64(input, 32) >> 44) & ((1u64 << 20) - 1)) as u32;
-    output[16] = (load64(input, 40) & ((1u64 << 20) - 1)) as u32;
-    output[17] = ((load64(input, 40) >> 20) & ((1u64 << 20) - 1)) as u32;
-    output[18] = ((load64(input, 40) >> 40) & ((1u64 << 20) - 1)) as u32;
-    output[19] =
-        (((load64(input, 40) >> 60) | (load64(input, 48) << 4)) & ((1u64 << 20) - 1)) as u32;
-    output[20] = ((load64(input, 48) >> 16) & ((1u64 << 20) - 1)) as u32;
-    output[21] = ((load64(input, 48) >> 36) & ((1u64 << 20) - 1)) as u32;
-    output[22] =
-        (((load64(input, 48) >> 56) | (load64(input, 56) << 8)) & ((1u64 << 20) - 1)) as u32;
-    output[23] = ((load64(input, 56) >> 12) & ((1u64 << 20) - 1)) as u32;
-    output[24] = ((load64(input, 56) >> 32) & ((1u64 << 20) - 1)) as u32;
-    output[25] =
-        (((load64(input, 56) >> 52) | (load64(input, 64) << 12)) & ((1u64 << 20) - 1)) as u32;
-    output[26] = ((load64(input, 64) >> 8) & ((1u64 << 20) - 1)) as u32;
-    output[27] = ((load64(input, 64) >> 28) & ((1u64 << 20) - 1)) as u32;
-    output[28] =
-        (((load64(input, 64) >> 48) | (load64(input, 72) << 16)) & ((1u64 << 20) - 1)) as u32;
-    output[29] = ((load64(input, 72) >> 4) & ((1u64 << 20) - 1)) as u32;
-    output[30] = ((load64(input, 72) >> 24) & ((1u64 << 20) - 1)) as u32;
-    output[31] = ((load64(input, 72) >> 44) & ((1u64 << 20) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -2405,52 +1785,6 @@ unsafe fn pack_b21(input: &[u32], output: &mut [u8]) {
 }
 
 #[inline(always)]
-unsafe fn unpack_b21(input: &[u8], output: &mut [u32]) {
-    let input = &input[..84];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 21) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 21) & ((1u64 << 21) - 1)) as u32;
-    output[2] = ((load64(input, 0) >> 42) & ((1u64 << 21) - 1)) as u32;
-    output[3] = (((load64(input, 0) >> 63) | (load64(input, 8) << 1)) & ((1u64 << 21) - 1)) as u32;
-    output[4] = ((load64(input, 8) >> 20) & ((1u64 << 21) - 1)) as u32;
-    output[5] = ((load64(input, 8) >> 41) & ((1u64 << 21) - 1)) as u32;
-    output[6] = (((load64(input, 8) >> 62) | (load64(input, 16) << 2)) & ((1u64 << 21) - 1)) as u32;
-    output[7] = ((load64(input, 16) >> 19) & ((1u64 << 21) - 1)) as u32;
-    output[8] = ((load64(input, 16) >> 40) & ((1u64 << 21) - 1)) as u32;
-    output[9] =
-        (((load64(input, 16) >> 61) | (load64(input, 24) << 3)) & ((1u64 << 21) - 1)) as u32;
-    output[10] = ((load64(input, 24) >> 18) & ((1u64 << 21) - 1)) as u32;
-    output[11] = ((load64(input, 24) >> 39) & ((1u64 << 21) - 1)) as u32;
-    output[12] =
-        (((load64(input, 24) >> 60) | (load64(input, 32) << 4)) & ((1u64 << 21) - 1)) as u32;
-    output[13] = ((load64(input, 32) >> 17) & ((1u64 << 21) - 1)) as u32;
-    output[14] = ((load64(input, 32) >> 38) & ((1u64 << 21) - 1)) as u32;
-    output[15] =
-        (((load64(input, 32) >> 59) | (load64(input, 40) << 5)) & ((1u64 << 21) - 1)) as u32;
-    output[16] = ((load64(input, 40) >> 16) & ((1u64 << 21) - 1)) as u32;
-    output[17] = ((load64(input, 40) >> 37) & ((1u64 << 21) - 1)) as u32;
-    output[18] =
-        (((load64(input, 40) >> 58) | (load64(input, 48) << 6)) & ((1u64 << 21) - 1)) as u32;
-    output[19] = ((load64(input, 48) >> 15) & ((1u64 << 21) - 1)) as u32;
-    output[20] = ((load64(input, 48) >> 36) & ((1u64 << 21) - 1)) as u32;
-    output[21] =
-        (((load64(input, 48) >> 57) | (load64(input, 56) << 7)) & ((1u64 << 21) - 1)) as u32;
-    output[22] = ((load64(input, 56) >> 14) & ((1u64 << 21) - 1)) as u32;
-    output[23] = ((load64(input, 56) >> 35) & ((1u64 << 21) - 1)) as u32;
-    output[24] =
-        (((load64(input, 56) >> 56) | (load64(input, 64) << 8)) & ((1u64 << 21) - 1)) as u32;
-    output[25] = ((load64(input, 64) >> 13) & ((1u64 << 21) - 1)) as u32;
-    output[26] = ((load64(input, 64) >> 34) & ((1u64 << 21) - 1)) as u32;
-    output[27] =
-        (((load64(input, 64) >> 55) | (load64(input, 72) << 9)) & ((1u64 << 21) - 1)) as u32;
-    output[28] = ((load64(input, 72) >> 12) & ((1u64 << 21) - 1)) as u32;
-    output[29] = ((load64(input, 72) >> 33) & ((1u64 << 21) - 1)) as u32;
-    output[30] =
-        (((load64(input, 72) >> 54) | (load32(input, 80) << 10)) & ((1u64 << 21) - 1)) as u32;
-    output[31] = ((load32(input, 80) >> 11) & ((1u64 << 21) - 1)) as u32;
-}
-
-#[inline(always)]
 unsafe fn pack_b22(input: &[u32], output: &mut [u8]) {
     let input = &input[..32];
     let output = &mut output[..88];
@@ -2536,53 +1870,6 @@ unsafe fn pack_b22(input: &[u32], output: &mut [u8]) {
         80,
         (input[29] as u64) >> 2 | (input[30] as u64) << 20 | (input[31] as u64) << 42,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b22(input: &[u8], output: &mut [u32]) {
-    let input = &input[..88];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 22) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 22) & ((1u64 << 22) - 1)) as u32;
-    output[2] = (((load64(input, 0) >> 44) | (load64(input, 8) << 20)) & ((1u64 << 22) - 1)) as u32;
-    output[3] = ((load64(input, 8) >> 2) & ((1u64 << 22) - 1)) as u32;
-    output[4] = ((load64(input, 8) >> 24) & ((1u64 << 22) - 1)) as u32;
-    output[5] =
-        (((load64(input, 8) >> 46) | (load64(input, 16) << 18)) & ((1u64 << 22) - 1)) as u32;
-    output[6] = ((load64(input, 16) >> 4) & ((1u64 << 22) - 1)) as u32;
-    output[7] = ((load64(input, 16) >> 26) & ((1u64 << 22) - 1)) as u32;
-    output[8] =
-        (((load64(input, 16) >> 48) | (load64(input, 24) << 16)) & ((1u64 << 22) - 1)) as u32;
-    output[9] = ((load64(input, 24) >> 6) & ((1u64 << 22) - 1)) as u32;
-    output[10] = ((load64(input, 24) >> 28) & ((1u64 << 22) - 1)) as u32;
-    output[11] =
-        (((load64(input, 24) >> 50) | (load64(input, 32) << 14)) & ((1u64 << 22) - 1)) as u32;
-    output[12] = ((load64(input, 32) >> 8) & ((1u64 << 22) - 1)) as u32;
-    output[13] = ((load64(input, 32) >> 30) & ((1u64 << 22) - 1)) as u32;
-    output[14] =
-        (((load64(input, 32) >> 52) | (load64(input, 40) << 12)) & ((1u64 << 22) - 1)) as u32;
-    output[15] = ((load64(input, 40) >> 10) & ((1u64 << 22) - 1)) as u32;
-    output[16] = ((load64(input, 40) >> 32) & ((1u64 << 22) - 1)) as u32;
-    output[17] =
-        (((load64(input, 40) >> 54) | (load64(input, 48) << 10)) & ((1u64 << 22) - 1)) as u32;
-    output[18] = ((load64(input, 48) >> 12) & ((1u64 << 22) - 1)) as u32;
-    output[19] = ((load64(input, 48) >> 34) & ((1u64 << 22) - 1)) as u32;
-    output[20] =
-        (((load64(input, 48) >> 56) | (load64(input, 56) << 8)) & ((1u64 << 22) - 1)) as u32;
-    output[21] = ((load64(input, 56) >> 14) & ((1u64 << 22) - 1)) as u32;
-    output[22] = ((load64(input, 56) >> 36) & ((1u64 << 22) - 1)) as u32;
-    output[23] =
-        (((load64(input, 56) >> 58) | (load64(input, 64) << 6)) & ((1u64 << 22) - 1)) as u32;
-    output[24] = ((load64(input, 64) >> 16) & ((1u64 << 22) - 1)) as u32;
-    output[25] = ((load64(input, 64) >> 38) & ((1u64 << 22) - 1)) as u32;
-    output[26] =
-        (((load64(input, 64) >> 60) | (load64(input, 72) << 4)) & ((1u64 << 22) - 1)) as u32;
-    output[27] = ((load64(input, 72) >> 18) & ((1u64 << 22) - 1)) as u32;
-    output[28] = ((load64(input, 72) >> 40) & ((1u64 << 22) - 1)) as u32;
-    output[29] =
-        (((load64(input, 72) >> 62) | (load64(input, 80) << 2)) & ((1u64 << 22) - 1)) as u32;
-    output[30] = ((load64(input, 80) >> 20) & ((1u64 << 22) - 1)) as u32;
-    output[31] = ((load64(input, 80) >> 42) & ((1u64 << 22) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -2673,54 +1960,6 @@ unsafe fn pack_b23(input: &[u32], output: &mut [u8]) {
         88,
         ((input[30] as u64) >> 14 | (input[31] as u64) << 9) as u32,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b23(input: &[u8], output: &mut [u32]) {
-    let input = &input[..92];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 23) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 23) & ((1u64 << 23) - 1)) as u32;
-    output[2] = (((load64(input, 0) >> 46) | (load64(input, 8) << 18)) & ((1u64 << 23) - 1)) as u32;
-    output[3] = ((load64(input, 8) >> 5) & ((1u64 << 23) - 1)) as u32;
-    output[4] = ((load64(input, 8) >> 28) & ((1u64 << 23) - 1)) as u32;
-    output[5] =
-        (((load64(input, 8) >> 51) | (load64(input, 16) << 13)) & ((1u64 << 23) - 1)) as u32;
-    output[6] = ((load64(input, 16) >> 10) & ((1u64 << 23) - 1)) as u32;
-    output[7] = ((load64(input, 16) >> 33) & ((1u64 << 23) - 1)) as u32;
-    output[8] =
-        (((load64(input, 16) >> 56) | (load64(input, 24) << 8)) & ((1u64 << 23) - 1)) as u32;
-    output[9] = ((load64(input, 24) >> 15) & ((1u64 << 23) - 1)) as u32;
-    output[10] = ((load64(input, 24) >> 38) & ((1u64 << 23) - 1)) as u32;
-    output[11] =
-        (((load64(input, 24) >> 61) | (load64(input, 32) << 3)) & ((1u64 << 23) - 1)) as u32;
-    output[12] = ((load64(input, 32) >> 20) & ((1u64 << 23) - 1)) as u32;
-    output[13] =
-        (((load64(input, 32) >> 43) | (load64(input, 40) << 21)) & ((1u64 << 23) - 1)) as u32;
-    output[14] = ((load64(input, 40) >> 2) & ((1u64 << 23) - 1)) as u32;
-    output[15] = ((load64(input, 40) >> 25) & ((1u64 << 23) - 1)) as u32;
-    output[16] =
-        (((load64(input, 40) >> 48) | (load64(input, 48) << 16)) & ((1u64 << 23) - 1)) as u32;
-    output[17] = ((load64(input, 48) >> 7) & ((1u64 << 23) - 1)) as u32;
-    output[18] = ((load64(input, 48) >> 30) & ((1u64 << 23) - 1)) as u32;
-    output[19] =
-        (((load64(input, 48) >> 53) | (load64(input, 56) << 11)) & ((1u64 << 23) - 1)) as u32;
-    output[20] = ((load64(input, 56) >> 12) & ((1u64 << 23) - 1)) as u32;
-    output[21] = ((load64(input, 56) >> 35) & ((1u64 << 23) - 1)) as u32;
-    output[22] =
-        (((load64(input, 56) >> 58) | (load64(input, 64) << 6)) & ((1u64 << 23) - 1)) as u32;
-    output[23] = ((load64(input, 64) >> 17) & ((1u64 << 23) - 1)) as u32;
-    output[24] = ((load64(input, 64) >> 40) & ((1u64 << 23) - 1)) as u32;
-    output[25] =
-        (((load64(input, 64) >> 63) | (load64(input, 72) << 1)) & ((1u64 << 23) - 1)) as u32;
-    output[26] = ((load64(input, 72) >> 22) & ((1u64 << 23) - 1)) as u32;
-    output[27] =
-        (((load64(input, 72) >> 45) | (load64(input, 80) << 19)) & ((1u64 << 23) - 1)) as u32;
-    output[28] = ((load64(input, 80) >> 4) & ((1u64 << 23) - 1)) as u32;
-    output[29] = ((load64(input, 80) >> 27) & ((1u64 << 23) - 1)) as u32;
-    output[30] =
-        (((load64(input, 80) >> 50) | (load32(input, 88) << 14)) & ((1u64 << 23) - 1)) as u32;
-    output[31] = ((load32(input, 88) >> 9) & ((1u64 << 23) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -2935,54 +2174,6 @@ unsafe fn pack_b25(input: &[u32], output: &mut [u8]) {
 }
 
 #[inline(always)]
-unsafe fn unpack_b25(input: &[u8], output: &mut [u32]) {
-    let input = &input[..100];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 25) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 25) & ((1u64 << 25) - 1)) as u32;
-    output[2] = (((load64(input, 0) >> 50) | (load64(input, 8) << 14)) & ((1u64 << 25) - 1)) as u32;
-    output[3] = ((load64(input, 8) >> 11) & ((1u64 << 25) - 1)) as u32;
-    output[4] = ((load64(input, 8) >> 36) & ((1u64 << 25) - 1)) as u32;
-    output[5] = (((load64(input, 8) >> 61) | (load64(input, 16) << 3)) & ((1u64 << 25) - 1)) as u32;
-    output[6] = ((load64(input, 16) >> 22) & ((1u64 << 25) - 1)) as u32;
-    output[7] =
-        (((load64(input, 16) >> 47) | (load64(input, 24) << 17)) & ((1u64 << 25) - 1)) as u32;
-    output[8] = ((load64(input, 24) >> 8) & ((1u64 << 25) - 1)) as u32;
-    output[9] = ((load64(input, 24) >> 33) & ((1u64 << 25) - 1)) as u32;
-    output[10] =
-        (((load64(input, 24) >> 58) | (load64(input, 32) << 6)) & ((1u64 << 25) - 1)) as u32;
-    output[11] = ((load64(input, 32) >> 19) & ((1u64 << 25) - 1)) as u32;
-    output[12] =
-        (((load64(input, 32) >> 44) | (load64(input, 40) << 20)) & ((1u64 << 25) - 1)) as u32;
-    output[13] = ((load64(input, 40) >> 5) & ((1u64 << 25) - 1)) as u32;
-    output[14] = ((load64(input, 40) >> 30) & ((1u64 << 25) - 1)) as u32;
-    output[15] =
-        (((load64(input, 40) >> 55) | (load64(input, 48) << 9)) & ((1u64 << 25) - 1)) as u32;
-    output[16] = ((load64(input, 48) >> 16) & ((1u64 << 25) - 1)) as u32;
-    output[17] =
-        (((load64(input, 48) >> 41) | (load64(input, 56) << 23)) & ((1u64 << 25) - 1)) as u32;
-    output[18] = ((load64(input, 56) >> 2) & ((1u64 << 25) - 1)) as u32;
-    output[19] = ((load64(input, 56) >> 27) & ((1u64 << 25) - 1)) as u32;
-    output[20] =
-        (((load64(input, 56) >> 52) | (load64(input, 64) << 12)) & ((1u64 << 25) - 1)) as u32;
-    output[21] = ((load64(input, 64) >> 13) & ((1u64 << 25) - 1)) as u32;
-    output[22] = ((load64(input, 64) >> 38) & ((1u64 << 25) - 1)) as u32;
-    output[23] =
-        (((load64(input, 64) >> 63) | (load64(input, 72) << 1)) & ((1u64 << 25) - 1)) as u32;
-    output[24] = ((load64(input, 72) >> 24) & ((1u64 << 25) - 1)) as u32;
-    output[25] =
-        (((load64(input, 72) >> 49) | (load64(input, 80) << 15)) & ((1u64 << 25) - 1)) as u32;
-    output[26] = ((load64(input, 80) >> 10) & ((1u64 << 25) - 1)) as u32;
-    output[27] = ((load64(input, 80) >> 35) & ((1u64 << 25) - 1)) as u32;
-    output[28] =
-        (((load64(input, 80) >> 60) | (load64(input, 88) << 4)) & ((1u64 << 25) - 1)) as u32;
-    output[29] = ((load64(input, 88) >> 21) & ((1u64 << 25) - 1)) as u32;
-    output[30] =
-        (((load64(input, 88) >> 46) | (load32(input, 96) << 18)) & ((1u64 << 25) - 1)) as u32;
-    output[31] = ((load32(input, 96) >> 7) & ((1u64 << 25) - 1)) as u32;
-}
-
-#[inline(always)]
 unsafe fn pack_b26(input: &[u32], output: &mut [u8]) {
     let input = &input[..32];
     let output = &mut output[..104];
@@ -3066,55 +2257,6 @@ unsafe fn pack_b26(input: &[u32], output: &mut [u8]) {
         96,
         (input[29] as u64) >> 14 | (input[30] as u64) << 12 | (input[31] as u64) << 38,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b26(input: &[u8], output: &mut [u32]) {
-    let input = &input[..104];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 26) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 26) & ((1u64 << 26) - 1)) as u32;
-    output[2] = (((load64(input, 0) >> 52) | (load64(input, 8) << 12)) & ((1u64 << 26) - 1)) as u32;
-    output[3] = ((load64(input, 8) >> 14) & ((1u64 << 26) - 1)) as u32;
-    output[4] =
-        (((load64(input, 8) >> 40) | (load64(input, 16) << 24)) & ((1u64 << 26) - 1)) as u32;
-    output[5] = ((load64(input, 16) >> 2) & ((1u64 << 26) - 1)) as u32;
-    output[6] = ((load64(input, 16) >> 28) & ((1u64 << 26) - 1)) as u32;
-    output[7] =
-        (((load64(input, 16) >> 54) | (load64(input, 24) << 10)) & ((1u64 << 26) - 1)) as u32;
-    output[8] = ((load64(input, 24) >> 16) & ((1u64 << 26) - 1)) as u32;
-    output[9] =
-        (((load64(input, 24) >> 42) | (load64(input, 32) << 22)) & ((1u64 << 26) - 1)) as u32;
-    output[10] = ((load64(input, 32) >> 4) & ((1u64 << 26) - 1)) as u32;
-    output[11] = ((load64(input, 32) >> 30) & ((1u64 << 26) - 1)) as u32;
-    output[12] =
-        (((load64(input, 32) >> 56) | (load64(input, 40) << 8)) & ((1u64 << 26) - 1)) as u32;
-    output[13] = ((load64(input, 40) >> 18) & ((1u64 << 26) - 1)) as u32;
-    output[14] =
-        (((load64(input, 40) >> 44) | (load64(input, 48) << 20)) & ((1u64 << 26) - 1)) as u32;
-    output[15] = ((load64(input, 48) >> 6) & ((1u64 << 26) - 1)) as u32;
-    output[16] = ((load64(input, 48) >> 32) & ((1u64 << 26) - 1)) as u32;
-    output[17] =
-        (((load64(input, 48) >> 58) | (load64(input, 56) << 6)) & ((1u64 << 26) - 1)) as u32;
-    output[18] = ((load64(input, 56) >> 20) & ((1u64 << 26) - 1)) as u32;
-    output[19] =
-        (((load64(input, 56) >> 46) | (load64(input, 64) << 18)) & ((1u64 << 26) - 1)) as u32;
-    output[20] = ((load64(input, 64) >> 8) & ((1u64 << 26) - 1)) as u32;
-    output[21] = ((load64(input, 64) >> 34) & ((1u64 << 26) - 1)) as u32;
-    output[22] =
-        (((load64(input, 64) >> 60) | (load64(input, 72) << 4)) & ((1u64 << 26) - 1)) as u32;
-    output[23] = ((load64(input, 72) >> 22) & ((1u64 << 26) - 1)) as u32;
-    output[24] =
-        (((load64(input, 72) >> 48) | (load64(input, 80) << 16)) & ((1u64 << 26) - 1)) as u32;
-    output[25] = ((load64(input, 80) >> 10) & ((1u64 << 26) - 1)) as u32;
-    output[26] = ((load64(input, 80) >> 36) & ((1u64 << 26) - 1)) as u32;
-    output[27] =
-        (((load64(input, 80) >> 62) | (load64(input, 88) << 2)) & ((1u64 << 26) - 1)) as u32;
-    output[28] = ((load64(input, 88) >> 24) & ((1u64 << 26) - 1)) as u32;
-    output[29] =
-        (((load64(input, 88) >> 50) | (load64(input, 96) << 14)) & ((1u64 << 26) - 1)) as u32;
-    output[30] = ((load64(input, 96) >> 12) & ((1u64 << 26) - 1)) as u32;
-    output[31] = ((load64(input, 96) >> 38) & ((1u64 << 26) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -3206,56 +2348,6 @@ unsafe fn pack_b27(input: &[u32], output: &mut [u8]) {
 }
 
 #[inline(always)]
-unsafe fn unpack_b27(input: &[u8], output: &mut [u32]) {
-    let input = &input[..108];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 27) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 27) & ((1u64 << 27) - 1)) as u32;
-    output[2] = (((load64(input, 0) >> 54) | (load64(input, 8) << 10)) & ((1u64 << 27) - 1)) as u32;
-    output[3] = ((load64(input, 8) >> 17) & ((1u64 << 27) - 1)) as u32;
-    output[4] =
-        (((load64(input, 8) >> 44) | (load64(input, 16) << 20)) & ((1u64 << 27) - 1)) as u32;
-    output[5] = ((load64(input, 16) >> 7) & ((1u64 << 27) - 1)) as u32;
-    output[6] = ((load64(input, 16) >> 34) & ((1u64 << 27) - 1)) as u32;
-    output[7] =
-        (((load64(input, 16) >> 61) | (load64(input, 24) << 3)) & ((1u64 << 27) - 1)) as u32;
-    output[8] = ((load64(input, 24) >> 24) & ((1u64 << 27) - 1)) as u32;
-    output[9] =
-        (((load64(input, 24) >> 51) | (load64(input, 32) << 13)) & ((1u64 << 27) - 1)) as u32;
-    output[10] = ((load64(input, 32) >> 14) & ((1u64 << 27) - 1)) as u32;
-    output[11] =
-        (((load64(input, 32) >> 41) | (load64(input, 40) << 23)) & ((1u64 << 27) - 1)) as u32;
-    output[12] = ((load64(input, 40) >> 4) & ((1u64 << 27) - 1)) as u32;
-    output[13] = ((load64(input, 40) >> 31) & ((1u64 << 27) - 1)) as u32;
-    output[14] =
-        (((load64(input, 40) >> 58) | (load64(input, 48) << 6)) & ((1u64 << 27) - 1)) as u32;
-    output[15] = ((load64(input, 48) >> 21) & ((1u64 << 27) - 1)) as u32;
-    output[16] =
-        (((load64(input, 48) >> 48) | (load64(input, 56) << 16)) & ((1u64 << 27) - 1)) as u32;
-    output[17] = ((load64(input, 56) >> 11) & ((1u64 << 27) - 1)) as u32;
-    output[18] =
-        (((load64(input, 56) >> 38) | (load64(input, 64) << 26)) & ((1u64 << 27) - 1)) as u32;
-    output[19] = ((load64(input, 64) >> 1) & ((1u64 << 27) - 1)) as u32;
-    output[20] = ((load64(input, 64) >> 28) & ((1u64 << 27) - 1)) as u32;
-    output[21] =
-        (((load64(input, 64) >> 55) | (load64(input, 72) << 9)) & ((1u64 << 27) - 1)) as u32;
-    output[22] = ((load64(input, 72) >> 18) & ((1u64 << 27) - 1)) as u32;
-    output[23] =
-        (((load64(input, 72) >> 45) | (load64(input, 80) << 19)) & ((1u64 << 27) - 1)) as u32;
-    output[24] = ((load64(input, 80) >> 8) & ((1u64 << 27) - 1)) as u32;
-    output[25] = ((load64(input, 80) >> 35) & ((1u64 << 27) - 1)) as u32;
-    output[26] =
-        (((load64(input, 80) >> 62) | (load64(input, 88) << 2)) & ((1u64 << 27) - 1)) as u32;
-    output[27] = ((load64(input, 88) >> 25) & ((1u64 << 27) - 1)) as u32;
-    output[28] =
-        (((load64(input, 88) >> 52) | (load64(input, 96) << 12)) & ((1u64 << 27) - 1)) as u32;
-    output[29] = ((load64(input, 96) >> 15) & ((1u64 << 27) - 1)) as u32;
-    output[30] =
-        (((load64(input, 96) >> 42) | (load32(input, 104) << 22)) & ((1u64 << 27) - 1)) as u32;
-    output[31] = ((load32(input, 104) >> 5) & ((1u64 << 27) - 1)) as u32;
-}
-
-#[inline(always)]
 unsafe fn pack_b28(input: &[u32], output: &mut [u8]) {
     let input = &input[..32];
     let output = &mut output[..112];
@@ -3335,55 +2427,6 @@ unsafe fn pack_b28(input: &[u32], output: &mut [u8]) {
         104,
         (input[29] as u64) >> 20 | (input[30] as u64) << 8 | (input[31] as u64) << 36,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b28(input: &[u8], output: &mut [u32]) {
-    let input = &input[..112];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 28) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 28) & ((1u64 << 28) - 1)) as u32;
-    output[2] = (((load64(input, 0) >> 56) | (load64(input, 8) << 8)) & ((1u64 << 28) - 1)) as u32;
-    output[3] = ((load64(input, 8) >> 20) & ((1u64 << 28) - 1)) as u32;
-    output[4] =
-        (((load64(input, 8) >> 48) | (load64(input, 16) << 16)) & ((1u64 << 28) - 1)) as u32;
-    output[5] = ((load64(input, 16) >> 12) & ((1u64 << 28) - 1)) as u32;
-    output[6] =
-        (((load64(input, 16) >> 40) | (load64(input, 24) << 24)) & ((1u64 << 28) - 1)) as u32;
-    output[7] = ((load64(input, 24) >> 4) & ((1u64 << 28) - 1)) as u32;
-    output[8] = ((load64(input, 24) >> 32) & ((1u64 << 28) - 1)) as u32;
-    output[9] =
-        (((load64(input, 24) >> 60) | (load64(input, 32) << 4)) & ((1u64 << 28) - 1)) as u32;
-    output[10] = ((load64(input, 32) >> 24) & ((1u64 << 28) - 1)) as u32;
-    output[11] =
-        (((load64(input, 32) >> 52) | (load64(input, 40) << 12)) & ((1u64 << 28) - 1)) as u32;
-    output[12] = ((load64(input, 40) >> 16) & ((1u64 << 28) - 1)) as u32;
-    output[13] =
-        (((load64(input, 40) >> 44) | (load64(input, 48) << 20)) & ((1u64 << 28) - 1)) as u32;
-    output[14] = ((load64(input, 48) >> 8) & ((1u64 << 28) - 1)) as u32;
-    output[15] = ((load64(input, 48) >> 36) & ((1u64 << 28) - 1)) as u32;
-    output[16] = (load64(input, 56) & ((1u64 << 28) - 1)) as u32;
-    output[17] = ((load64(input, 56) >> 28) & ((1u64 << 28) - 1)) as u32;
-    output[18] =
-        (((load64(input, 56) >> 56) | (load64(input, 64) << 8)) & ((1u64 << 28) - 1)) as u32;
-    output[19] = ((load64(input, 64) >> 20) & ((1u64 << 28) - 1)) as u32;
-    output[20] =
-        (((load64(input, 64) >> 48) | (load64(input, 72) << 16)) & ((1u64 << 28) - 1)) as u32;
-    output[21] = ((load64(input, 72) >> 12) & ((1u64 << 28) - 1)) as u32;
-    output[22] =
-        (((load64(input, 72) >> 40) | (load64(input, 80) << 24)) & ((1u64 << 28) - 1)) as u32;
-    output[23] = ((load64(input, 80) >> 4) & ((1u64 << 28) - 1)) as u32;
-    output[24] = ((load64(input, 80) >> 32) & ((1u64 << 28) - 1)) as u32;
-    output[25] =
-        (((load64(input, 80) >> 60) | (load64(input, 88) << 4)) & ((1u64 << 28) - 1)) as u32;
-    output[26] = ((load64(input, 88) >> 24) & ((1u64 << 28) - 1)) as u32;
-    output[27] =
-        (((load64(input, 88) >> 52) | (load64(input, 96) << 12)) & ((1u64 << 28) - 1)) as u32;
-    output[28] = ((load64(input, 96) >> 16) & ((1u64 << 28) - 1)) as u32;
-    output[29] =
-        (((load64(input, 96) >> 44) | (load64(input, 104) << 20)) & ((1u64 << 28) - 1)) as u32;
-    output[30] = ((load64(input, 104) >> 8) & ((1u64 << 28) - 1)) as u32;
-    output[31] = ((load64(input, 104) >> 36) & ((1u64 << 28) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -3474,57 +2517,6 @@ unsafe fn pack_b29(input: &[u32], output: &mut [u8]) {
 }
 
 #[inline(always)]
-unsafe fn unpack_b29(input: &[u8], output: &mut [u32]) {
-    let input = &input[..116];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 29) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 29) & ((1u64 << 29) - 1)) as u32;
-    output[2] = (((load64(input, 0) >> 58) | (load64(input, 8) << 6)) & ((1u64 << 29) - 1)) as u32;
-    output[3] = ((load64(input, 8) >> 23) & ((1u64 << 29) - 1)) as u32;
-    output[4] =
-        (((load64(input, 8) >> 52) | (load64(input, 16) << 12)) & ((1u64 << 29) - 1)) as u32;
-    output[5] = ((load64(input, 16) >> 17) & ((1u64 << 29) - 1)) as u32;
-    output[6] =
-        (((load64(input, 16) >> 46) | (load64(input, 24) << 18)) & ((1u64 << 29) - 1)) as u32;
-    output[7] = ((load64(input, 24) >> 11) & ((1u64 << 29) - 1)) as u32;
-    output[8] =
-        (((load64(input, 24) >> 40) | (load64(input, 32) << 24)) & ((1u64 << 29) - 1)) as u32;
-    output[9] = ((load64(input, 32) >> 5) & ((1u64 << 29) - 1)) as u32;
-    output[10] = ((load64(input, 32) >> 34) & ((1u64 << 29) - 1)) as u32;
-    output[11] =
-        (((load64(input, 32) >> 63) | (load64(input, 40) << 1)) & ((1u64 << 29) - 1)) as u32;
-    output[12] = ((load64(input, 40) >> 28) & ((1u64 << 29) - 1)) as u32;
-    output[13] =
-        (((load64(input, 40) >> 57) | (load64(input, 48) << 7)) & ((1u64 << 29) - 1)) as u32;
-    output[14] = ((load64(input, 48) >> 22) & ((1u64 << 29) - 1)) as u32;
-    output[15] =
-        (((load64(input, 48) >> 51) | (load64(input, 56) << 13)) & ((1u64 << 29) - 1)) as u32;
-    output[16] = ((load64(input, 56) >> 16) & ((1u64 << 29) - 1)) as u32;
-    output[17] =
-        (((load64(input, 56) >> 45) | (load64(input, 64) << 19)) & ((1u64 << 29) - 1)) as u32;
-    output[18] = ((load64(input, 64) >> 10) & ((1u64 << 29) - 1)) as u32;
-    output[19] =
-        (((load64(input, 64) >> 39) | (load64(input, 72) << 25)) & ((1u64 << 29) - 1)) as u32;
-    output[20] = ((load64(input, 72) >> 4) & ((1u64 << 29) - 1)) as u32;
-    output[21] = ((load64(input, 72) >> 33) & ((1u64 << 29) - 1)) as u32;
-    output[22] =
-        (((load64(input, 72) >> 62) | (load64(input, 80) << 2)) & ((1u64 << 29) - 1)) as u32;
-    output[23] = ((load64(input, 80) >> 27) & ((1u64 << 29) - 1)) as u32;
-    output[24] =
-        (((load64(input, 80) >> 56) | (load64(input, 88) << 8)) & ((1u64 << 29) - 1)) as u32;
-    output[25] = ((load64(input, 88) >> 21) & ((1u64 << 29) - 1)) as u32;
-    output[26] =
-        (((load64(input, 88) >> 50) | (load64(input, 96) << 14)) & ((1u64 << 29) - 1)) as u32;
-    output[27] = ((load64(input, 96) >> 15) & ((1u64 << 29) - 1)) as u32;
-    output[28] =
-        (((load64(input, 96) >> 44) | (load64(input, 104) << 20)) & ((1u64 << 29) - 1)) as u32;
-    output[29] = ((load64(input, 104) >> 9) & ((1u64 << 29) - 1)) as u32;
-    output[30] =
-        (((load64(input, 104) >> 38) | (load32(input, 112) << 26)) & ((1u64 << 29) - 1)) as u32;
-    output[31] = ((load32(input, 112) >> 3) & ((1u64 << 29) - 1)) as u32;
-}
-
-#[inline(always)]
 unsafe fn pack_b30(input: &[u32], output: &mut [u8]) {
     let input = &input[..32];
     let output = &mut output[..120];
@@ -3606,56 +2598,6 @@ unsafe fn pack_b30(input: &[u32], output: &mut [u8]) {
         112,
         (input[29] as u64) >> 26 | (input[30] as u64) << 4 | (input[31] as u64) << 34,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b30(input: &[u8], output: &mut [u32]) {
-    let input = &input[..120];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 30) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 30) & ((1u64 << 30) - 1)) as u32;
-    output[2] = (((load64(input, 0) >> 60) | (load64(input, 8) << 4)) & ((1u64 << 30) - 1)) as u32;
-    output[3] = ((load64(input, 8) >> 26) & ((1u64 << 30) - 1)) as u32;
-    output[4] = (((load64(input, 8) >> 56) | (load64(input, 16) << 8)) & ((1u64 << 30) - 1)) as u32;
-    output[5] = ((load64(input, 16) >> 22) & ((1u64 << 30) - 1)) as u32;
-    output[6] =
-        (((load64(input, 16) >> 52) | (load64(input, 24) << 12)) & ((1u64 << 30) - 1)) as u32;
-    output[7] = ((load64(input, 24) >> 18) & ((1u64 << 30) - 1)) as u32;
-    output[8] =
-        (((load64(input, 24) >> 48) | (load64(input, 32) << 16)) & ((1u64 << 30) - 1)) as u32;
-    output[9] = ((load64(input, 32) >> 14) & ((1u64 << 30) - 1)) as u32;
-    output[10] =
-        (((load64(input, 32) >> 44) | (load64(input, 40) << 20)) & ((1u64 << 30) - 1)) as u32;
-    output[11] = ((load64(input, 40) >> 10) & ((1u64 << 30) - 1)) as u32;
-    output[12] =
-        (((load64(input, 40) >> 40) | (load64(input, 48) << 24)) & ((1u64 << 30) - 1)) as u32;
-    output[13] = ((load64(input, 48) >> 6) & ((1u64 << 30) - 1)) as u32;
-    output[14] =
-        (((load64(input, 48) >> 36) | (load64(input, 56) << 28)) & ((1u64 << 30) - 1)) as u32;
-    output[15] = ((load64(input, 56) >> 2) & ((1u64 << 30) - 1)) as u32;
-    output[16] = ((load64(input, 56) >> 32) & ((1u64 << 30) - 1)) as u32;
-    output[17] =
-        (((load64(input, 56) >> 62) | (load64(input, 64) << 2)) & ((1u64 << 30) - 1)) as u32;
-    output[18] = ((load64(input, 64) >> 28) & ((1u64 << 30) - 1)) as u32;
-    output[19] =
-        (((load64(input, 64) >> 58) | (load64(input, 72) << 6)) & ((1u64 << 30) - 1)) as u32;
-    output[20] = ((load64(input, 72) >> 24) & ((1u64 << 30) - 1)) as u32;
-    output[21] =
-        (((load64(input, 72) >> 54) | (load64(input, 80) << 10)) & ((1u64 << 30) - 1)) as u32;
-    output[22] = ((load64(input, 80) >> 20) & ((1u64 << 30) - 1)) as u32;
-    output[23] =
-        (((load64(input, 80) >> 50) | (load64(input, 88) << 14)) & ((1u64 << 30) - 1)) as u32;
-    output[24] = ((load64(input, 88) >> 16) & ((1u64 << 30) - 1)) as u32;
-    output[25] =
-        (((load64(input, 88) >> 46) | (load64(input, 96) << 18)) & ((1u64 << 30) - 1)) as u32;
-    output[26] = ((load64(input, 96) >> 12) & ((1u64 << 30) - 1)) as u32;
-    output[27] =
-        (((load64(input, 96) >> 42) | (load64(input, 104) << 22)) & ((1u64 << 30) - 1)) as u32;
-    output[28] = ((load64(input, 104) >> 8) & ((1u64 << 30) - 1)) as u32;
-    output[29] =
-        (((load64(input, 104) >> 38) | (load64(input, 112) << 26)) & ((1u64 << 30) - 1)) as u32;
-    output[30] = ((load64(input, 112) >> 4) & ((1u64 << 30) - 1)) as u32;
-    output[31] = ((load64(input, 112) >> 34) & ((1u64 << 30) - 1)) as u32;
 }
 
 #[inline(always)]
@@ -3742,57 +2684,6 @@ unsafe fn pack_b31(input: &[u32], output: &mut [u8]) {
         120,
         ((input[30] as u64) >> 30 | (input[31] as u64) << 1) as u32,
     );
-}
-
-#[inline(always)]
-unsafe fn unpack_b31(input: &[u8], output: &mut [u32]) {
-    let input = &input[..124];
-    let output = &mut output[..32];
-    output[0] = (load64(input, 0) & ((1u64 << 31) - 1)) as u32;
-    output[1] = ((load64(input, 0) >> 31) & ((1u64 << 31) - 1)) as u32;
-    output[2] = (((load64(input, 0) >> 62) | (load64(input, 8) << 2)) & ((1u64 << 31) - 1)) as u32;
-    output[3] = ((load64(input, 8) >> 29) & ((1u64 << 31) - 1)) as u32;
-    output[4] = (((load64(input, 8) >> 60) | (load64(input, 16) << 4)) & ((1u64 << 31) - 1)) as u32;
-    output[5] = ((load64(input, 16) >> 27) & ((1u64 << 31) - 1)) as u32;
-    output[6] =
-        (((load64(input, 16) >> 58) | (load64(input, 24) << 6)) & ((1u64 << 31) - 1)) as u32;
-    output[7] = ((load64(input, 24) >> 25) & ((1u64 << 31) - 1)) as u32;
-    output[8] =
-        (((load64(input, 24) >> 56) | (load64(input, 32) << 8)) & ((1u64 << 31) - 1)) as u32;
-    output[9] = ((load64(input, 32) >> 23) & ((1u64 << 31) - 1)) as u32;
-    output[10] =
-        (((load64(input, 32) >> 54) | (load64(input, 40) << 10)) & ((1u64 << 31) - 1)) as u32;
-    output[11] = ((load64(input, 40) >> 21) & ((1u64 << 31) - 1)) as u32;
-    output[12] =
-        (((load64(input, 40) >> 52) | (load64(input, 48) << 12)) & ((1u64 << 31) - 1)) as u32;
-    output[13] = ((load64(input, 48) >> 19) & ((1u64 << 31) - 1)) as u32;
-    output[14] =
-        (((load64(input, 48) >> 50) | (load64(input, 56) << 14)) & ((1u64 << 31) - 1)) as u32;
-    output[15] = ((load64(input, 56) >> 17) & ((1u64 << 31) - 1)) as u32;
-    output[16] =
-        (((load64(input, 56) >> 48) | (load64(input, 64) << 16)) & ((1u64 << 31) - 1)) as u32;
-    output[17] = ((load64(input, 64) >> 15) & ((1u64 << 31) - 1)) as u32;
-    output[18] =
-        (((load64(input, 64) >> 46) | (load64(input, 72) << 18)) & ((1u64 << 31) - 1)) as u32;
-    output[19] = ((load64(input, 72) >> 13) & ((1u64 << 31) - 1)) as u32;
-    output[20] =
-        (((load64(input, 72) >> 44) | (load64(input, 80) << 20)) & ((1u64 << 31) - 1)) as u32;
-    output[21] = ((load64(input, 80) >> 11) & ((1u64 << 31) - 1)) as u32;
-    output[22] =
-        (((load64(input, 80) >> 42) | (load64(input, 88) << 22)) & ((1u64 << 31) - 1)) as u32;
-    output[23] = ((load64(input, 88) >> 9) & ((1u64 << 31) - 1)) as u32;
-    output[24] =
-        (((load64(input, 88) >> 40) | (load64(input, 96) << 24)) & ((1u64 << 31) - 1)) as u32;
-    output[25] = ((load64(input, 96) >> 7) & ((1u64 << 31) - 1)) as u32;
-    output[26] =
-        (((load64(input, 96) >> 38) | (load64(input, 104) << 26)) & ((1u64 << 31) - 1)) as u32;
-    output[27] = ((load64(input, 104) >> 5) & ((1u64 << 31) - 1)) as u32;
-    output[28] =
-        (((load64(input, 104) >> 36) | (load64(input, 112) << 28)) & ((1u64 << 31) - 1)) as u32;
-    output[29] = ((load64(input, 112) >> 3) & ((1u64 << 31) - 1)) as u32;
-    output[30] =
-        (((load64(input, 112) >> 34) | (load32(input, 120) << 30)) & ((1u64 << 31) - 1)) as u32;
-    output[31] = ((load32(input, 120) >> 1) & ((1u64 << 31) - 1)) as u32;
 }
 
 #[inline(always)]

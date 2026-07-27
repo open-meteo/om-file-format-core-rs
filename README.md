@@ -13,6 +13,11 @@ remains enabled by default for existing C and Swift consumers.
 
 AArch64 currently uses the portable fallback.
 
+The raw bitpacking, VP4, TurboFloat, and delta-transform modules are not part of
+the default public API. They are exposed only by the `conformance` feature for
+core-owned differential tests. `benchmark-support` enables that feature
+automatically.
+
 ## Standalone development
 
 Run these commands from this repository root:
@@ -20,7 +25,8 @@ Run these commands from this repository root:
 ```bash
 cargo fmt --all -- --check
 cargo test
-cargo test --features force-scalar
+cargo test --features conformance
+cargo test --features conformance,force-scalar
 cargo test --release
 cargo +1.89.0 test --locked
 cargo package

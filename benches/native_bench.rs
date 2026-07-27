@@ -592,7 +592,7 @@ fn bench_delta2d(config: &Config, rows: &mut Vec<ResultRow>) {
                 for &(direction, encoded_start) in &[("encode", false), ("decode", true)] {
                     let mut initial = original.clone();
                     if encoded_start {
-                        unsafe { $encode(rows_count, columns, &mut initial) };
+                        $encode(rows_count, columns, &mut initial);
                     }
                     let mut buffer = initial.clone();
                     let initial_ptr = initial.as_ptr();
@@ -650,7 +650,7 @@ fn bench_delta2d(config: &Config, rows: &mut Vec<ResultRow>) {
         for &(direction, encoded_start) in &[("encode", false), ("decode", true)] {
             let mut initial = original.clone();
             if encoded_start {
-                unsafe { delta2d::delta2d_encode_xor(rows_count, columns, &mut initial) };
+                delta2d::delta2d_encode_xor(rows_count, columns, &mut initial);
             }
             let mut buffer = initial.clone();
             let initial_ptr = initial.as_ptr();
@@ -682,7 +682,7 @@ fn bench_delta2d(config: &Config, rows: &mut Vec<ResultRow>) {
         for &(direction, encoded_start) in &[("encode", false), ("decode", true)] {
             let mut initial = original64.clone();
             if encoded_start {
-                unsafe { delta2d::delta2d_encode_xor_double(rows_count, columns, &mut initial) };
+                delta2d::delta2d_encode_xor_double(rows_count, columns, &mut initial);
             }
             let mut buffer = initial.clone();
             let initial_ptr = initial.as_ptr();

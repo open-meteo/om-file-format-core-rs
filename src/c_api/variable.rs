@@ -16,6 +16,7 @@ use crate::common::{OmCompression_t, OmDataType_t, OmError_t};
 ///   - For writes: use `ptr::write_unaligned(ptr as *mut Struct, value)`.
 ///
 /// Opaque type matching C's `typedef void* OmVariable_t`.
+#[allow(non_camel_case_types, reason = "C ABI spelling")]
 pub type OmVariable_t = c_void;
 
 #[repr(C)]
@@ -65,6 +66,7 @@ pub struct OmHeaderV3_t {
 
 #[non_exhaustive]
 #[repr(C)]
+#[allow(non_camel_case_types, reason = "C ABI spelling")]
 pub enum OmMemoryLayout_t {
     OM_MEMORY_LAYOUT_LEGACY = 0,
     OM_MEMORY_LAYOUT_ARRAY = 1,
@@ -436,6 +438,7 @@ pub unsafe fn om_variable_write_scalar_size(
     not(feature = "benchmark-no-export"),
     export_name = "om_variable_write_scalar_size"
 )]
+#[cfg_attr(feature = "benchmark-no-export", allow(dead_code))]
 pub unsafe extern "C" fn om_variable_write_scalar_size_ffi(
     name_size: u16,
     children_count: u32,
@@ -534,6 +537,7 @@ pub unsafe fn om_variable_write_scalar(
     not(feature = "benchmark-no-export"),
     export_name = "om_variable_write_scalar"
 )]
+#[cfg_attr(feature = "benchmark-no-export", allow(dead_code))]
 pub unsafe extern "C" fn om_variable_write_scalar_ffi(
     dst: *mut c_void,
     name_size: u16,
@@ -582,6 +586,7 @@ pub unsafe fn om_variable_write_numeric_array_size(
     not(feature = "benchmark-no-export"),
     export_name = "om_variable_write_numeric_array_size"
 )]
+#[cfg_attr(feature = "benchmark-no-export", allow(dead_code))]
 pub unsafe extern "C" fn om_variable_write_numeric_array_size_ffi(
     name_size: u16,
     children_count: u32,
@@ -715,6 +720,7 @@ pub unsafe fn om_variable_write_numeric_array(
     not(feature = "benchmark-no-export"),
     export_name = "om_variable_write_numeric_array"
 )]
+#[cfg_attr(feature = "benchmark-no-export", allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn om_variable_write_numeric_array_ffi(
     dst: *mut c_void,

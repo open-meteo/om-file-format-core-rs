@@ -142,8 +142,7 @@ pub fn representative_u16_values() -> Vec<u16> {
     let input = smooth_f32(128, 128);
     let mut filtered = vec![0i16; input.len()];
     crate::common::om_common_copy_float_to_int16(&input, &mut filtered, 10.0, -2.0);
-    // SAFETY: the 128×128 shape exactly matches the initialized slice.
-    unsafe { crate::delta2d::delta2d_encode16(128, 128, &mut filtered) };
+    crate::delta2d::delta2d_encode16(128, 128, &mut filtered);
     filtered.into_iter().map(|value| value as u16).collect()
 }
 
@@ -151,8 +150,7 @@ pub fn representative_u32_values() -> Vec<u32> {
     let input = smooth_f32(128, 128);
     let mut filtered = vec![0i32; input.len()];
     crate::common::om_common_copy_float_to_int32(&input, &mut filtered, 10.0, -2.0);
-    // SAFETY: the 128×128 shape exactly matches the initialized slice.
-    unsafe { crate::delta2d::delta2d_encode32(128, 128, &mut filtered) };
+    crate::delta2d::delta2d_encode32(128, 128, &mut filtered);
     filtered.into_iter().map(|value| value as u32).collect()
 }
 
@@ -233,8 +231,7 @@ pub fn high_level_write_i32_chunks(input: &[f32]) -> Vec<Vec<u32>> {
                     0.0,
                 );
             }
-            // SAFETY: the shape product exactly equals the initialized buffer.
-            unsafe { crate::delta2d::delta2d_encode32(rows, columns, &mut chunk) };
+            crate::delta2d::delta2d_encode32(rows, columns, &mut chunk);
             chunks.push(chunk.into_iter().map(|value| value as u32).collect());
         }
     }
