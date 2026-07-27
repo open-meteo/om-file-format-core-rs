@@ -1,3 +1,15 @@
+//! TurboFloat XOR codec kernels.
+//!
+//! # Unsafe kernel contract
+//!
+//! Raw functions in this doc-hidden conformance module require initialized,
+//! non-overlapping input and output allocations covering the declared element
+//! count and the codec's documented worst-case encoded size. Integer pointers
+//! must be naturally aligned; byte-stream pointers may be unaligned. Decode input
+//! must first pass the bounded structural parser used by the safe API. Returned
+//! lengths are meaningful consumed or written bytes. Runtime dispatch establishes
+//! any CPU feature required by a selected architecture kernel.
+
 pub const VSIZE: usize = 128;
 
 /// Initialized stack scratch space with the alignment required by SIMD kernels.
@@ -65,7 +77,7 @@ fn rbit64(x: u64) -> u64 {
 // element i depends on element i-1 as XOR predecessor. We break this into:
 //   prev_vec = [prev, v[0], v[1], ..., v[6]]   (shift-in previous value)
 //   xor_vec  = v ^ prev_vec
-// This is identical to delta_simd.rs's delta_encode approach.
+// Prefix-difference transform used by the floating-point codec.
 //
 // The OR-accumulation of all XOR values (to find the leading-zeros count) is
 // done with a vector OR across all 8 lanes.

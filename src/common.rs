@@ -15,6 +15,29 @@ pub enum OmError_t {
     ERROR_INVALID_PARAMETER = 11,
 }
 
+impl TryFrom<i32> for OmError_t {
+    type Error = ();
+
+    fn try_from(value: i32) -> Result<Self, Self::Error> {
+        use OmError_t::*;
+        match value {
+            0 => Ok(ERROR_OK),
+            1 => Ok(ERROR_INVALID_COMPRESSION_TYPE),
+            2 => Ok(ERROR_INVALID_DATA_TYPE),
+            3 => Ok(ERROR_OUT_OF_BOUND_READ),
+            4 => Ok(ERROR_NOT_AN_OM_FILE),
+            5 => Ok(ERROR_DEFLATED_SIZE_MISMATCH),
+            6 => Ok(ERROR_INVALID_DIMENSIONS),
+            7 => Ok(ERROR_INVALID_CHUNK_DIMENSIONS),
+            8 => Ok(ERROR_INVALID_READ_OFFSET),
+            9 => Ok(ERROR_INVALID_READ_COUNT),
+            10 => Ok(ERROR_INVALID_CUBE_OFFSET),
+            11 => Ok(ERROR_INVALID_PARAMETER),
+            _ => Err(()),
+        }
+    }
+}
+
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OmDataType_t {
@@ -107,8 +130,33 @@ impl TryFrom<u8> for OmCompression_t {
 
 pub const LUT_CHUNK_COUNT: u64 = 64;
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_error_string(error: OmError_t) -> *const i8 {
+#[inline]
+pub(crate) fn pointer_aligned(pointer: *const u8, alignment: usize) -> bool {
+    alignment <= 1 || (pointer as usize).is_multiple_of(alignment)
+}
+
+#[inline]
+pub(crate) fn byte_ranges_overlap(
+    left: *const u8,
+    left_len: usize,
+    right: *const u8,
+    right_len: usize,
+) -> bool {
+    if left_len == 0 || right_len == 0 {
+        return false;
+    }
+    let left_start = left as usize;
+    let right_start = right as usize;
+    let Some(left_end) = left_start.checked_add(left_len) else {
+        return true;
+    };
+    let Some(right_end) = right_start.checked_add(right_len) else {
+        return true;
+    };
+    left_start < right_end && right_start < left_end
+}
+
+pub fn om_error_string(error: OmError_t) -> *const i8 {
     match error {
         OmError_t::ERROR_OK => c"OK".as_ptr(),
         OmError_t::ERROR_INVALID_COMPRESSION_TYPE => c"Invalid compression type".as_ptr(),
@@ -125,6 +173,13 @@ pub unsafe extern "C" fn om_error_string(error: OmError_t) -> *const i8 {
         OmError_t::ERROR_INVALID_CUBE_OFFSET => c"Invalid cube offset".as_ptr(),
         OmError_t::ERROR_INVALID_PARAMETER => c"Invalid parameter".as_ptr(),
     }
+}
+
+#[cfg_attr(not(feature = "benchmark-no-export"), export_name = "om_error_string")]
+pub unsafe extern "C" fn om_error_string_ffi(error: i32) -> *const i8 {
+    OmError_t::try_from(error)
+        .map(om_error_string)
+        .unwrap_or_else(|()| c"Unknown error".as_ptr())
 }
 
 #[inline]
@@ -442,6 +497,13 @@ mod tests {
                 "accepted compression {raw}"
             );
         }
+    }
+
+    #[test]
+    fn c_error_string_accepts_arbitrary_integer_representations() {
+        let pointer = unsafe { om_error_string_ffi(i32::MAX) };
+        let text = unsafe { core::ffi::CStr::from_ptr(pointer) };
+        assert_eq!(text.to_bytes(), b"Unknown error");
     }
     use core::slice;
 

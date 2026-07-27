@@ -1,4 +1,4 @@
-use om_file_format_core::common;
+use om_file_format_core as common;
 
 fn same_f32(left: &[f32], right: &[f32]) {
     assert_eq!(

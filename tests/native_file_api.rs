@@ -34,6 +34,32 @@ fn array_variable(
     Variable::parse(bytes).unwrap()
 }
 
+fn typed_array_variable(
+    dimensions: &[usize],
+    chunks: &[usize],
+    data_type: DataType,
+    compression: Compression,
+) -> Variable {
+    let mut bytes = vec![0; array_variable_size(0, 0, dimensions.len()).unwrap()];
+    write_array_variable(
+        &mut bytes,
+        ArrayMetadata {
+            name: b"",
+            children: &[],
+            data_type,
+            compression,
+            scale_factor: 1.0,
+            add_offset: 0.0,
+            dimensions,
+            chunks,
+            lut_size: 64,
+            lut_offset: 128,
+        },
+    )
+    .unwrap();
+    Variable::parse(bytes).unwrap()
+}
+
 #[test]
 fn safe_header_trailer_and_metadata_match_canonical_wire_fixtures() {
     let (header_cursor, header) = fixture("header_v3");
@@ -142,13 +168,8 @@ fn safe_encoder_decoder_round_trip_handles_edges_partials_and_strides() {
 
     let mut quantized = vec![0i16; input.len()];
     let mut restored = vec![0.0f32; input.len()];
-    om_file_format_core::common::om_common_copy_float_to_int16(&input, &mut quantized, 10.0, -2.0);
-    om_file_format_core::common::om_common_copy_int16_to_float(
-        &quantized,
-        &mut restored,
-        10.0,
-        -2.0,
-    );
+    om_file_format_core::om_common_copy_float_to_int16(&input, &mut quantized, 10.0, -2.0);
+    om_file_format_core::om_common_copy_int16_to_float(&quantized, &mut restored, 10.0, -2.0);
     for row in 0..19 {
         let source = (120 + row) * dimensions[1] + 121;
         let destination = (3 + row) * 32 + 5;
@@ -182,4 +203,74 @@ fn safe_api_rejects_wrong_types_shapes_buffers_and_malformed_metadata() {
         Decoder::new(&variable, &[0..5, 0..4], None, None, 0, 1024).unwrap_err(),
         Error::InvalidReadCount
     );
+}
+
+fn assert_compressed_truncations<T>(input: &[T], data_type: DataType, compression: Compression)
+where
+    T: om_file_format_core::api::ArrayElement + Copy + PartialEq + core::fmt::Debug,
+{
+    let dimensions = [input.len()];
+    let chunks = dimensions;
+    let encoder = Encoder::new(&dimensions, &chunks, compression, data_type, 1.0, 0.0).unwrap();
+    let mut compressed = vec![0; encoder.compressed_chunk_buffer_size()];
+    let mut encode_scratch = encoder.make_chunk_buffer();
+    let compressed_len = encoder
+        .compress_chunk(
+            input,
+            &dimensions,
+            &[0],
+            &dimensions,
+            0,
+            0,
+            &mut compressed,
+            &mut encode_scratch,
+        )
+        .unwrap();
+    compressed.truncate(compressed_len);
+
+    let variable = typed_array_variable(&dimensions, &chunks, data_type, compression);
+    let decoder = Decoder::new(&variable, &[0..input.len()], None, None, 0, usize::MAX).unwrap();
+    let mut scratch = decoder.make_chunk_buffer();
+    let mut output = input.to_vec();
+    decoder
+        .decode_chunks(0..1, &compressed, &mut output, &mut scratch)
+        .unwrap();
+    assert_eq!(output, input);
+
+    for end in 0..compressed.len() {
+        let mut output = input.to_vec();
+        let before = output.clone();
+        assert!(
+            decoder
+                .decode_chunks(0..1, &compressed[..end], &mut output, &mut scratch)
+                .is_err(),
+            "accepted {data_type:?}/{compression:?} truncation {end}/{}",
+            compressed.len()
+        );
+        assert_eq!(output, before);
+    }
+}
+
+#[test]
+fn safe_decoder_rejects_every_compressed_byte_truncation_before_writing() {
+    let i16_values = (0..257)
+        .map(|index| {
+            if index % 41 == 0 {
+                16_000
+            } else {
+                (index as i16).wrapping_mul(13)
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_compressed_truncations(&i16_values, DataType::Int16Array, Compression::PforDelta2d);
+
+    let f32_values = (0..257)
+        .map(|index| f32::from_bits(0x3f80_0000u32.wrapping_add(index * 17)))
+        .collect::<Vec<_>>();
+    assert_compressed_truncations(&f32_values, DataType::FloatArray, Compression::FpxXor2d);
+
+    let f64_values = (0..257)
+        .map(|index| f64::from_bits(0x3ff0_0000_0000_0000u64.wrapping_add(index as u64 * 17)))
+        .collect::<Vec<_>>();
+    assert_compressed_truncations(&f64_values, DataType::DoubleArray, Compression::FpxXor2d);
 }

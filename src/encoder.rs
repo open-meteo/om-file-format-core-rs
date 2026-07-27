@@ -1,4 +1,4 @@
-use core::mem::size_of;
+use core::mem::{align_of, size_of};
 use core::slice;
 use std::ffi::c_void;
 
@@ -226,7 +226,7 @@ unsafe fn om_encode_copy(
     }
 }
 
-pub(crate) fn lut_buffer_size(look_up_table: &[u64]) -> usize {
+pub(crate) fn lut_buffer_size(look_up_table: &[u64]) -> Result<usize, crate::api::Error> {
     let mut tmp = [0u64; 64 + 32];
     let n_lut_chunks = look_up_table.len().div_ceil(LUT_CHUNK_COUNT as usize);
     let mut max_length = 0usize;
@@ -238,7 +238,10 @@ pub(crate) fn lut_buffer_size(look_up_table: &[u64]) -> usize {
         };
         max_length = max_length.max(length);
     }
-    max_length * n_lut_chunks + 32 * size_of::<u64>()
+    max_length
+        .checked_mul(n_lut_chunks)
+        .and_then(|bytes| bytes.checked_add(32 * size_of::<u64>()))
+        .ok_or(crate::api::Error::SizeOverflow)
 }
 
 pub(crate) fn compress_lut_slice(look_up_table: &[u64], output: &mut [u8]) -> usize {
@@ -488,8 +491,7 @@ unsafe fn compress_chunk_shapes<
 
 // ─── Public extern "C" functions ─────────────────────────────────────────────
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_encoder_init(
+pub unsafe fn om_encoder_init(
     encoder: *mut OmEncoder_t,
     scale_factor: f32,
     add_offset: f32,
@@ -499,30 +501,77 @@ pub unsafe extern "C" fn om_encoder_init(
     chunks: *const u64,
     dimension_count: u64,
 ) -> OmError_t {
+    om_encoder_init_ffi(
+        encoder,
+        scale_factor,
+        add_offset,
+        compression as u32,
+        data_type as u32,
+        dimensions,
+        chunks,
+        dimension_count,
+    )
+}
+
+#[cfg_attr(not(feature = "benchmark-no-export"), export_name = "om_encoder_init")]
+pub unsafe extern "C" fn om_encoder_init_ffi(
+    encoder: *mut OmEncoder_t,
+    scale_factor: f32,
+    add_offset: f32,
+    compression: u32,
+    data_type: u32,
+    dimensions: *const u64,
+    chunks: *const u64,
+    dimension_count: u64,
+) -> OmError_t {
     if encoder.is_null() || dimensions.is_null() || chunks.is_null() {
         return OmError_t::ERROR_INVALID_PARAMETER;
     }
+    if !crate::common::pointer_aligned(dimensions.cast(), align_of::<u64>())
+        || !crate::common::pointer_aligned(chunks.cast(), align_of::<u64>())
+    {
+        return OmError_t::ERROR_INVALID_PARAMETER;
+    }
     let count = match usize::try_from(dimension_count) {
-        Ok(value) => value,
+        Ok(value) if value <= isize::MAX as usize / size_of::<u64>() => value,
         Err(_) => return OmError_t::ERROR_INVALID_DIMENSIONS,
+        _ => return OmError_t::ERROR_INVALID_DIMENSIONS,
     };
     let dimensions_slice = slice::from_raw_parts(dimensions, count);
     let chunks_slice = slice::from_raw_parts(chunks, count);
-    let native_dimensions = match dimensions_slice
-        .iter()
-        .map(|&value| usize::try_from(value))
-        .collect::<Result<Vec<_>, _>>()
+    let mut native_dimensions = Vec::new();
+    if native_dimensions.try_reserve_exact(count).is_err() {
+        return OmError_t::ERROR_OUT_OF_BOUND_READ;
+    }
+    for &value in dimensions_slice {
+        match usize::try_from(value) {
+            Ok(value) => native_dimensions.push(value),
+            Err(_) => return OmError_t::ERROR_INVALID_DIMENSIONS,
+        }
+    }
+    let mut native_chunks = Vec::new();
+    if native_chunks.try_reserve_exact(count).is_err() {
+        return OmError_t::ERROR_OUT_OF_BOUND_READ;
+    }
+    for &value in chunks_slice {
+        match usize::try_from(value) {
+            Ok(value) => native_chunks.push(value),
+            Err(_) => return OmError_t::ERROR_INVALID_CHUNK_DIMENSIONS,
+        }
+    }
+    let data_type = match u8::try_from(data_type)
+        .ok()
+        .and_then(|value| OmDataType_t::try_from(value).ok())
     {
-        Ok(value) => value,
-        Err(_) => return OmError_t::ERROR_INVALID_DIMENSIONS,
+        Some(value) => value,
+        None => return OmError_t::ERROR_INVALID_DATA_TYPE,
     };
-    let native_chunks = match chunks_slice
-        .iter()
-        .map(|&value| usize::try_from(value))
-        .collect::<Result<Vec<_>, _>>()
+    let compression = match u8::try_from(compression)
+        .ok()
+        .and_then(|value| OmCompression_t::try_from(value).ok())
     {
-        Ok(value) => value,
-        Err(_) => return OmError_t::ERROR_INVALID_CHUNK_DIMENSIONS,
+        Some(value) => value,
+        None => return OmError_t::ERROR_INVALID_COMPRESSION_TYPE,
     };
 
     // Match the C ABI exactly: after shape validation the public struct is
@@ -545,6 +594,9 @@ pub unsafe extern "C" fn om_encoder_init(
         add_offset,
     ) {
         Ok(value) => value,
+        Err(crate::api::Error::SizeOverflow) => {
+            return OmError_t::ERROR_OUT_OF_BOUND_READ;
+        }
         Err(_) => {
             let mut error = OmError_t::ERROR_OK;
             enc.bytes_per_element = crate::common::om_get_bytes_per_element(data_type, &mut error);
@@ -570,7 +622,13 @@ pub fn om_encoder_count_chunks(encoder: &OmEncoder_t) -> u64 {
     for i in 0..encoder.dimension_count as usize {
         let d = unsafe { *encoder.dimensions.add(i) };
         let c = unsafe { *encoder.chunks.add(i) };
-        n = n.wrapping_mul(divide_round_up(d, c));
+        if c == 0 {
+            return 0;
+        }
+        n = match n.checked_mul(divide_round_up(d, c)) {
+            Some(value) => value,
+            None => return 0,
+        };
     }
     n
 }
@@ -586,7 +644,14 @@ pub unsafe extern "C" fn om_encoder_count_chunks_in_array(
     let enc = &*encoder;
     let mut n: u64 = 1;
     for i in 0..enc.dimension_count as usize {
-        n = n.wrapping_mul(divide_round_up(*array_count.add(i), *enc.chunks.add(i)));
+        let chunk = *enc.chunks.add(i);
+        if chunk == 0 {
+            return 0;
+        }
+        n = match n.checked_mul(divide_round_up(*array_count.add(i), chunk)) {
+            Some(value) => value,
+            None => return 0,
+        };
     }
     n
 }
@@ -596,9 +661,14 @@ pub fn om_encoder_chunk_buffer_size(encoder: &OmEncoder_t) -> u64 {
     let mut chunk_len: u64 = 1;
     for i in 0..encoder.dimension_count as usize {
         let c = unsafe { *encoder.chunks.add(i) };
-        chunk_len = chunk_len.wrapping_mul(c);
+        chunk_len = match chunk_len.checked_mul(c) {
+            Some(value) => value,
+            None => return 0,
+        };
     }
-    chunk_len * encoder.bytes_per_element_compressed as u64
+    chunk_len
+        .checked_mul(encoder.bytes_per_element_compressed as u64)
+        .unwrap_or(0)
 }
 
 #[inline(always)]
@@ -606,10 +676,17 @@ pub fn om_encoder_compressed_chunk_buffer_size(encoder: &OmEncoder_t) -> u64 {
     let mut chunk_len: u64 = 1;
     for i in 0..encoder.dimension_count as usize {
         let c = unsafe { *encoder.chunks.add(i) };
-        chunk_len = chunk_len.wrapping_mul(c);
+        chunk_len = match chunk_len.checked_mul(c) {
+            Some(value) => value,
+            None => return 0,
+        };
     }
     // P4NENC256_BOUND: compressor may write 32 integers more
-    chunk_len.div_ceil(256) + (chunk_len + 32) * encoder.bytes_per_element_compressed as u64
+    chunk_len
+        .checked_add(32)
+        .and_then(|elements| elements.checked_mul(encoder.bytes_per_element_compressed as u64))
+        .and_then(|bytes| bytes.checked_add(chunk_len.div_ceil(256)))
+        .unwrap_or(0)
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
@@ -621,10 +698,19 @@ pub unsafe extern "C" fn om_encoder_lut_buffer_size(
         return 0;
     }
     let count = match usize::try_from(look_up_table_count) {
-        Ok(value) => value,
+        Ok(value)
+            if value <= isize::MAX as usize / size_of::<u64>()
+                && crate::common::pointer_aligned(look_up_table.cast(), align_of::<u64>()) =>
+        {
+            value
+        }
         Err(_) => return 0,
+        _ => return 0,
     };
-    lut_buffer_size(slice::from_raw_parts(look_up_table, count)) as u64
+    lut_buffer_size(slice::from_raw_parts(look_up_table, count))
+        .ok()
+        .and_then(|size| u64::try_from(size).ok())
+        .unwrap_or(0)
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
@@ -638,13 +724,30 @@ pub unsafe extern "C" fn om_encoder_compress_lut(
         return 0;
     }
     let count = match usize::try_from(look_up_table_count) {
-        Ok(value) if value > 0 => value,
+        Ok(value)
+            if value > 0
+                && value <= isize::MAX as usize / size_of::<u64>()
+                && crate::common::pointer_aligned(look_up_table.cast(), align_of::<u64>()) =>
+        {
+            value
+        }
         _ => return 0,
     };
     let output_len = match usize::try_from(compressed_lut_buffer_size) {
-        Ok(value) if value >= 32 * size_of::<u64>() => value,
+        Ok(value) if value >= 32 * size_of::<u64>() && value <= isize::MAX as usize => value,
         _ => return 0,
     };
+    let required = match lut_buffer_size(slice::from_raw_parts(look_up_table, count)) {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    if output_len < required {
+        return 0;
+    }
+    let input_len = count * size_of::<u64>();
+    if crate::common::byte_ranges_overlap(look_up_table.cast(), input_len, out, output_len) {
+        return 0;
+    }
     compress_lut_slice(
         slice::from_raw_parts(look_up_table, count),
         slice::from_raw_parts_mut(out, output_len),
@@ -736,6 +839,17 @@ pub unsafe extern "C" fn om_encoder_compress_chunk(
         Some(value) => value,
         None => return 0,
     };
+    if input_len > isize::MAX as usize
+        || scratch_len > isize::MAX as usize
+        || output_len > isize::MAX as usize
+        || !crate::common::pointer_aligned(array.cast(), bpe)
+        || !crate::common::pointer_aligned(chunk_buffer, bpe_compressed)
+        || crate::common::byte_ranges_overlap(array.cast(), input_len, out, output_len)
+        || crate::common::byte_ranges_overlap(array.cast(), input_len, chunk_buffer, scratch_len)
+        || crate::common::byte_ranges_overlap(out, output_len, chunk_buffer, scratch_len)
+    {
+        return 0;
+    }
     let chunk_index = match usize::try_from(chunk_index) {
         Ok(value) => value,
         Err(_) => return 0,
@@ -838,5 +952,82 @@ mod tests {
         }
         let n = om_encoder_count_chunks(&enc);
         assert_eq!(n, 10 * 10); // (100/10) * (200/20) = 10 * 10
+    }
+
+    #[test]
+    fn ffi_size_accessors_return_zero_on_overflow() {
+        let dimensions = [u64::MAX, 2];
+        let chunks = [u64::MAX, 2];
+        let encoder = OmEncoder_t {
+            dimensions: dimensions.as_ptr(),
+            chunks: chunks.as_ptr(),
+            dimension_count: 2,
+            scale_factor: 1.0,
+            add_offset: 0.0,
+            data_type: OmDataType_t::DATA_TYPE_UINT64_ARRAY as u8,
+            compression: OmCompression_t::COMPRESSION_PFOR_DELTA2D as u8,
+            bytes_per_element: 8,
+            bytes_per_element_compressed: 8,
+        };
+        assert_eq!(om_encoder_chunk_buffer_size(&encoder), 0);
+        assert_eq!(om_encoder_compressed_chunk_buffer_size(&encoder), 0);
+
+        let unit_chunks = [1, 1];
+        let encoder = OmEncoder_t {
+            chunks: unit_chunks.as_ptr(),
+            ..encoder
+        };
+        assert_eq!(om_encoder_count_chunks(&encoder), 0);
+    }
+
+    #[test]
+    fn c_shim_rejects_invalid_discriminants_and_lut_overlap() {
+        let dimensions = [8u64, 8];
+        let chunks = [4u64, 4];
+        let mut encoder = unsafe { core::mem::zeroed::<OmEncoder_t>() };
+        assert_eq!(
+            unsafe {
+                om_encoder_init_ffi(
+                    &mut encoder,
+                    1.0,
+                    0.0,
+                    u32::MAX,
+                    OmDataType_t::DATA_TYPE_FLOAT_ARRAY as u32,
+                    dimensions.as_ptr(),
+                    chunks.as_ptr(),
+                    2,
+                )
+            },
+            OmError_t::ERROR_INVALID_COMPRESSION_TYPE
+        );
+        assert_eq!(
+            unsafe {
+                om_encoder_init_ffi(
+                    &mut encoder,
+                    1.0,
+                    0.0,
+                    OmCompression_t::COMPRESSION_PFOR_DELTA2D as u32,
+                    u32::MAX,
+                    dimensions.as_ptr(),
+                    chunks.as_ptr(),
+                    2,
+                )
+            },
+            OmError_t::ERROR_INVALID_DATA_TYPE
+        );
+
+        let mut lut = [0u64; 64];
+        let lut_ptr = lut.as_mut_ptr();
+        assert_eq!(
+            unsafe {
+                om_encoder_compress_lut(
+                    lut_ptr.cast_const(),
+                    lut.len() as u64,
+                    lut_ptr.cast(),
+                    (lut.len() * size_of::<u64>()) as u64,
+                )
+            },
+            0
+        );
     }
 }

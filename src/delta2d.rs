@@ -1,3 +1,10 @@
+//! Two-dimensional delta and XOR transforms.
+//!
+//! The slice-taking functions are the supported native surface. Private raw
+//! architecture kernels require a buffer covering the complete declared shape,
+//! initialized input, writable output, and the CPU features named by their
+//! `target_feature`; their runtime-dispatched callers establish those conditions.
+
 #[cfg(target_arch = "x86")]
 use core::arch::x86::*;
 #[cfg(target_arch = "x86_64")]

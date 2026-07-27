@@ -1,22 +1,28 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
-#![cfg_attr(feature = "portable-simd", feature(portable_simd))]
 
 pub mod api;
 #[cfg(feature = "benchmark-support")]
 pub mod benchmark_support;
+// These four low-level modules remain visible only for core-owned wire
+// conformance tests and benchmark controls. Application code uses `api`.
+#[doc(hidden)]
 pub mod bitpack_;
-pub mod bitutil;
+mod bitutil;
+mod bounded;
 pub mod c_api;
-pub mod common;
-pub mod conf;
+mod common;
+mod conf;
 mod cpu;
-pub mod decoder;
+mod decoder;
+#[doc(hidden)]
 pub mod delta2d;
-pub mod encoder;
-pub mod file;
+mod encoder;
+mod file;
+#[doc(hidden)]
 pub mod fp;
-pub mod variable;
-pub mod vint;
+mod variable;
+mod vint;
+#[doc(hidden)]
 pub mod vp4;
 
 pub use common::{

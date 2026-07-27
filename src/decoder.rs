@@ -96,26 +96,26 @@ impl crate::api::decoder::DecoderState for FfiDecoder<'_> {
     }
     #[inline(always)]
     fn dimension(&self, index: usize) -> usize {
-        unsafe { *self.0.dimensions.add(index) as usize }
+        unsafe { self.0.dimensions.add(index).read_unaligned() as usize }
     }
     #[inline(always)]
     fn chunk(&self, index: usize) -> usize {
-        unsafe { *self.0.chunks.add(index) as usize }
+        unsafe { self.0.chunks.add(index).read_unaligned() as usize }
     }
     #[inline(always)]
     fn read_offset(&self, index: usize) -> usize {
-        unsafe { *self.0.read_offset.add(index) as usize }
+        unsafe { self.0.read_offset.add(index).read_unaligned() as usize }
     }
     #[inline(always)]
     fn read_count(&self, index: usize) -> usize {
-        unsafe { *self.0.read_count.add(index) as usize }
+        unsafe { self.0.read_count.add(index).read_unaligned() as usize }
     }
     #[inline(always)]
     fn cube_offset(&self, index: usize) -> usize {
         if self.0.cube_offset.is_null() {
             0
         } else {
-            unsafe { *self.0.cube_offset.add(index) as usize }
+            unsafe { self.0.cube_offset.add(index).read_unaligned() as usize }
         }
     }
     #[inline(always)]
@@ -123,7 +123,7 @@ impl crate::api::decoder::DecoderState for FfiDecoder<'_> {
         if self.0.cube_dimensions.is_null() {
             self.read_count(index)
         } else {
-            unsafe { *self.0.cube_dimensions.add(index) as usize }
+            unsafe { self.0.cube_dimensions.add(index).read_unaligned() as usize }
         }
     }
     #[inline(always)]
@@ -406,6 +406,10 @@ pub unsafe extern "C" fn om_decoder_init(
     if dimension_count > 0 && (read_offset.is_null() || read_count.is_null()) {
         return OmError_t::ERROR_INVALID_PARAMETER;
     }
+    let dimension_count_usize = match usize::try_from(dimension_count) {
+        Ok(value) if value <= isize::MAX as usize / size_of::<u64>() => value,
+        _ => return OmError_t::ERROR_INVALID_DIMENSIONS,
+    };
 
     let scale_factor: f32;
     let add_offset: f32;
@@ -416,48 +420,56 @@ pub unsafe extern "C" fn om_decoder_init(
     let lut_start: u64;
     let mut lut_chunk_length: u64;
     let lut_size: u64;
+    let available_dimensions: u64;
 
     match _om_variable_memory_layout(variable) {
         OmMemoryLayout_t::OM_MEMORY_LAYOUT_LEGACY => {
             let meta = variable as *const OmHeaderV1_t;
-            scale_factor = (*meta).scale_factor;
+            let header = meta.read_unaligned();
+            scale_factor = header.scale_factor;
             add_offset = 0.0;
             data_type_raw = OmDataType_t::DATA_TYPE_FLOAT_ARRAY as u8;
-            compression_raw = if (*meta).version == 1 {
+            compression_raw = if header.version == 1 {
                 OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16 as u8
             } else {
-                (*meta).compression_type
+                header.compression_type
             };
             lut_chunk_length = 0;
             lut_start = 40; // sizeof(OmHeaderV1_t)
             lut_size = 0;
             dimensions = core::ptr::addr_of!((*meta).dim0) as *const u64;
             chunks = core::ptr::addr_of!((*meta).chunk0) as *const u64;
+            available_dimensions = 2;
         }
         OmMemoryLayout_t::OM_MEMORY_LAYOUT_ARRAY => {
             let meta = variable as *const OmVariableArrayV3_t;
-            scale_factor = (*meta).scale_factor;
-            add_offset = (*meta).add_offset;
-            data_type_raw = (*meta).data_type;
-            compression_raw = (*meta).compression_type;
-            lut_size = (*meta).lut_size;
-            lut_start = (*meta).lut_offset;
+            let array = meta.read_unaligned();
+            scale_factor = array.scale_factor;
+            add_offset = array.add_offset;
+            data_type_raw = array.data_type;
+            compression_raw = array.compression_type;
+            lut_size = array.lut_size;
+            lut_start = array.lut_offset;
             dimensions = om_variable_get_dimensions(variable);
             chunks = om_variable_get_chunks(variable);
             lut_chunk_length = 1;
+            available_dimensions = array.dimension_count;
         }
         OmMemoryLayout_t::OM_MEMORY_LAYOUT_SCALAR => {
             return OmError_t::ERROR_INVALID_DATA_TYPE;
         }
     }
+    if dimension_count != available_dimensions {
+        return OmError_t::ERROR_INVALID_DIMENSIONS;
+    }
 
     // Validate dimensions and compute total chunk count
     let mut n_chunks: u64 = 1;
-    for i in 0..dimension_count as usize {
-        let dim = *dimensions.add(i);
-        let chk = *chunks.add(i);
-        let roff = *read_offset.add(i);
-        let rcnt = *read_count.add(i);
+    for i in 0..dimension_count_usize {
+        let dim = dimensions.add(i).read_unaligned();
+        let chk = chunks.add(i).read_unaligned();
+        let roff = read_offset.add(i).read_unaligned();
+        let rcnt = read_count.add(i).read_unaligned();
 
         if dim == 0 {
             return OmError_t::ERROR_INVALID_DIMENSIONS;
@@ -468,30 +480,36 @@ pub unsafe extern "C" fn om_decoder_init(
         if roff >= dim {
             return OmError_t::ERROR_INVALID_READ_OFFSET;
         }
-        if rcnt > dim || roff + rcnt > dim {
+        if rcnt > dim || roff > dim - rcnt {
             return OmError_t::ERROR_INVALID_READ_COUNT;
         }
 
         let coff = if cube_offset.is_null() {
             0
         } else {
-            *cube_offset.add(i)
+            cube_offset.add(i).read_unaligned()
         };
         let cdim = if cube_dimensions.is_null() {
             rcnt
         } else {
-            *cube_dimensions.add(i)
+            cube_dimensions.add(i).read_unaligned()
         };
-        if coff + rcnt > cdim {
+        if rcnt > cdim || coff > cdim - rcnt {
             return OmError_t::ERROR_INVALID_CUBE_OFFSET;
         }
 
-        n_chunks = n_chunks.wrapping_mul(divide_round_up(dim, chk));
+        n_chunks = match n_chunks.checked_mul(divide_round_up(dim, chk)) {
+            Some(value) => value,
+            None => return OmError_t::ERROR_OUT_OF_BOUND_READ,
+        };
     }
 
     // Compute lut_chunk_length for V3
     if lut_chunk_length > 0 {
-        let n_lut_chunks = divide_round_up(n_chunks + 1, LUT_CHUNK_COUNT);
+        let n_lut_chunks = match n_chunks.checked_add(1) {
+            Some(value) => divide_round_up(value, LUT_CHUNK_COUNT),
+            None => return OmError_t::ERROR_OUT_OF_BOUND_READ,
+        };
         lut_chunk_length = lut_size / n_lut_chunks;
     }
 
@@ -607,8 +625,8 @@ pub unsafe extern "C" fn om_decoder_next_data_read(
         return false;
     }
     let index_len = match usize::try_from(index_data_size) {
-        Ok(value) => value,
-        Err(_) => {
+        Ok(value) if value <= isize::MAX as usize => value,
+        _ => {
             if !error.is_null() {
                 *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
             }
@@ -620,8 +638,38 @@ pub unsafe extern "C" fn om_decoder_next_data_read(
     } else {
         slice::from_raw_parts(index_data.cast::<u8>(), index_len)
     };
-    let index_range = dr.indexRange.lowerBound as usize..dr.indexRange.upperBound as usize;
-    let mut next_chunk = dr.nextChunk.lowerBound as usize..dr.nextChunk.upperBound as usize;
+    let index_lower = match usize::try_from(dr.indexRange.lowerBound) {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    let index_upper = match usize::try_from(dr.indexRange.upperBound) {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    let next_lower = match usize::try_from(dr.nextChunk.lowerBound) {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    let next_upper = match usize::try_from(dr.nextChunk.upperBound) {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    let chunk_count = match usize::try_from(dec.number_of_chunks) {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    if index_lower > index_upper
+        || index_upper > chunk_count
+        || next_lower > next_upper
+        || next_upper > chunk_count
+    {
+        if !error.is_null() {
+            *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+        }
+        return false;
+    }
+    let index_range = index_lower..index_upper;
+    let mut next_chunk = next_lower..next_upper;
     match crate::api::decoder::next_data_read_state(
         &FfiDecoder(dec),
         &index_range,
@@ -659,9 +707,14 @@ pub unsafe extern "C" fn om_decoder_read_buffer_size(decoder: *const OmDecoder_t
     let dec = &*decoder;
     let mut chunk_length: u64 = 1;
     for i in 0..dec.dimensions_count as usize {
-        chunk_length = chunk_length.wrapping_mul(*dec.chunks.add(i));
+        chunk_length = match chunk_length.checked_mul(*dec.chunks.add(i)) {
+            Some(value) => value,
+            None => return 0,
+        };
     }
-    chunk_length * dec.bytes_per_element as u64
+    chunk_length
+        .checked_mul(dec.bytes_per_element as u64)
+        .unwrap_or(0)
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
@@ -677,6 +730,21 @@ pub unsafe extern "C" fn om_decoder_decode_chunks(
     if decoder.is_null() {
         return false;
     }
+    if data_size > 0 && data.is_null() {
+        if !error.is_null() {
+            *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+        }
+        return false;
+    }
+    let data_len = match usize::try_from(data_size) {
+        Ok(value) if value <= isize::MAX as usize => value,
+        _ => {
+            if !error.is_null() {
+                *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+            }
+            return false;
+        }
+    };
     let dec = &*decoder;
     let _data_type = match OmDataType_t::try_from(dec.data_type) {
         Ok(value) => value,
@@ -696,35 +764,187 @@ pub unsafe extern "C" fn om_decoder_decode_chunks(
             return false;
         }
     };
-    let data_ptr = data as *const u8;
+    let dimension_count = match usize::try_from(dec.dimensions_count) {
+        Ok(value) if value > 0 && value <= isize::MAX as usize / size_of::<u64>() => value,
+        _ => {
+            if !error.is_null() {
+                *error = OmError_t::ERROR_INVALID_DIMENSIONS;
+            }
+            return false;
+        }
+    };
+    if dec.dimensions.is_null()
+        || dec.chunks.is_null()
+        || dec.read_offset.is_null()
+        || dec.read_count.is_null()
+    {
+        if !error.is_null() {
+            *error = OmError_t::ERROR_INVALID_PARAMETER;
+        }
+        return false;
+    }
+    let lower = match usize::try_from(chunk.lowerBound) {
+        Ok(value) => value,
+        Err(_) => {
+            if !error.is_null() {
+                *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+            }
+            return false;
+        }
+    };
+    let upper = match usize::try_from(chunk.upperBound) {
+        Ok(value) => value,
+        Err(_) => {
+            if !error.is_null() {
+                *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+            }
+            return false;
+        }
+    };
+    let number_of_chunks = match usize::try_from(dec.number_of_chunks) {
+        Ok(value) => value,
+        Err(_) => {
+            if !error.is_null() {
+                *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+            }
+            return false;
+        }
+    };
+    if lower > upper || upper > number_of_chunks {
+        if !error.is_null() {
+            *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+        }
+        return false;
+    }
+    let mut output_elements = 1usize;
+    let mut scratch_elements = 1usize;
+    for index in 0..dimension_count {
+        let cube = if dec.cube_dimensions.is_null() {
+            dec.read_count.add(index).read_unaligned()
+        } else {
+            dec.cube_dimensions.add(index).read_unaligned()
+        };
+        output_elements = match usize::try_from(cube)
+            .ok()
+            .and_then(|value| output_elements.checked_mul(value))
+        {
+            Some(value) => value,
+            None => {
+                if !error.is_null() {
+                    *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+                }
+                return false;
+            }
+        };
+        scratch_elements = match usize::try_from(dec.chunks.add(index).read_unaligned())
+            .ok()
+            .and_then(|value| scratch_elements.checked_mul(value))
+        {
+            Some(value) => value,
+            None => {
+                if !error.is_null() {
+                    *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+                }
+                return false;
+            }
+        };
+    }
+    let output_len = match output_elements.checked_mul(dec.bytes_per_element as usize) {
+        Some(value) if value <= isize::MAX as usize => value,
+        _ => {
+            if !error.is_null() {
+                *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+            }
+            return false;
+        }
+    };
+    let scratch_len = match scratch_elements.checked_mul(dec.bytes_per_element_compressed as usize)
+    {
+        Some(value) if value <= isize::MAX as usize => value,
+        _ => {
+            if !error.is_null() {
+                *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+            }
+            return false;
+        }
+    };
+    if lower != upper
+        && (into.is_null()
+            || chunk_buffer.is_null()
+            || !crate::common::pointer_aligned(into.cast(), dec.bytes_per_element as usize)
+            || !crate::common::pointer_aligned(
+                chunk_buffer.cast(),
+                dec.bytes_per_element_compressed as usize,
+            )
+            || crate::common::byte_ranges_overlap(data.cast(), data_len, into.cast(), output_len)
+            || crate::common::byte_ranges_overlap(
+                data.cast(),
+                data_len,
+                chunk_buffer.cast(),
+                scratch_len,
+            )
+            || crate::common::byte_ranges_overlap(
+                into.cast(),
+                output_len,
+                chunk_buffer.cast(),
+                scratch_len,
+            ))
+    {
+        if !error.is_null() {
+            *error = OmError_t::ERROR_INVALID_PARAMETER;
+        }
+        return false;
+    }
+    let data_bytes = if data_len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(data.cast::<u8>(), data_len)
+    };
     let into_ptr = into as *mut u8;
     let buf_ptr = chunk_buffer as *mut u8;
-    let single_chunk_batch = chunk.upperBound.saturating_sub(chunk.lowerBound) == 1
-        && (0..dec.dimensions_count as usize).all(|i| *dec.read_count.add(i) <= *dec.chunks.add(i));
+    let single_chunk_batch = upper.saturating_sub(lower) == 1
+        && (0..dimension_count)
+            .all(|i| dec.read_count.add(i).read_unaligned() <= dec.chunks.add(i).read_unaligned());
 
-    let mut pos: u64 = 0;
-    for chunk_num in chunk.lowerBound..chunk.upperBound {
-        if pos >= data_size {
+    let mut pos = 0usize;
+    for chunk_num in lower..upper {
+        if pos >= data_len {
             if !error.is_null() {
                 *error = OmError_t::ERROR_DEFLATED_SIZE_MISMATCH;
             }
             return false;
         }
-        if !error.is_null() && *error != OmError_t::ERROR_OK {
+        if !error.is_null() && error.cast::<i32>().read() != OmError_t::ERROR_OK as i32 {
             return false;
         }
-        let uncompressed = crate::api::decoder::decode_chunk_state(
+        let consumed = match crate::api::decoder::decode_chunk_state(
             &FfiDecoder(dec),
-            chunk_num as usize,
-            data_ptr.add(pos as usize),
+            chunk_num,
+            &data_bytes[pos..],
             into_ptr,
             buf_ptr,
             single_chunk_batch,
-        ) as u64;
-        pos += uncompressed;
+        ) {
+            Ok(value) => value,
+            Err(native_error) => {
+                if !error.is_null() {
+                    *error = native_error.into();
+                }
+                return false;
+            }
+        };
+        pos = match pos.checked_add(consumed) {
+            Some(value) => value,
+            None => {
+                if !error.is_null() {
+                    *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+                }
+                return false;
+            }
+        };
     }
 
-    if pos != data_size {
+    if pos != data_len {
         if !error.is_null() {
             *error = OmError_t::ERROR_DEFLATED_SIZE_MISMATCH;
         }
@@ -788,5 +1008,129 @@ mod tests {
         };
         assert!(!ok);
         assert_eq!(error, OmError_t::ERROR_INVALID_COMPRESSION_TYPE);
+    }
+
+    #[test]
+    fn ffi_decoder_rejects_overflow_sized_plans_and_sizes() {
+        let dimensions = [u64::MAX, u64::MAX];
+        let chunks = [1u64, 1];
+        let read_offset = [0u64, 0];
+        let read_count = [1u64, 1];
+        let mut decoder = unsafe { core::mem::zeroed::<OmDecoder_t>() };
+        let variable = OmHeaderV1_t {
+            magic_number1: b'O',
+            magic_number2: b'M',
+            version: 2,
+            compression_type: OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16 as u8,
+            scale_factor: 1.0,
+            dim0: dimensions[0],
+            dim1: dimensions[1],
+            chunk0: chunks[0],
+            chunk1: chunks[1],
+        };
+        let error = unsafe {
+            om_decoder_init(
+                &mut decoder,
+                (&raw const variable).cast(),
+                2,
+                read_offset.as_ptr(),
+                read_count.as_ptr(),
+                core::ptr::null(),
+                core::ptr::null(),
+                0,
+                u64::MAX,
+            )
+        };
+        assert_eq!(error, OmError_t::ERROR_OUT_OF_BOUND_READ);
+
+        decoder.dimensions_count = 2;
+        decoder.chunks = dimensions.as_ptr();
+        decoder.bytes_per_element = 8;
+        assert_eq!(unsafe { om_decoder_read_buffer_size(&decoder) }, 0);
+    }
+
+    #[test]
+    fn ffi_decoder_rejects_dimension_count_beyond_metadata_layout() {
+        let variable = OmHeaderV1_t {
+            magic_number1: b'O',
+            magic_number2: b'M',
+            version: 2,
+            compression_type: OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16 as u8,
+            scale_factor: 1.0,
+            dim0: 8,
+            dim1: 8,
+            chunk0: 4,
+            chunk1: 4,
+        };
+        let values = [0u64; 3];
+        let mut decoder = unsafe { core::mem::zeroed::<OmDecoder_t>() };
+        assert_eq!(
+            unsafe {
+                om_decoder_init(
+                    &mut decoder,
+                    (&raw const variable).cast(),
+                    3,
+                    values.as_ptr(),
+                    values.as_ptr(),
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    0,
+                    0,
+                )
+            },
+            OmError_t::ERROR_INVALID_DIMENSIONS
+        );
+    }
+
+    #[test]
+    fn c_shim_rejects_overlapping_decode_buffers_with_raw_error_storage() {
+        let variable = OmHeaderV1_t {
+            magic_number1: b'O',
+            magic_number2: b'M',
+            version: 2,
+            compression_type: OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16 as u8,
+            scale_factor: 1.0,
+            dim0: 1,
+            dim1: 1,
+            chunk0: 1,
+            chunk1: 1,
+        };
+        let offsets = [0u64, 0];
+        let counts = [1u64, 1];
+        let mut decoder = unsafe { core::mem::zeroed::<OmDecoder_t>() };
+        assert_eq!(
+            unsafe {
+                om_decoder_init(
+                    &mut decoder,
+                    (&raw const variable).cast(),
+                    2,
+                    offsets.as_ptr(),
+                    counts.as_ptr(),
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    0,
+                    1024,
+                )
+            },
+            OmError_t::ERROR_OK
+        );
+        let mut data = [0u8; 4];
+        let mut scratch = [0u8; 2];
+        let mut raw_error = i32::MAX;
+        assert!(!unsafe {
+            om_decoder_decode_chunks(
+                &decoder,
+                OmRange_t {
+                    lowerBound: 0,
+                    upperBound: 1,
+                },
+                data.as_ptr().cast(),
+                data.len() as u64,
+                data.as_mut_ptr().cast(),
+                scratch.as_mut_ptr().cast(),
+                (&raw mut raw_error).cast(),
+            )
+        });
+        assert_eq!(raw_error, OmError_t::ERROR_INVALID_PARAMETER as i32);
     }
 }

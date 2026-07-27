@@ -2,12 +2,13 @@
 //!
 //! This executable deliberately uses no Criterion or C dependency.
 
+use om_file_format_core as common;
 use om_file_format_core::api::{
     array_variable_size, write_array_variable, ArrayMetadata, Compression, DataType, Decoder,
     Encoder, Variable,
 };
 use om_file_format_core::benchmark_support as support;
-use om_file_format_core::{bitpack_, common, delta2d, fp, vp4};
+use om_file_format_core::{bitpack_, delta2d, fp, vp4};
 use std::cell::Cell;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -247,6 +248,17 @@ fn bench_vertical32(config: &Config, rows: &mut Vec<ResultRow>) {
             },
         );
 
+        // Focused unpack runs skip the timed pack workload, so establish the
+        // validated input stream independently of the filter.
+        for block in 0..blocks {
+            unsafe {
+                bitpack_::bitpack128v32(
+                    input_ptr.add(block * 128),
+                    encoded_ptr.add(block * block_bytes),
+                    width,
+                );
+            }
+        }
         let unpack_name = format!("bitpack/vertical32/unpack/b{width:02}");
         measure(
             config,
@@ -304,6 +316,17 @@ fn bench_vertical16(config: &Config, rows: &mut Vec<ResultRow>) {
             },
         );
 
+        // Focused unpack runs skip the timed pack workload, so establish the
+        // validated input stream independently of the filter.
+        for block in 0..blocks {
+            unsafe {
+                bitpack_::bitpack128v16(
+                    input_ptr.add(block * 128),
+                    encoded_ptr.add(block * block_bytes),
+                    width,
+                );
+            }
+        }
         let unpack_name = format!("bitpack/vertical16/unpack/b{width:02}");
         measure(
             config,

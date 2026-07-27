@@ -44,6 +44,8 @@ pub struct Decoder {
     compression: Compression,
     bytes_per_element: usize,
     bytes_per_element_compressed: usize,
+    output_len: usize,
+    chunk_buffer_size: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -243,7 +245,7 @@ impl Decoder {
                 .checked_mul(dimension.div_ceil(chunk))
                 .ok_or(Error::SizeOverflow)?;
         }
-        requests.iter().try_fold(1usize, |total, request| {
+        let output_len = requests.iter().try_fold(1usize, |total, request| {
             total
                 .checked_mul(request.cube_dimension)
                 .ok_or(Error::SizeOverflow)
@@ -264,15 +266,43 @@ impl Decoder {
         let (lut_start, lut_chunk_length) = if variable.is_legacy() {
             (40, 0)
         } else {
-            let lut_chunks = (number_of_chunks + 1).div_ceil(LUT_CHUNK_COUNT as usize);
+            let lut_chunks = number_of_chunks
+                .checked_add(1)
+                .ok_or(Error::SizeOverflow)?
+                .div_ceil(LUT_CHUNK_COUNT as usize);
             let lut_size = usize::try_from(variable.lut_size()).map_err(|_| Error::SizeOverflow)?;
             if lut_chunks == 0 || lut_size % lut_chunks != 0 {
                 return Err(Error::OutOfBounds);
             }
+            variable
+                .lut_offset()
+                .checked_add(variable.lut_size())
+                .ok_or(Error::SizeOverflow)?;
             (variable.lut_offset(), lut_size / lut_chunks)
         };
 
-        let mut shapes = Vec::with_capacity(dimensions.len() * 2);
+        let shape_capacity = dimensions.len().checked_mul(2).ok_or(Error::SizeOverflow)?;
+        let chunk_elements = chunks.iter().try_fold(1usize, |total, &chunk| {
+            total.checked_mul(chunk).ok_or(Error::SizeOverflow)
+        })?;
+        let chunk_buffer_size = chunk_elements
+            .checked_mul(bytes_per_element)
+            .ok_or(Error::SizeOverflow)?;
+        let output_buffer_size = output_len
+            .checked_mul(bytes_per_element)
+            .ok_or(Error::SizeOverflow)?;
+        if output_buffer_size > isize::MAX as usize || chunk_buffer_size > isize::MAX as usize {
+            return Err(Error::SizeOverflow);
+        }
+        if variable.is_legacy() {
+            let lut_bytes = number_of_chunks
+                .checked_mul(size_of::<u64>())
+                .and_then(|bytes| u64::try_from(bytes).ok())
+                .ok_or(Error::SizeOverflow)?;
+            40u64.checked_add(lut_bytes).ok_or(Error::SizeOverflow)?;
+        }
+
+        let mut shapes = Vec::with_capacity(shape_capacity);
         shapes.extend_from_slice(dimensions);
         shapes.extend_from_slice(chunks);
 
@@ -291,6 +321,8 @@ impl Decoder {
             compression: variable.compression(),
             bytes_per_element,
             bytes_per_element_compressed,
+            output_len,
+            chunk_buffer_size,
         })
     }
 
@@ -308,15 +340,12 @@ impl Decoder {
 
     /// Number of output elements, including any caller-requested cube padding.
     pub fn output_len(&self) -> usize {
-        self.requests
-            .iter()
-            .map(|request| request.cube_dimension)
-            .product()
+        self.output_len
     }
 
     /// Logical byte length of the aligned decode scratch buffer.
     pub fn chunk_buffer_size(&self) -> usize {
-        self.chunks().iter().product::<usize>() * self.bytes_per_element
+        self.chunk_buffer_size
     }
 
     pub fn make_chunk_buffer(&self) -> CodecBuffer {
@@ -386,16 +415,13 @@ impl Decoder {
             let consumed = unsafe {
                 self.decode_chunk(
                     chunk_index,
-                    data.as_ptr().add(position),
+                    &data[position..],
                     output.as_mut_ptr().cast::<u8>(),
                     scratch.as_bytes_mut().as_mut_ptr(),
                     single_chunk_batch,
                 )
-            };
+            }?;
             position = position.checked_add(consumed).ok_or(Error::SizeOverflow)?;
-            if position > data.len() {
-                return Err(Error::DecompressedSizeMismatch);
-            }
         }
         if position != data.len() {
             return Err(Error::DecompressedSizeMismatch);
@@ -414,11 +440,11 @@ impl Decoder {
     unsafe fn decode_chunk(
         &self,
         chunk_index: usize,
-        data: *const u8,
+        data: &[u8],
         output: *mut u8,
         scratch: *mut u8,
         single_chunk_batch: bool,
-    ) -> usize {
+    ) -> Result<usize, Error> {
         decode_chunk_state(self, chunk_index, data, output, scratch, single_chunk_batch)
     }
 }
@@ -558,18 +584,17 @@ pub(crate) fn next_chunk_position_state<S: DecoderState + ?Sized>(
 ///
 /// # Safety
 ///
-/// `data` must address the encoded chunk batch, `output` must address the
-/// validated output cube, and `scratch` must address an aligned buffer of at
-/// least the state-reported chunk-buffer size. The three regions must not
-/// alias.
+/// `output` must address the validated output cube, and `scratch` must address
+/// an aligned buffer of at least the state-reported chunk-buffer size. The
+/// input, output, and scratch regions must not alias.
 pub(crate) unsafe fn decode_chunk_state<S: DecoderState + ?Sized>(
     decoder: &S,
     chunk_index: usize,
-    data: *const u8,
+    data: &[u8],
     output: *mut u8,
     scratch: *mut u8,
     single_chunk_batch: bool,
-) -> usize {
+) -> Result<usize, Error> {
     let mut rolling = 1usize;
     let mut rolling_chunk = 1usize;
     let mut rolling_cube = 1usize;
@@ -625,16 +650,25 @@ pub(crate) unsafe fn decode_chunk_state<S: DecoderState + ?Sized>(
     }
 
     let length_in_chunk = rolling_chunk;
+    let expected = crate::bounded::compressed_chunk_len(
+        data,
+        length_in_chunk,
+        decoder.data_type(),
+        decoder.compression(),
+    )?;
     let consumed = crate::decoder::om_decode_decompress(
         decoder.data_type().ffi(),
         decoder.compression().ffi(),
-        data,
+        data.as_ptr(),
         length_in_chunk as u64,
         scratch,
         single_chunk_batch,
     ) as usize;
+    if consumed != expected {
+        return Err(Error::DecompressedSizeMismatch);
+    }
     if no_data {
-        return consumed;
+        return Ok(consumed);
     }
     crate::decoder::om_decode_filter(
         decoder.data_type().ffi(),
@@ -700,7 +734,7 @@ pub(crate) unsafe fn decode_chunk_state<S: DecoderState + ?Sized>(
             rolling_cube *= cube_dimension;
             rolling_chunk *= length;
             if index == 0 {
-                return consumed;
+                return Ok(consumed);
             }
         }
     }
@@ -787,30 +821,36 @@ pub(crate) fn next_data_read_state<S: DecoderState + ?Sized>(
         if index_data.len() < required {
             return Err(Error::OutOfBounds);
         }
-        let load = |position: usize| {
+        let load = |position: usize| -> Result<u64, Error> {
+            let byte_offset = position.checked_mul(8).ok_or(Error::SizeOverflow)?;
             // SAFETY: the complete legacy LUT span was checked above. Entries
             // are native-endian u64 values and may be unaligned in the file.
-            unsafe {
+            Ok(unsafe {
                 index_data
                     .as_ptr()
-                    .add(position * 8)
+                    .add(byte_offset)
                     .cast::<u64>()
                     .read_unaligned()
-            }
+            })
         };
         let start_position = if starts_at_zero && chunk_index == 0 {
             0
         } else {
             let read_position = chunk_index - index_range.start - leading;
-            load(read_position)
+            load(read_position)?
         };
         let mut end_position = start_position;
         loop {
             let position = next_chunk.start + 1 - index_range.start - leading;
-            let data_end = load(position);
-            let span =
-                usize::try_from(data_end - start_position).map_err(|_| Error::SizeOverflow)?;
-            let gap = usize::try_from(data_end - end_position).map_err(|_| Error::SizeOverflow)?;
+            let data_end = load(position)?;
+            let span = data_end
+                .checked_sub(start_position)
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or(Error::OutOfBounds)?;
+            let gap = data_end
+                .checked_sub(end_position)
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or(Error::OutOfBounds)?;
             if start_position != end_position
                 && (span > decoder.io_size_max() || gap > decoder.io_size_merge())
             {
@@ -830,11 +870,19 @@ pub(crate) fn next_data_read_state<S: DecoderState + ?Sized>(
                 break;
             }
         }
-        let data_start = 40 + decoder.number_of_chunks() as u64 * 8;
+        let data_start = u64::try_from(decoder.number_of_chunks())
+            .ok()
+            .and_then(|count| count.checked_mul(8))
+            .and_then(|bytes| 40u64.checked_add(bytes))
+            .ok_or(Error::SizeOverflow)?;
         return Ok(Some(DataRead {
-            offset: start_position + data_start,
-            count: usize::try_from(end_position - start_position)
-                .map_err(|_| Error::SizeOverflow)?,
+            offset: start_position
+                .checked_add(data_start)
+                .ok_or(Error::SizeOverflow)?,
+            count: end_position
+                .checked_sub(start_position)
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or(Error::OutOfBounds)?,
             chunks: chunk_start..chunk_index + 1,
         }));
     }
@@ -842,7 +890,9 @@ pub(crate) fn next_data_read_state<S: DecoderState + ?Sized>(
     let mut lut_values = [0u64; LUT_CHUNK_COUNT as usize];
     let lut_chunk_length = decoder.lut_chunk_length();
     let mut lut_chunk = chunk_index / LUT_CHUNK_COUNT as usize;
-    let lut_offset = index_range.start / LUT_CHUNK_COUNT as usize * lut_chunk_length;
+    let lut_offset = (index_range.start / LUT_CHUNK_COUNT as usize)
+        .checked_mul(lut_chunk_length)
+        .ok_or(Error::SizeOverflow)?;
     decode_lut_chunk(
         index_data,
         &mut lut_values,
@@ -867,8 +917,14 @@ pub(crate) fn next_data_read_state<S: DecoderState + ?Sized>(
             lut_chunk = next_lut_chunk;
         }
         let data_end = lut_values[(next_chunk.start + 1) % LUT_CHUNK_COUNT as usize];
-        let span = usize::try_from(data_end - start_position).map_err(|_| Error::SizeOverflow)?;
-        let gap = usize::try_from(data_end - end_position).map_err(|_| Error::SizeOverflow)?;
+        let span = data_end
+            .checked_sub(start_position)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or(Error::OutOfBounds)?;
+        let gap = data_end
+            .checked_sub(end_position)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or(Error::OutOfBounds)?;
         if start_position != end_position
             && (span > decoder.io_size_max() || gap > decoder.io_size_merge())
         {
@@ -890,7 +946,10 @@ pub(crate) fn next_data_read_state<S: DecoderState + ?Sized>(
     }
     Ok(Some(DataRead {
         offset: start_position,
-        count: usize::try_from(end_position - start_position).map_err(|_| Error::SizeOverflow)?,
+        count: end_position
+            .checked_sub(start_position)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or(Error::OutOfBounds)?,
         chunks: chunk_start..chunk_index + 1,
     }))
 }
@@ -903,8 +962,15 @@ fn decode_lut_chunk(
     chunk_length: usize,
     number_of_chunks: usize,
 ) -> Result<(), Error> {
-    let count = ((chunk + 1) * LUT_CHUNK_COUNT as usize).min(number_of_chunks + 1)
-        - chunk * LUT_CHUNK_COUNT as usize;
+    let first = chunk
+        .checked_mul(LUT_CHUNK_COUNT as usize)
+        .ok_or(Error::SizeOverflow)?;
+    let after = chunk
+        .checked_add(1)
+        .and_then(|value| value.checked_mul(LUT_CHUNK_COUNT as usize))
+        .ok_or(Error::SizeOverflow)?
+        .min(number_of_chunks.checked_add(1).ok_or(Error::SizeOverflow)?);
+    let count = after.checked_sub(first).ok_or(Error::OutOfBounds)?;
     let absolute = chunk.checked_mul(chunk_length).ok_or(Error::SizeOverflow)?;
     let start = absolute
         .checked_sub(base_offset)
@@ -1019,6 +1085,30 @@ mod tests {
     }
 
     #[test]
+    fn native_decoder_rejects_overflow_sized_plans() {
+        let variable = variable(
+            &[usize::MAX],
+            &[usize::MAX],
+            DataType::DoubleArray,
+            Compression::PforDelta2d,
+            32,
+            0,
+        );
+        assert_eq!(
+            Decoder::new(
+                &variable,
+                &[0..usize::MAX],
+                None,
+                None,
+                usize::MAX,
+                usize::MAX,
+            )
+            .unwrap_err(),
+            Error::SizeOverflow
+        );
+    }
+
+    #[test]
     fn legacy_lut_planning_uses_each_end_offset_once() {
         let decoder = Decoder {
             shapes: vec![256, 256, 128, 128],
@@ -1048,6 +1138,8 @@ mod tests {
             compression: Compression::PforDelta2d,
             bytes_per_element: 2,
             bytes_per_element_compressed: 2,
+            output_len: 96 * 96,
+            chunk_buffer_size: 128 * 128 * 2,
         };
         let index_data = [100u64, 200, 300, 400]
             .into_iter()
@@ -1060,5 +1152,56 @@ mod tests {
         assert_eq!(read.chunks, 0..4);
         assert_eq!(read.count, 400);
         assert_eq!(next_chunk, 0..0);
+    }
+
+    #[test]
+    fn legacy_lut_planning_rejects_decreasing_and_overflowing_offsets() {
+        let decoder = Decoder {
+            shapes: vec![2, 1],
+            dimension_count: 1,
+            requests: vec![AxisRequest {
+                read_offset: 0,
+                read_count: 2,
+                cube_offset: 0,
+                cube_dimension: 2,
+            }],
+            io_size_merge: usize::MAX,
+            io_size_max: usize::MAX,
+            lut_chunk_length: 0,
+            lut_start: 40,
+            number_of_chunks: 2,
+            scale_factor: 1.0,
+            add_offset: 0.0,
+            data_type: DataType::Int16Array,
+            compression: Compression::PforDelta2d,
+            bytes_per_element: 2,
+            bytes_per_element_compressed: 2,
+            output_len: 2,
+            chunk_buffer_size: 2,
+        };
+        let index = decoder.index_reads().next().unwrap();
+
+        let decreasing = [10u64, 9]
+            .into_iter()
+            .flat_map(u64::to_ne_bytes)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            decoder
+                .data_reads(&index, &decreasing)
+                .next()
+                .unwrap()
+                .unwrap_err(),
+            Error::OutOfBounds
+        );
+
+        let overflowing = [u64::MAX - 39, u64::MAX]
+            .into_iter()
+            .flat_map(u64::to_ne_bytes)
+            .collect::<Vec<_>>();
+        let mut second_chunk = 1..2;
+        assert_eq!(
+            next_data_read_state(&decoder, &(1..2), &mut second_chunk, &overflowing).unwrap_err(),
+            Error::SizeOverflow
+        );
     }
 }

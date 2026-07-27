@@ -63,6 +63,24 @@ pub unsafe extern "C" fn om_trailer_read(
     if src.is_null() || offset.is_null() || size.is_null() {
         return false;
     }
+    if crate::common::byte_ranges_overlap(
+        offset.cast(),
+        size_of::<u64>(),
+        size.cast(),
+        size_of::<u64>(),
+    ) || crate::common::byte_ranges_overlap(
+        src.cast(),
+        crate::api::TRAILER_SIZE,
+        offset.cast(),
+        size_of::<u64>(),
+    ) || crate::common::byte_ranges_overlap(
+        src.cast(),
+        crate::api::TRAILER_SIZE,
+        size.cast(),
+        size_of::<u64>(),
+    ) {
+        return false;
+    }
     let bytes = core::slice::from_raw_parts(src.cast::<u8>(), crate::api::TRAILER_SIZE);
     match crate::api::read_trailer(bytes) {
         Ok(trailer) => {

@@ -76,6 +76,50 @@ fn vertical_layouts_cover_every_width_with_unaligned_exact_buffers() {
 }
 
 #[test]
+fn horizontal_u16_partial_blocks_read_exact_bytes_for_every_remainder() {
+    for width in 0..=16 {
+        for base in [0usize, 32, 128, 256] {
+            for remainder in 1..32 {
+                let len = base + remainder;
+                let input = corpus_u32(len, width);
+                let bytes = (len * width as usize).div_ceil(8);
+                let mut encoded = GuardedBytes::unaligned(bytes);
+                let packed_end = unsafe {
+                    bitpack_::bitpack32(input.as_ptr(), len, encoded.as_mut_ptr(), width)
+                };
+                assert_eq!(
+                    unsafe { packed_end.offset_from(encoded.as_mut_ptr()) as usize },
+                    bytes,
+                    "pack width={width} len={len}"
+                );
+
+                let mut decoded = vec![u16::MAX; len + 2];
+                let unpacked_end = unsafe {
+                    bitpack_::scalar::bitunpack16(
+                        encoded.bytes().as_ptr(),
+                        len,
+                        decoded.as_mut_ptr().add(1),
+                        width,
+                    )
+                };
+                assert_eq!(
+                    unsafe { unpacked_end.offset_from(encoded.bytes().as_ptr()) as usize },
+                    bytes,
+                    "unpack width={width} len={len}"
+                );
+                assert_eq!(
+                    &decoded[1..len + 1],
+                    input.iter().map(|&value| value as u16).collect::<Vec<_>>(),
+                    "width={width} len={len}"
+                );
+                assert_eq!((decoded[0], decoded[len + 1]), (u16::MAX, u16::MAX));
+                encoded.assert_guards();
+            }
+        }
+    }
+}
+
+#[test]
 fn canonical_bitpack_fixtures_are_exact() {
     let (cursor, expected) = fixture("horizontal_b5_n8");
     let input = [0u32, 1, 2, 3, 4, 5, 6, 7];

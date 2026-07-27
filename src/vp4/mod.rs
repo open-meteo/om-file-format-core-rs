@@ -1,3 +1,15 @@
+//! TurboPFor (PForDelta) encode/decode kernels.
+//!
+//! # Unsafe kernel contract
+//!
+//! Raw functions in this doc-hidden conformance module require initialized,
+//! non-overlapping input and output allocations covering the declared element
+//! count and the codec's documented worst-case encoded size. Element pointers
+//! must be naturally aligned; encoded byte streams may be unaligned. Decode input
+//! must first pass the bounded structural parser used by the safe API. Returned
+//! pointers and lengths advance by meaningful wire bytes. Runtime-dispatched
+//! wrappers establish any CPU feature required by a selected architecture kernel.
+//!
 // TurboPFor (PForDelta) encode/decode — scalar implementation
 // Faithfully translates vp4c.c / vp4d.c (HYBRID=1 path, scalar CSIZE=128)
 // using macro_rules! to generate 8/16/32/64-bit variants.
@@ -8,8 +20,6 @@
 use crate::conf::*;
 use std::ptr;
 
-#[cfg(feature = "portable-simd")]
-pub mod delta_simd;
 mod delta_x86;
 
 /// A 32-byte-aligned, uninitialised stack buffer. No zero-fill cost.
@@ -375,6 +385,18 @@ unsafe fn load64(p: *const u8) -> u64 {
     ptr::read_unaligned(p as *const u64)
 }
 
+#[inline(always)]
+unsafe fn load64_bounded(p: *const u8, available: usize) -> u64 {
+    if available >= 8 {
+        return load64(p);
+    }
+    let mut value = 0u64;
+    for offset in 0..available {
+        value |= u64::from(*p.add(offset)) << (offset * 8);
+    }
+    value
+}
+
 /// Store 8 bytes little-endian (unaligned).
 #[inline(always)]
 unsafe fn store64(p: *mut u8, v: u64) {
@@ -584,11 +606,12 @@ macro_rules! def_bitunpack {
                 return inp as *mut u8;
             }
             let mask = bzhi64(u64::MAX, b);
+            let total_bytes = ((n * b + 7) / 8) as usize;
             // bw = current 64-bit window of packed bits.
             // br = number of bits already consumed from bw (0..63).
-            let mut bw = load64(inp);
+            let mut loaded = total_bytes.min(8);
+            let mut bw = load64_bounded(inp, total_bytes);
             let mut br: u32 = 0;
-            let mut ip = inp.add(8);
             for i in 0..n as usize {
                 let val: u64 = if br + b <= 64 {
                     // Value fits entirely within current word.
@@ -598,8 +621,8 @@ macro_rules! def_bitunpack {
                     // load next word, take high bits from new word.
                     let low_bits = 64 - br;
                     let lo = (bw >> br) & bzhi64(u64::MAX, low_bits);
-                    bw = load64(ip);
-                    ip = ip.add(8);
+                    bw = load64_bounded(inp.add(loaded), total_bytes - loaded);
+                    loaded += (total_bytes - loaded).min(8);
                     let hi = bw & bzhi64(u64::MAX, b - low_bits);
                     lo | (hi << low_bits)
                 };
@@ -610,9 +633,11 @@ macro_rules! def_bitunpack {
                         // Already loaded next word above; adjust br.
                         br -= 64;
                     } else {
-                        // br == 64: load next word for next iteration.
-                        bw = load64(ip);
-                        ip = ip.add(8);
+                        // br == 64: load only when another value remains.
+                        if i + 1 < n as usize {
+                            bw = load64_bounded(inp.add(loaded), total_bytes - loaded);
+                            loaded += (total_bytes - loaded).min(8);
+                        }
                         br = 0;
                     }
                 }
@@ -687,17 +712,18 @@ unsafe fn bitunpack64(inp: *const u8, n: u32, out: *mut u64, b: u32) -> *mut u8 
         }
     }
     let mask = bzhi64(u64::MAX, b);
-    let mut bw = load64(inp);
+    let total_bytes = ((n * b + 7) / 8) as usize;
+    let mut loaded = total_bytes.min(8);
+    let mut bw = load64_bounded(inp, total_bytes);
     let mut br: u32 = 0;
-    let mut ip = inp.add(8);
     for i in 0..n as usize {
         let val: u64 = if br + b <= 64 {
             (bw >> br) & mask
         } else {
             let low_bits = 64 - br;
             let lo = (bw >> br) & bzhi64(u64::MAX, low_bits);
-            bw = load64(ip);
-            ip = ip.add(8);
+            bw = load64_bounded(inp.add(loaded), total_bytes - loaded);
+            loaded += (total_bytes - loaded).min(8);
             let hi = bw & bzhi64(u64::MAX, b - low_bits);
             lo | (hi << low_bits)
         };
@@ -707,8 +733,10 @@ unsafe fn bitunpack64(inp: *const u8, n: u32, out: *mut u64, b: u32) -> *mut u8 
             if br > 64 {
                 br -= 64;
             } else {
-                bw = load64(ip);
-                ip = ip.add(8);
+                if i + 1 < n as usize {
+                    bw = load64_bounded(inp.add(loaded), total_bytes - loaded);
+                    loaded += (total_bytes - loaded).min(8);
+                }
                 br = 0;
             }
         }
@@ -1019,32 +1047,6 @@ unsafe fn vbxget64(ip: &mut *const u8, x: &mut u64) {
 macro_rules! def_bitdienc {
     ($name:ident, $T:ty, $delta:expr) => {
         unsafe fn $name(inp: *const $T, n: u32, out: *mut $T, start: $T) {
-            #[cfg(feature = "portable-simd")]
-            {
-                let nu = n as usize;
-                if nu >= 4 && core::mem::size_of::<$T>() == 4 {
-                    let s = core::slice::from_raw_parts(inp as *const u32, nu);
-                    let d = core::slice::from_raw_parts_mut(out as *mut u32, nu);
-                    if $delta == 0 {
-                        crate::vp4::delta_simd::delta_encode32(s, d, start as u32);
-                        return;
-                    } else if $delta == 1 {
-                        crate::vp4::delta_simd::delta1_encode32(s, d, start as u32);
-                        return;
-                    }
-                }
-                if nu >= 8 && core::mem::size_of::<$T>() == 2 {
-                    let s = core::slice::from_raw_parts(inp as *const u16, nu);
-                    let d = core::slice::from_raw_parts_mut(out as *mut u16, nu);
-                    if $delta == 0 {
-                        crate::vp4::delta_simd::delta_encode16(s, d, start as u16);
-                        return;
-                    } else if $delta == 1 {
-                        crate::vp4::delta_simd::delta1_encode16(s, d, start as u16);
-                        return;
-                    }
-                }
-            }
             let mut prev = start;
             for i in 0..n as usize {
                 let v = *inp.add(i);
@@ -1067,22 +1069,6 @@ def_bitdienc!(bitd1enc64, u64, 1u64);
 macro_rules! def_bitzenc {
     ($name:ident, $T:ty, $S:ty, $zigzag:path) => {
         unsafe fn $name(inp: *const $T, n: u32, out: *mut $T, start: $T) {
-            #[cfg(feature = "portable-simd")]
-            {
-                let nu = n as usize;
-                if nu >= 4 && core::mem::size_of::<$T>() == 4 {
-                    let s = core::slice::from_raw_parts(inp as *const u32, nu);
-                    let d = core::slice::from_raw_parts_mut(out as *mut u32, nu);
-                    crate::vp4::delta_simd::zigzag_encode32(s, d, start as u32);
-                    return;
-                }
-                if nu >= 8 && core::mem::size_of::<$T>() == 2 {
-                    let s = core::slice::from_raw_parts(inp as *const u16, nu);
-                    let d = core::slice::from_raw_parts_mut(out as *mut u16, nu);
-                    crate::vp4::delta_simd::zigzag_encode16(s, d, start as u16);
-                    return;
-                }
-            }
             let mut prev = start;
             for i in 0..n as usize {
                 let v = *inp.add(i);
@@ -1102,30 +1088,6 @@ def_bitzenc!(bitzenc64, u64, i64, crate::bitutil::zigzagenc64);
 macro_rules! def_bitdec {
     ($name:ident, $T:ty, $delta:expr) => {
         unsafe fn $name(out: *mut $T, n: u32, start: $T) {
-            #[cfg(feature = "portable-simd")]
-            {
-                let nu = n as usize;
-                if nu >= 4 && core::mem::size_of::<$T>() == 4 {
-                    let d = core::slice::from_raw_parts_mut(out as *mut u32, nu);
-                    if $delta == 0 {
-                        crate::vp4::delta_simd::delta_decode32(d, start as u32);
-                        return;
-                    } else if $delta == 1 {
-                        crate::vp4::delta_simd::delta1_decode32(d, start as u32);
-                        return;
-                    }
-                }
-                if nu >= 8 && core::mem::size_of::<$T>() == 2 {
-                    let d = core::slice::from_raw_parts_mut(out as *mut u16, nu);
-                    if $delta == 0 {
-                        crate::vp4::delta_simd::delta_decode16(d, start as u16);
-                        return;
-                    } else if $delta == 1 {
-                        crate::vp4::delta_simd::delta1_decode16(d, start as u16);
-                        return;
-                    }
-                }
-            }
             let mut prev = start;
             for i in 0..n as usize {
                 let v = (*out.add(i)).wrapping_add(prev).wrapping_add($delta);
@@ -1176,76 +1138,39 @@ unsafe fn bitddec64_const<const DELTA: u64>(out: *mut u64, n: u32, mut previous:
 }
 
 macro_rules! def_bitdec_native {
-    ($name:ident, $T:ty, $delta:expr, $native:path, $portable:path) => {
+    ($name:ident, $T:ty, $delta:expr, $native:path) => {
         #[inline(always)]
         unsafe fn $name(out: *mut $T, n: u32, start: $T) {
             if $native(out, n as usize, start) {
                 return;
             }
-            #[cfg(feature = "portable-simd")]
-            {
-                let data = core::slice::from_raw_parts_mut(out, n as usize);
-                $portable(data, start);
-                return;
-            }
-            #[cfg(not(feature = "portable-simd"))]
-            {
-                let mut previous = start;
-                for index in 0..n as usize {
-                    previous = previous.wrapping_add(*out.add(index)).wrapping_add($delta);
-                    *out.add(index) = previous;
-                }
+            let mut previous = start;
+            for index in 0..n as usize {
+                previous = previous.wrapping_add(*out.add(index)).wrapping_add($delta);
+                *out.add(index) = previous;
             }
         }
     };
 }
 
-def_bitdec_native!(
-    bitddec16,
-    u16,
-    0u16,
-    crate::vp4::delta_x86::delta_decode16,
-    crate::vp4::delta_simd::delta_decode16
-);
-def_bitdec_native!(
-    bitddec32,
-    u32,
-    0u32,
-    crate::vp4::delta_x86::delta_decode32,
-    crate::vp4::delta_simd::delta_decode32
-);
+def_bitdec_native!(bitddec16, u16, 0u16, crate::vp4::delta_x86::delta_decode16);
+def_bitdec_native!(bitddec32, u32, 0u32, crate::vp4::delta_x86::delta_decode32);
 def_bitdec_native!(
     bitd1dec16,
     u16,
     1u16,
-    crate::vp4::delta_x86::delta1_decode16,
-    crate::vp4::delta_simd::delta1_decode16
+    crate::vp4::delta_x86::delta1_decode16
 );
 def_bitdec_native!(
     bitd1dec32,
     u32,
     1u32,
-    crate::vp4::delta_x86::delta1_decode32,
-    crate::vp4::delta_simd::delta1_decode32
+    crate::vp4::delta_x86::delta1_decode32
 );
 
 macro_rules! def_bitzdec {
     ($name:ident, $T:ty, $S:ty, $zigzagdec:path) => {
         unsafe fn $name(out: *mut $T, n: u32, start: $T) {
-            #[cfg(feature = "portable-simd")]
-            {
-                let nu = n as usize;
-                if nu >= 4 && core::mem::size_of::<$T>() == 4 {
-                    let d = core::slice::from_raw_parts_mut(out as *mut u32, nu);
-                    crate::vp4::delta_simd::zigzag_decode32(d, start as u32);
-                    return;
-                }
-                if nu >= 8 && core::mem::size_of::<$T>() == 2 {
-                    let d = core::slice::from_raw_parts_mut(out as *mut u16, nu);
-                    crate::vp4::delta_simd::zigzag_decode16(d, start as u16);
-                    return;
-                }
-            }
             let mut prev = start;
             for i in 0..n as usize {
                 let encoded = *out.add(i);
@@ -1262,26 +1187,17 @@ def_bitzdec!(bitzdec8, u8, i8, crate::bitutil::zigzagdec8);
 def_bitzdec!(bitzdec64, u64, i64, crate::bitutil::zigzagdec64);
 
 macro_rules! def_bitzdec_native {
-    ($name:ident, $T:ty, $S:ty, $native:path, $portable:path, $zigzagdec:path) => {
+    ($name:ident, $T:ty, $S:ty, $native:path, $zigzagdec:path) => {
         #[inline(always)]
         unsafe fn $name(out: *mut $T, n: u32, start: $T) {
             if $native(out, n as usize, start) {
                 return;
             }
-            #[cfg(feature = "portable-simd")]
-            {
-                let data = core::slice::from_raw_parts_mut(out, n as usize);
-                $portable(data, start);
-                return;
-            }
-            #[cfg(not(feature = "portable-simd"))]
-            {
-                let mut previous = start;
-                for index in 0..n as usize {
-                    let delta = $zigzagdec(*out.add(index)) as $T;
-                    previous = previous.wrapping_add(delta);
-                    *out.add(index) = previous;
-                }
+            let mut previous = start;
+            for index in 0..n as usize {
+                let delta = $zigzagdec(*out.add(index)) as $T;
+                previous = previous.wrapping_add(delta);
+                *out.add(index) = previous;
             }
         }
     };
@@ -1292,7 +1208,6 @@ def_bitzdec_native!(
     u16,
     i16,
     crate::vp4::delta_x86::zigzag_decode16,
-    crate::vp4::delta_simd::zigzag_decode16,
     crate::bitutil::zigzagdec16
 );
 def_bitzdec_native!(
@@ -1300,7 +1215,6 @@ def_bitzdec_native!(
     u32,
     i32,
     crate::vp4::delta_x86::zigzag_decode32,
-    crate::vp4::delta_simd::zigzag_decode32,
     crate::bitutil::zigzagdec32
 );
 
@@ -1745,7 +1659,9 @@ macro_rules! def_p4dec {
                         } else {
                             n as usize - i * 64
                         };
-                        let raw = load64(inp.add(i * 8));
+                        let bitmap_len = pad8(n) as usize;
+                        let offset = i * 8;
+                        let raw = load64_bounded(inp.add(offset), (bitmap_len - offset).min(8));
                         bb[i] = if bits_this < 64 {
                             raw & ((1u64 << bits_this) - 1)
                         } else {
@@ -1867,7 +1783,9 @@ unsafe fn _p4dec128v32(inp: *const u8, n: u32, out: *mut u32, b: u32, bx: u32) -
             } else {
                 n as usize - i * 64
             };
-            let raw = load64(inp.add(i * 8));
+            let bitmap_len = pad8(n) as usize;
+            let offset = i * 8;
+            let raw = load64_bounded(inp.add(offset), (bitmap_len - offset).min(8));
             bb[i] = if bits_this < 64 {
                 raw & ((1u64 << bits_this) - 1)
             } else {

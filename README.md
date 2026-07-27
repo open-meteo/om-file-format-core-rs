@@ -53,4 +53,26 @@ New Rust code should use `om_file_format_core::api`. The C-style crate-root alia
 and `c_api` module are compatibility surfaces, not the native Rust API. Existing
 symbols and layouts are kept stable for ABI compatibility.
 
+### C facade safety contract
+
+The C facade validates integer discriminants, representable sizes, null pointers,
+range order, and buffer overlap whenever its signatures carry enough information.
+The historical pointer-only ABI cannot validate whether a non-null address actually
+points to an accessible allocation. Callers must therefore:
+
+- pass a complete record previously accepted by `om_variable_validate` to every
+  length-free variable getter, and keep that record alive while returned views are
+  used;
+- pass arrays with at least the declared number of elements to encoder/decoder
+  initialization and variable-writing functions;
+- use only encoder/decoder and iterator states produced by successful matching
+  initialization calls;
+- provide output and scratch allocations at least as large as the corresponding
+  size query, with natural element alignment;
+- keep input, output, and scratch regions disjoint unless a function explicitly
+  documents in-place operation.
+
+Zero-length inputs may use null data pointers only where the function has an
+explicit length argument. Returned pointers borrow caller-owned storage.
+
 The project is licensed under GPL-2.0-only.

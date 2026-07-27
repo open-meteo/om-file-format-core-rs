@@ -72,6 +72,21 @@ pub struct Variable {
     lut_offset: u64,
 }
 
+struct ParsedVariable {
+    layout: Layout,
+    data_type: DataType,
+    compression: Compression,
+    name: Range<usize>,
+    scalar: Option<Range<usize>>,
+    children: Range<usize>,
+    dimensions: Vec<usize>,
+    chunks: Vec<usize>,
+    scale_factor: f32,
+    add_offset: f32,
+    lut_size: u64,
+    lut_offset: u64,
+}
+
 #[inline]
 fn checked_end(start: usize, length: usize, total: usize) -> Result<usize, Error> {
     let end = start.checked_add(length).ok_or(Error::SizeOverflow)?;
@@ -339,162 +354,21 @@ pub fn write_array_variable(output: &mut [u8], metadata: ArrayMetadata<'_>) -> R
 impl Variable {
     /// Parses and owns one complete variable metadata record.
     pub fn parse(bytes: Vec<u8>) -> Result<Self, Error> {
-        if bytes.len() < 3 {
-            return Err(Error::NotAnOmFile);
-        }
-        let layout = if bytes[0..2] == *b"OM" && matches!(bytes[2], 1 | 2) {
-            Layout::Legacy
-        } else {
-            let data_type = DataType::try_from(bytes[0])?;
-            if data_type.is_array() {
-                Layout::Array
-            } else {
-                Layout::Scalar
-            }
-        };
-
-        match layout {
-            Layout::Legacy => Self::parse_legacy(bytes),
-            Layout::Array => Self::parse_array(bytes),
-            Layout::Scalar => Self::parse_scalar(bytes),
-        }
-    }
-
-    fn parse_legacy(bytes: Vec<u8>) -> Result<Self, Error> {
-        if bytes.len() < HEADER_READ_SIZE {
-            return Err(Error::OutOfBounds);
-        }
-        let version = bytes[2];
-        let compression = if version == 1 {
-            Compression::PforDelta2dInt16
-        } else {
-            Compression::try_from(bytes[3])?
-        };
-        let dimensions = vec![
-            usize::try_from(u64_at(&bytes, 8)?).map_err(|_| Error::SizeOverflow)?,
-            usize::try_from(u64_at(&bytes, 16)?).map_err(|_| Error::SizeOverflow)?,
-        ];
-        let chunks = vec![
-            usize::try_from(u64_at(&bytes, 24)?).map_err(|_| Error::SizeOverflow)?,
-            usize::try_from(u64_at(&bytes, 32)?).map_err(|_| Error::SizeOverflow)?,
-        ];
-        let scale_factor = f32_at(&bytes, 4)?;
-        validate_shape(&dimensions, &chunks)?;
+        let parsed = parse_variable_bytes(&bytes)?;
         Ok(Self {
             bytes,
-            layout: Layout::Legacy,
-            data_type: DataType::FloatArray,
-            compression,
-            name: 0..0,
-            scalar: None,
-            children: 0..0,
-            dimensions,
-            chunks,
-            scale_factor,
-            add_offset: 0.0,
-            lut_size: 0,
-            lut_offset: HEADER_READ_SIZE as u64,
-        })
-    }
-
-    fn parse_array(bytes: Vec<u8>) -> Result<Self, Error> {
-        if bytes.len() < ARRAY_VARIABLE_SIZE {
-            return Err(Error::OutOfBounds);
-        }
-        let data_type = DataType::try_from(bytes[0])?;
-        if !data_type.is_array() {
-            return Err(Error::InvalidDataType);
-        }
-        let compression = Compression::try_from(bytes[1])?;
-        let name_len = u16_at(&bytes, 2)? as usize;
-        let child_count = u32_at(&bytes, 4)? as usize;
-        let dimension_count =
-            usize::try_from(u64_at(&bytes, 24)?).map_err(|_| Error::SizeOverflow)?;
-        if dimension_count == 0 {
-            return Err(Error::InvalidDimensions);
-        }
-        let expected = array_variable_size(name_len, child_count, dimension_count)?;
-        if expected > bytes.len() {
-            return Err(Error::OutOfBounds);
-        }
-        let children = ARRAY_VARIABLE_SIZE..ARRAY_VARIABLE_SIZE + child_count * 16;
-        let dimensions_start = children.end;
-        let chunks_start = dimensions_start + dimension_count * 8;
-        let name_start = chunks_start + dimension_count * 8;
-        let mut dimensions = Vec::with_capacity(dimension_count);
-        let mut chunks = Vec::with_capacity(dimension_count);
-        for index in 0..dimension_count {
-            dimensions.push(
-                usize::try_from(u64_at(&bytes, dimensions_start + index * 8)?)
-                    .map_err(|_| Error::SizeOverflow)?,
-            );
-            chunks.push(
-                usize::try_from(u64_at(&bytes, chunks_start + index * 8)?)
-                    .map_err(|_| Error::SizeOverflow)?,
-            );
-        }
-        validate_shape(&dimensions, &chunks)?;
-        Ok(Self {
-            layout: Layout::Array,
-            data_type,
-            compression,
-            name: name_start..name_start + name_len,
-            scalar: None,
-            children,
-            dimensions,
-            chunks,
-            scale_factor: f32_at(&bytes, 32)?,
-            add_offset: f32_at(&bytes, 36)?,
-            lut_size: u64_at(&bytes, 8)?,
-            lut_offset: u64_at(&bytes, 16)?,
-            bytes,
-        })
-    }
-
-    fn parse_scalar(bytes: Vec<u8>) -> Result<Self, Error> {
-        if bytes.len() < VARIABLE_SIZE {
-            return Err(Error::OutOfBounds);
-        }
-        let data_type = DataType::try_from(bytes[0])?;
-        if data_type.is_array() {
-            return Err(Error::InvalidDataType);
-        }
-        let name_len = u16_at(&bytes, 2)? as usize;
-        let child_count = u32_at(&bytes, 4)? as usize;
-        let children = VARIABLE_SIZE..VARIABLE_SIZE + child_count * 16;
-        if children.end > bytes.len() {
-            return Err(Error::OutOfBounds);
-        }
-        let value_start = children.end;
-        let (scalar, value_size) = if data_type == DataType::String {
-            let string_size =
-                usize::try_from(u64_at(&bytes, value_start)?).map_err(|_| Error::SizeOverflow)?;
-            let start = value_start + 8;
-            let end = checked_end(start, string_size, bytes.len())?;
-            (Some(start..end), 8 + string_size)
-        } else {
-            let size = scalar_value_size(data_type, 0)?;
-            let end = checked_end(value_start, size, bytes.len())?;
-            (Some(value_start..end), size)
-        };
-        let name_start = value_start
-            .checked_add(value_size)
-            .ok_or(Error::SizeOverflow)?;
-        let name_end = checked_end(name_start, name_len, bytes.len())?;
-        Ok(Self {
-            bytes,
-            layout: Layout::Scalar,
-            data_type,
-            compression: Compression::None,
-            name: name_start..name_end,
-            scalar,
-            children,
-            dimensions: Vec::new(),
-            chunks: Vec::new(),
-            scale_factor: 1.0,
-            add_offset: 0.0,
-            lut_size: 0,
-            lut_offset: 0,
+            layout: parsed.layout,
+            data_type: parsed.data_type,
+            compression: parsed.compression,
+            name: parsed.name,
+            scalar: parsed.scalar,
+            children: parsed.children,
+            dimensions: parsed.dimensions,
+            chunks: parsed.chunks,
+            scale_factor: parsed.scale_factor,
+            add_offset: parsed.add_offset,
+            lut_size: parsed.lut_size,
+            lut_offset: parsed.lut_offset,
         })
     }
 
@@ -558,6 +432,199 @@ impl Variable {
     }
 }
 
+pub(crate) fn validate_variable_bytes(bytes: &[u8]) -> Result<(), Error> {
+    parse_variable_bytes(bytes).map(drop)
+}
+
+fn parse_variable_bytes(bytes: &[u8]) -> Result<ParsedVariable, Error> {
+    if bytes.len() < 3 {
+        return Err(Error::NotAnOmFile);
+    }
+    if bytes[0..2] == *b"OM" && matches!(bytes[2], 1 | 2) {
+        parse_legacy(bytes)
+    } else {
+        let data_type = DataType::try_from(bytes[0])?;
+        if data_type.is_array() {
+            parse_array(bytes)
+        } else {
+            parse_scalar(bytes)
+        }
+    }
+}
+
+fn parse_legacy(bytes: &[u8]) -> Result<ParsedVariable, Error> {
+    if bytes.len() < HEADER_READ_SIZE {
+        return Err(Error::OutOfBounds);
+    }
+    let version = bytes[2];
+    let compression = if version == 1 {
+        Compression::PforDelta2dInt16
+    } else {
+        Compression::try_from(bytes[3])?
+    };
+    let dimensions = vec![
+        usize::try_from(u64_at(bytes, 8)?).map_err(|_| Error::SizeOverflow)?,
+        usize::try_from(u64_at(bytes, 16)?).map_err(|_| Error::SizeOverflow)?,
+    ];
+    let chunks = vec![
+        usize::try_from(u64_at(bytes, 24)?).map_err(|_| Error::SizeOverflow)?,
+        usize::try_from(u64_at(bytes, 32)?).map_err(|_| Error::SizeOverflow)?,
+    ];
+    validate_shape(&dimensions, &chunks)?;
+    Ok(ParsedVariable {
+        layout: Layout::Legacy,
+        data_type: DataType::FloatArray,
+        compression,
+        name: 0..0,
+        scalar: None,
+        children: 0..0,
+        dimensions,
+        chunks,
+        scale_factor: f32_at(bytes, 4)?,
+        add_offset: 0.0,
+        lut_size: 0,
+        lut_offset: HEADER_READ_SIZE as u64,
+    })
+}
+
+fn parse_array(bytes: &[u8]) -> Result<ParsedVariable, Error> {
+    if bytes.len() < ARRAY_VARIABLE_SIZE {
+        return Err(Error::OutOfBounds);
+    }
+    let data_type = DataType::try_from(bytes[0])?;
+    if !data_type.is_array() {
+        return Err(Error::InvalidDataType);
+    }
+    let compression = Compression::try_from(bytes[1])?;
+    let name_len = u16_at(bytes, 2)? as usize;
+    let child_count = u32_at(bytes, 4)? as usize;
+    let dimension_count = usize::try_from(u64_at(bytes, 24)?).map_err(|_| Error::SizeOverflow)?;
+    if dimension_count == 0 {
+        return Err(Error::InvalidDimensions);
+    }
+    let expected = array_variable_size(name_len, child_count, dimension_count)?;
+    if expected > bytes.len() {
+        return Err(Error::OutOfBounds);
+    }
+    let children_end = checked_end(
+        ARRAY_VARIABLE_SIZE,
+        child_count.checked_mul(16).ok_or(Error::SizeOverflow)?,
+        bytes.len(),
+    )?;
+    let children = ARRAY_VARIABLE_SIZE..children_end;
+    validate_children(bytes, &children)?;
+    let dimensions_start = children.end;
+    let chunks_start = checked_end(
+        dimensions_start,
+        dimension_count.checked_mul(8).ok_or(Error::SizeOverflow)?,
+        bytes.len(),
+    )?;
+    let name_start = checked_end(
+        chunks_start,
+        dimension_count.checked_mul(8).ok_or(Error::SizeOverflow)?,
+        bytes.len(),
+    )?;
+    let name_end = checked_end(name_start, name_len, bytes.len())?;
+    let mut dimensions = Vec::with_capacity(dimension_count);
+    let mut chunks = Vec::with_capacity(dimension_count);
+    for index in 0..dimension_count {
+        let byte_offset = index.checked_mul(8).ok_or(Error::SizeOverflow)?;
+        dimensions.push(
+            usize::try_from(u64_at(bytes, dimensions_start + byte_offset)?)
+                .map_err(|_| Error::SizeOverflow)?,
+        );
+        chunks.push(
+            usize::try_from(u64_at(bytes, chunks_start + byte_offset)?)
+                .map_err(|_| Error::SizeOverflow)?,
+        );
+    }
+    validate_shape(&dimensions, &chunks)?;
+    let lut_size = u64_at(bytes, 8)?;
+    let lut_offset = u64_at(bytes, 16)?;
+    lut_offset
+        .checked_add(lut_size)
+        .ok_or(Error::SizeOverflow)?;
+    Ok(ParsedVariable {
+        layout: Layout::Array,
+        data_type,
+        compression,
+        name: name_start..name_end,
+        scalar: None,
+        children,
+        dimensions,
+        chunks,
+        scale_factor: f32_at(bytes, 32)?,
+        add_offset: f32_at(bytes, 36)?,
+        lut_size,
+        lut_offset,
+    })
+}
+
+fn parse_scalar(bytes: &[u8]) -> Result<ParsedVariable, Error> {
+    if bytes.len() < VARIABLE_SIZE {
+        return Err(Error::OutOfBounds);
+    }
+    let data_type = DataType::try_from(bytes[0])?;
+    if data_type.is_array() {
+        return Err(Error::InvalidDataType);
+    }
+    if bytes[1] != Compression::None as u8 {
+        return Err(Error::InvalidCompressionType);
+    }
+    let name_len = u16_at(bytes, 2)? as usize;
+    let child_count = u32_at(bytes, 4)? as usize;
+    let children_end = checked_end(
+        VARIABLE_SIZE,
+        child_count.checked_mul(16).ok_or(Error::SizeOverflow)?,
+        bytes.len(),
+    )?;
+    let children = VARIABLE_SIZE..children_end;
+    validate_children(bytes, &children)?;
+    let value_start = children.end;
+    let (scalar, value_size) = if data_type == DataType::String {
+        let string_size =
+            usize::try_from(u64_at(bytes, value_start)?).map_err(|_| Error::SizeOverflow)?;
+        let start = checked_end(value_start, 8, bytes.len())?;
+        let end = checked_end(start, string_size, bytes.len())?;
+        (
+            Some(start..end),
+            8usize.checked_add(string_size).ok_or(Error::SizeOverflow)?,
+        )
+    } else {
+        let size = scalar_value_size(data_type, 0)?;
+        let end = checked_end(value_start, size, bytes.len())?;
+        (Some(value_start..end), size)
+    };
+    let name_start = value_start
+        .checked_add(value_size)
+        .ok_or(Error::SizeOverflow)?;
+    let name_end = checked_end(name_start, name_len, bytes.len())?;
+    Ok(ParsedVariable {
+        layout: Layout::Scalar,
+        data_type,
+        compression: Compression::None,
+        name: name_start..name_end,
+        scalar,
+        children,
+        dimensions: Vec::new(),
+        chunks: Vec::new(),
+        scale_factor: 1.0,
+        add_offset: 0.0,
+        lut_size: 0,
+        lut_offset: 0,
+    })
+}
+
+fn validate_children(bytes: &[u8], children: &Range<usize>) -> Result<(), Error> {
+    let count = children.len() / 16;
+    for index in 0..count {
+        let size = u64_at(bytes, children.start + index * 8)?;
+        let offset = u64_at(bytes, children.start + count * 8 + index * 8)?;
+        offset.checked_add(size).ok_or(Error::SizeOverflow)?;
+    }
+    Ok(())
+}
+
 fn validate_shape(dimensions: &[usize], chunks: &[usize]) -> Result<(), Error> {
     if dimensions.is_empty() || dimensions.contains(&0) {
         return Err(Error::InvalidDimensions);
@@ -576,6 +643,61 @@ fn validate_shape(dimensions: &[usize], chunks: &[usize]) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn legacy_record() -> Vec<u8> {
+        let mut bytes = vec![0; HEADER_READ_SIZE];
+        bytes[0..3].copy_from_slice(b"OM\x02");
+        bytes[3] = Compression::PforDelta2dInt16 as u8;
+        bytes[4..8].copy_from_slice(&1.0f32.to_bits().to_ne_bytes());
+        put_u64(&mut bytes, 8, 8);
+        put_u64(&mut bytes, 16, 9);
+        put_u64(&mut bytes, 24, 4);
+        put_u64(&mut bytes, 32, 3);
+        bytes
+    }
+
+    fn scalar_record() -> Vec<u8> {
+        let children = [Child { offset: 9, size: 7 }];
+        let size = scalar_variable_size(4, 1, DataType::String, 5).unwrap();
+        let mut bytes = vec![0; size];
+        write_scalar_variable(&mut bytes, b"name", &children, DataType::String, b"value").unwrap();
+        bytes
+    }
+
+    fn array_record() -> Vec<u8> {
+        let dimensions = [10, 20];
+        let chunks = [5, 4];
+        let children = [Child {
+            offset: 100,
+            size: 20,
+        }];
+        let metadata = ArrayMetadata {
+            name: b"data",
+            children: &children,
+            data_type: DataType::FloatArray,
+            compression: Compression::PforDelta2dInt16,
+            scale_factor: 10.0,
+            add_offset: 2.0,
+            dimensions: &dimensions,
+            chunks: &chunks,
+            lut_size: 30,
+            lut_offset: 40,
+        };
+        let mut bytes = vec![0; array_variable_size(4, 1, 2).unwrap()];
+        write_array_variable(&mut bytes, metadata).unwrap();
+        bytes
+    }
+
+    fn assert_every_truncation_rejected(bytes: &[u8]) {
+        for length in 0..bytes.len() {
+            assert!(
+                validate_variable_bytes(&bytes[..length]).is_err(),
+                "accepted truncated metadata length {length}/{}",
+                bytes.len()
+            );
+        }
+        validate_variable_bytes(bytes).unwrap();
+    }
 
     #[test]
     fn exact_header_and_trailer_contracts() {
@@ -631,5 +753,65 @@ mod tests {
         assert_eq!(variable.chunks(), chunks);
         assert_eq!(variable.name(), b"data");
         assert_eq!(variable.scale_factor(), 10.0);
+    }
+
+    #[test]
+    fn every_metadata_layout_rejects_every_truncated_prefix() {
+        assert_every_truncation_rejected(&legacy_record());
+        assert_every_truncation_rejected(&scalar_record());
+        assert_every_truncation_rejected(&array_record());
+    }
+
+    #[test]
+    fn malformed_metadata_counts_offsets_shapes_and_payloads_are_rejected() {
+        let mut array = array_record();
+        put_u32(&mut array, 4, u32::MAX);
+        assert!(validate_variable_bytes(&array).is_err());
+
+        let mut array = array_record();
+        put_u64(&mut array, 24, u64::MAX);
+        assert!(validate_variable_bytes(&array).is_err());
+
+        let mut array = array_record();
+        put_u16(&mut array, 2, u16::MAX);
+        assert_eq!(validate_variable_bytes(&array), Err(Error::OutOfBounds));
+
+        let mut array = array_record();
+        put_u64(&mut array, 8, 2);
+        put_u64(&mut array, 16, u64::MAX);
+        assert_eq!(validate_variable_bytes(&array), Err(Error::SizeOverflow));
+
+        let mut array = array_record();
+        put_u64(&mut array, ARRAY_VARIABLE_SIZE + 8, u64::MAX);
+        put_u64(&mut array, ARRAY_VARIABLE_SIZE, 2);
+        assert_eq!(validate_variable_bytes(&array), Err(Error::SizeOverflow));
+
+        let dimensions_start = ARRAY_VARIABLE_SIZE + 16;
+        let chunks_start = dimensions_start + 16;
+        let mut array = array_record();
+        put_u64(&mut array, dimensions_start, 0);
+        assert_eq!(
+            validate_variable_bytes(&array),
+            Err(Error::InvalidDimensions)
+        );
+
+        let mut array = array_record();
+        put_u64(&mut array, chunks_start, 11);
+        assert_eq!(
+            validate_variable_bytes(&array),
+            Err(Error::InvalidChunkDimensions)
+        );
+
+        let mut scalar = scalar_record();
+        let string_size_offset = VARIABLE_SIZE + 16;
+        put_u64(&mut scalar, string_size_offset, u64::MAX);
+        assert!(validate_variable_bytes(&scalar).is_err());
+
+        let mut scalar = scalar_record();
+        scalar[1] = Compression::PforDelta2d as u8;
+        assert_eq!(
+            validate_variable_bytes(&scalar),
+            Err(Error::InvalidCompressionType)
+        );
     }
 }

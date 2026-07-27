@@ -26,7 +26,6 @@ crate-type = ["staticlib", "lib"]
 
 [features]
 default = []
-portable-simd = []
 benchmark-no-export = []
 benchmark-support = []
 force-scalar = []

@@ -18,6 +18,9 @@ pub struct Encoder {
     compression: Compression,
     bytes_per_element: usize,
     bytes_per_element_compressed: usize,
+    chunk_count: usize,
+    chunk_buffer_size: usize,
+    compressed_chunk_buffer_size: usize,
 }
 
 impl Encoder {
@@ -75,10 +78,33 @@ impl Encoder {
             Compression::PforDelta2d | Compression::None => bytes_per_element,
         };
 
-        // Exercise all products once so later infallible size accessors cannot
-        // overflow for a successfully constructed encoder.
-        checked_product(dimensions)?;
-        checked_product(chunks)?;
+        let array_buffer_size = checked_product(dimensions)?
+            .checked_mul(bytes_per_element)
+            .ok_or(Error::SizeOverflow)?;
+        let chunk_elements = checked_product(chunks)?;
+        let chunk_count =
+            dimensions
+                .iter()
+                .zip(chunks)
+                .try_fold(1usize, |total, (&dimension, &chunk)| {
+                    total
+                        .checked_mul(dimension.div_ceil(chunk))
+                        .ok_or(Error::SizeOverflow)
+                })?;
+        let chunk_buffer_size = chunk_elements
+            .checked_mul(bytes_per_element_compressed)
+            .ok_or(Error::SizeOverflow)?;
+        let compressed_chunk_buffer_size = chunk_elements
+            .checked_add(32)
+            .and_then(|elements| elements.checked_mul(bytes_per_element_compressed))
+            .and_then(|bytes| bytes.checked_add(chunk_elements.div_ceil(256)))
+            .ok_or(Error::SizeOverflow)?;
+        if array_buffer_size > isize::MAX as usize
+            || chunk_buffer_size > isize::MAX as usize
+            || compressed_chunk_buffer_size > isize::MAX as usize
+        {
+            return Err(Error::SizeOverflow);
+        }
 
         Ok(Self {
             dimensions: dimensions.to_vec(),
@@ -89,6 +115,9 @@ impl Encoder {
             compression,
             bytes_per_element,
             bytes_per_element_compressed,
+            chunk_count,
+            chunk_buffer_size,
+            compressed_chunk_buffer_size,
         })
     }
 
@@ -117,11 +146,7 @@ impl Encoder {
     }
 
     pub fn chunk_count(&self) -> usize {
-        self.dimensions
-            .iter()
-            .zip(&self.chunks)
-            .map(|(&dimension, &chunk)| dimension.div_ceil(chunk))
-            .product()
+        self.chunk_count
     }
 
     pub fn chunk_count_in(&self, array_count: &[usize]) -> Result<usize, Error> {
@@ -138,14 +163,13 @@ impl Encoder {
 
     /// Exact scratch-buffer size required by [`compress_chunk`](Self::compress_chunk).
     pub fn chunk_buffer_size(&self) -> usize {
-        self.chunks.iter().product::<usize>() * self.bytes_per_element_compressed
+        self.chunk_buffer_size
     }
 
     /// Exact maximum output-buffer size accepted by
     /// [`compress_chunk`](Self::compress_chunk).
     pub fn compressed_chunk_buffer_size(&self) -> usize {
-        let elements = self.chunks.iter().product::<usize>();
-        elements.div_ceil(256) + (elements + 32) * self.bytes_per_element_compressed
+        self.compressed_chunk_buffer_size
     }
 
     /// Allocates correctly aligned, exact-size scratch storage for this encoder.
@@ -235,7 +259,7 @@ impl Encoder {
         if look_up_table.is_empty() {
             return Err(Error::InvalidParameter);
         }
-        Ok(crate::encoder::lut_buffer_size(look_up_table))
+        crate::encoder::lut_buffer_size(look_up_table)
     }
 
     /// Compresses a complete chunk-offset lookup table.
@@ -354,6 +378,34 @@ mod tests {
                 )
                 .unwrap_err(),
             Error::InvalidDimensions
+        );
+    }
+
+    #[test]
+    fn native_encoder_rejects_overflow_sized_shapes() {
+        assert_eq!(
+            Encoder::new(
+                &[usize::MAX],
+                &[usize::MAX],
+                Compression::PforDelta2d,
+                DataType::Uint64Array,
+                1.0,
+                0.0,
+            )
+            .unwrap_err(),
+            Error::SizeOverflow
+        );
+        assert_eq!(
+            Encoder::new(
+                &[usize::MAX, 2],
+                &[1, 1],
+                Compression::PforDelta2d,
+                DataType::Uint8Array,
+                1.0,
+                0.0,
+            )
+            .unwrap_err(),
+            Error::SizeOverflow
         );
     }
 }

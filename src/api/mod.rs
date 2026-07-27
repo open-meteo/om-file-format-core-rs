@@ -11,6 +11,7 @@ mod types;
 
 pub use decoder::{DataRead, DataReads, Decoder, IndexRead, IndexReads};
 pub use encoder::Encoder;
+pub(crate) use metadata::validate_variable_bytes;
 pub use metadata::{
     array_variable_size, header_kind, read_trailer, scalar_variable_size, write_array_variable,
     write_header, write_scalar_variable, write_trailer, ArrayMetadata, Child, HeaderKind, Trailer,

@@ -14,7 +14,7 @@ use crate::common::{OmCompression_t, OmDataType_t, OmError_t};
 ///   - For reads: use `ptr::read_unaligned(ptr as *const Struct)` into a
 ///     local stack copy, then access fields on the stack copy.
 ///   - For writes: use `ptr::write_unaligned(ptr as *mut Struct, value)`.
-
+///
 /// Opaque type matching C's `typedef void* OmVariable_t`.
 pub type OmVariable_t = c_void;
 
@@ -332,7 +332,19 @@ pub unsafe extern "C" fn om_variable_get_children(
         OmMemoryLayout_t::OM_MEMORY_LAYOUT_SCALAR => size_of::<OmVariableV3_t>(),
     };
     let meta: OmVariableV3_t = read_struct(variable as *const u8);
-    if (child_offset as u64).wrapping_add(child_count as u64) > meta.children_count as u64 {
+    if child_offset
+        .checked_add(child_count)
+        .is_none_or(|end| end > meta.children_count)
+    {
+        return false;
+    }
+    let output_bytes = child_count as usize * size_of::<u64>();
+    if crate::common::byte_ranges_overlap(
+        child_offsets.cast(),
+        output_bytes,
+        child_sizes.cast(),
+        output_bytes,
+    ) {
         return false;
     }
     let base = (variable as *const u8).add(sizeof_variable);
@@ -353,6 +365,9 @@ pub unsafe extern "C" fn om_variable_get_scalar(
     value: *mut *mut c_void,
     size: *mut u64,
 ) -> OmError_t {
+    if variable.is_null() || value.is_null() || size.is_null() {
+        return OmError_t::ERROR_INVALID_PARAMETER;
+    }
     if !matches!(
         _om_variable_memory_layout(variable),
         OmMemoryLayout_t::OM_MEMORY_LAYOUT_SCALAR
@@ -398,8 +413,7 @@ pub unsafe extern "C" fn om_variable_get_scalar(
     }
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_variable_write_scalar_size(
+pub unsafe fn om_variable_write_scalar_size(
     name_size: u16,
     children_count: u32,
     data_type: OmDataType_t,
@@ -418,8 +432,27 @@ pub unsafe extern "C" fn om_variable_write_scalar_size(
     .unwrap_or(0)
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_variable_write_scalar(
+#[cfg_attr(
+    not(feature = "benchmark-no-export"),
+    export_name = "om_variable_write_scalar_size"
+)]
+pub unsafe extern "C" fn om_variable_write_scalar_size_ffi(
+    name_size: u16,
+    children_count: u32,
+    data_type: u32,
+    string_size: u64,
+) -> usize {
+    let data_type = match u8::try_from(data_type)
+        .ok()
+        .and_then(|raw| OmDataType_t::try_from(raw).ok())
+    {
+        Some(value) => value,
+        None => return 0,
+    };
+    om_variable_write_scalar_size(name_size, children_count, data_type, string_size)
+}
+
+pub unsafe fn om_variable_write_scalar(
     dst: *mut c_void,
     name_size: u16,
     children_count: u32,
@@ -455,7 +488,28 @@ pub unsafe extern "C" fn om_variable_write_scalar(
     {
         return;
     }
-    let mut children = Vec::with_capacity(children_count as usize);
+    let children_bytes = children_count as usize * size_of::<u64>();
+    if crate::common::byte_ranges_overlap(dst.cast(), output_size, name.cast(), name_size as usize)
+        || crate::common::byte_ranges_overlap(dst.cast(), output_size, value.cast(), value_size)
+        || crate::common::byte_ranges_overlap(
+            dst.cast(),
+            output_size,
+            children_offsets.cast(),
+            children_bytes,
+        )
+        || crate::common::byte_ranges_overlap(
+            dst.cast(),
+            output_size,
+            children_sizes.cast(),
+            children_bytes,
+        )
+    {
+        return;
+    }
+    let mut children = Vec::new();
+    if children.try_reserve_exact(children_count as usize).is_err() {
+        return;
+    }
     for index in 0..children_count as usize {
         children.push(crate::api::Child {
             offset: ptr::read_unaligned(children_offsets.add(index)),
@@ -476,8 +530,42 @@ pub unsafe extern "C" fn om_variable_write_scalar(
     let _ = crate::api::write_scalar_variable(output, name, &children, native_type, value);
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_variable_write_numeric_array_size(
+#[cfg_attr(
+    not(feature = "benchmark-no-export"),
+    export_name = "om_variable_write_scalar"
+)]
+pub unsafe extern "C" fn om_variable_write_scalar_ffi(
+    dst: *mut c_void,
+    name_size: u16,
+    children_count: u32,
+    children_offsets: *const u64,
+    children_sizes: *const u64,
+    name: *const i8,
+    data_type: u32,
+    value: *const c_void,
+    string_size: usize,
+) {
+    let data_type = match u8::try_from(data_type)
+        .ok()
+        .and_then(|raw| OmDataType_t::try_from(raw).ok())
+    {
+        Some(value) => value,
+        None => return,
+    };
+    om_variable_write_scalar(
+        dst,
+        name_size,
+        children_count,
+        children_offsets,
+        children_sizes,
+        name,
+        data_type,
+        value,
+        string_size,
+    );
+}
+
+pub unsafe fn om_variable_write_numeric_array_size(
     name_size: u16,
     children_count: u32,
     dimension_count: u64,
@@ -490,8 +578,19 @@ pub unsafe extern "C" fn om_variable_write_numeric_array_size(
         .unwrap_or(0)
 }
 
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_variable_write_numeric_array(
+#[cfg_attr(
+    not(feature = "benchmark-no-export"),
+    export_name = "om_variable_write_numeric_array_size"
+)]
+pub unsafe extern "C" fn om_variable_write_numeric_array_size_ffi(
+    name_size: u16,
+    children_count: u32,
+    dimension_count: u64,
+) -> usize {
+    om_variable_write_numeric_array_size(name_size, children_count, dimension_count)
+}
+
+pub unsafe fn om_variable_write_numeric_array(
     dst: *mut c_void,
     name_size: u16,
     children_count: u32,
@@ -509,8 +608,9 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
     lut_offset: u64,
 ) {
     let dimension_count = match usize::try_from(dimension_count) {
-        Ok(value) => value,
+        Ok(value) if value <= isize::MAX as usize / size_of::<u64>() => value,
         Err(_) => return,
+        _ => return,
     };
     if dst.is_null()
         || dimensions.is_null()
@@ -520,6 +620,8 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
     {
         return;
     }
+    let dimensions_ptr = dimensions;
+    let chunks_ptr = chunks;
     let dimensions_u64 = core::slice::from_raw_parts(dimensions, dimension_count);
     let chunks_u64 = core::slice::from_raw_parts(chunks, dimension_count);
     let dimensions = match dimensions_u64
@@ -538,7 +640,10 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
         Ok(value) => value,
         Err(_) => return,
     };
-    let mut children = Vec::with_capacity(children_count as usize);
+    let mut children = Vec::new();
+    if children.try_reserve_exact(children_count as usize).is_err() {
+        return;
+    }
     for index in 0..children_count as usize {
         children.push(crate::api::Child {
             offset: ptr::read_unaligned(children_offsets.add(index)),
@@ -558,6 +663,36 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
         Ok(value) => value,
         Err(_) => return,
     };
+    let children_bytes = children_count as usize * size_of::<u64>();
+    let dimensions_bytes = dimension_count * size_of::<u64>();
+    if crate::common::byte_ranges_overlap(
+        dst.cast(),
+        output_size,
+        name.as_ptr(),
+        name_size as usize,
+    ) || crate::common::byte_ranges_overlap(
+        dst.cast(),
+        output_size,
+        children_offsets.cast(),
+        children_bytes,
+    ) || crate::common::byte_ranges_overlap(
+        dst.cast(),
+        output_size,
+        children_sizes.cast(),
+        children_bytes,
+    ) || crate::common::byte_ranges_overlap(
+        dst.cast(),
+        output_size,
+        dimensions_ptr.cast(),
+        dimensions_bytes,
+    ) || crate::common::byte_ranges_overlap(
+        dst.cast(),
+        output_size,
+        chunks_ptr.cast(),
+        dimensions_bytes,
+    ) {
+        return;
+    }
     let output = core::slice::from_raw_parts_mut(dst.cast::<u8>(), output_size);
     let _ = crate::api::write_array_variable(
         output,
@@ -576,78 +711,180 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
     );
 }
 
+#[cfg_attr(
+    not(feature = "benchmark-no-export"),
+    export_name = "om_variable_write_numeric_array"
+)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn om_variable_write_numeric_array_ffi(
+    dst: *mut c_void,
+    name_size: u16,
+    children_count: u32,
+    children_offsets: *const u64,
+    children_sizes: *const u64,
+    name: *const i8,
+    data_type: u32,
+    compression_type: u32,
+    scale_factor: f32,
+    add_offset: f32,
+    dimension_count: u64,
+    dimensions: *const u64,
+    chunks: *const u64,
+    lut_size: u64,
+    lut_offset: u64,
+) {
+    let data_type = match u8::try_from(data_type)
+        .ok()
+        .and_then(|raw| OmDataType_t::try_from(raw).ok())
+    {
+        Some(value) => value,
+        None => return,
+    };
+    let compression_type = match u8::try_from(compression_type)
+        .ok()
+        .and_then(|raw| OmCompression_t::try_from(raw).ok())
+    {
+        Some(value) => value,
+        None => return,
+    };
+    om_variable_write_numeric_array(
+        dst,
+        name_size,
+        children_count,
+        children_offsets,
+        children_sizes,
+        name,
+        data_type,
+        compression_type,
+        scale_factor,
+        add_offset,
+        dimension_count,
+        dimensions,
+        chunks,
+        lut_size,
+        lut_offset,
+    );
+}
+
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_validate(src: *const c_void, buffer_size: u64) -> OmError_t {
     if src.is_null() {
         return OmError_t::ERROR_NOT_AN_OM_FILE;
     }
-    if buffer_size < size_of::<OmHeaderV3_t>() as u64 {
-        return OmError_t::ERROR_NOT_AN_OM_FILE;
+    let length = match usize::try_from(buffer_size) {
+        Ok(value) if value <= isize::MAX as usize => value,
+        _ => return OmError_t::ERROR_OUT_OF_BOUND_READ,
+    };
+    let bytes = core::slice::from_raw_parts(src.cast::<u8>(), length);
+    crate::api::validate_variable_bytes(bytes)
+        .map(|()| OmError_t::ERROR_OK)
+        .unwrap_or_else(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{
+        array_variable_size, scalar_variable_size, write_array_variable, write_scalar_variable,
+        ArrayMetadata, Child, Compression, DataType,
+    };
+
+    fn records() -> Vec<Vec<u8>> {
+        let mut legacy = vec![0; size_of::<OmHeaderV1_t>()];
+        legacy[0..3].copy_from_slice(b"OM\x02");
+        legacy[3] = Compression::PforDelta2dInt16 as u8;
+        legacy[4..8].copy_from_slice(&1.0f32.to_bits().to_ne_bytes());
+        for (offset, value) in [(8, 8u64), (16, 9), (24, 4), (32, 3)] {
+            legacy[offset..offset + 8].copy_from_slice(&value.to_ne_bytes());
+        }
+
+        let children = [Child { offset: 9, size: 7 }];
+        let mut scalar = vec![0; scalar_variable_size(4, 1, DataType::String, 5).unwrap()];
+        write_scalar_variable(&mut scalar, b"name", &children, DataType::String, b"value").unwrap();
+
+        let dimensions = [10, 20];
+        let chunks = [5, 4];
+        let mut array = vec![0; array_variable_size(4, 1, 2).unwrap()];
+        write_array_variable(
+            &mut array,
+            ArrayMetadata {
+                name: b"data",
+                children: &children,
+                data_type: DataType::FloatArray,
+                compression: Compression::PforDelta2dInt16,
+                scale_factor: 10.0,
+                add_offset: 2.0,
+                dimensions: &dimensions,
+                chunks: &chunks,
+                lut_size: 30,
+                lut_offset: 40,
+            },
+        )
+        .unwrap();
+        vec![legacy, scalar, array]
     }
-    match _om_variable_memory_layout(src) {
-        OmMemoryLayout_t::OM_MEMORY_LAYOUT_LEGACY => {
-            if buffer_size < size_of::<OmHeaderV1_t>() as u64 {
-                return OmError_t::ERROR_OUT_OF_BOUND_READ;
+
+    #[test]
+    fn length_aware_c_validation_matches_native_for_every_prefix() {
+        for record in records() {
+            for length in 0..=record.len() {
+                let native = crate::api::validate_variable_bytes(&record[..length])
+                    .map(|()| OmError_t::ERROR_OK)
+                    .unwrap_or_else(Into::into);
+                let ffi = unsafe {
+                    om_variable_validate(record.as_ptr().cast(), u64::try_from(length).unwrap())
+                };
+                assert_eq!(ffi, native, "validation differed at {length}");
             }
-            let meta: OmHeaderV1_t = read_struct(src as *const u8);
-            if meta.dim0 == 0 || meta.dim1 == 0 {
-                return OmError_t::ERROR_INVALID_DIMENSIONS;
-            }
-            if meta.chunk0 == 0 || meta.chunk0 > meta.dim0 {
-                return OmError_t::ERROR_INVALID_CHUNK_DIMENSIONS;
-            }
-            if meta.chunk1 == 0 || meta.chunk1 > meta.dim1 {
-                return OmError_t::ERROR_INVALID_CHUNK_DIMENSIONS;
-            }
-            OmError_t::ERROR_OK
         }
-        OmMemoryLayout_t::OM_MEMORY_LAYOUT_ARRAY => {
-            if buffer_size < size_of::<OmVariableArrayV3_t>() as u64 {
-                return OmError_t::ERROR_OUT_OF_BOUND_READ;
-            }
-            let meta: OmVariableArrayV3_t = read_struct(src as *const u8);
-            let expected = om_variable_write_numeric_array_size(
-                meta.name_size,
-                meta.children_count,
-                meta.dimension_count,
+    }
+
+    #[test]
+    fn length_aware_c_validation_rejects_unrepresentable_size_before_reading() {
+        let byte = 0u8;
+        assert_eq!(
+            unsafe { om_variable_validate((&raw const byte).cast(), u64::MAX) },
+            OmError_t::ERROR_OUT_OF_BOUND_READ
+        );
+    }
+
+    #[test]
+    fn c_shim_variable_writers_reject_invalid_discriminants_without_writing() {
+        assert_eq!(
+            unsafe { om_variable_write_scalar_size_ffi(0, 0, u32::MAX, 0) },
+            0
+        );
+        let mut output = [0xa5u8; 64];
+        unsafe {
+            om_variable_write_scalar_ffi(
+                output.as_mut_ptr().cast(),
+                0,
+                0,
+                core::ptr::null(),
+                core::ptr::null(),
+                core::ptr::null(),
+                u32::MAX,
+                core::ptr::null(),
+                0,
             );
-            if (expected as u64) > buffer_size {
-                return OmError_t::ERROR_OUT_OF_BOUND_READ;
-            }
-            if meta.dimension_count == 0 {
-                return OmError_t::ERROR_INVALID_DIMENSIONS;
-            }
-            OmError_t::ERROR_OK
-        }
-        OmMemoryLayout_t::OM_MEMORY_LAYOUT_SCALAR => {
-            if buffer_size < size_of::<OmVariableV3_t>() as u64 {
-                return OmError_t::ERROR_OUT_OF_BOUND_READ;
-            }
-            let meta: OmVariableV3_t = read_struct(src as *const u8);
-            let string_size: u64 = if meta.data_type == OmDataType_t::DATA_TYPE_STRING as u8 {
-                let string_size_offset =
-                    size_of::<OmVariableV3_t>() as u64 + 16 * meta.children_count as u64;
-                if string_size_offset + size_of::<u64>() as u64 > buffer_size {
-                    return OmError_t::ERROR_OUT_OF_BOUND_READ;
-                }
-                read_u64_unaligned((src as *const u8).add(string_size_offset as usize))
-            } else {
-                0
-            };
-            let data_type = match OmDataType_t::try_from(meta.data_type) {
-                Ok(value) => value,
-                Err(()) => return OmError_t::ERROR_INVALID_DATA_TYPE,
-            };
-            let expected = om_variable_write_scalar_size(
-                meta.name_size,
-                meta.children_count,
-                data_type,
-                string_size,
+            om_variable_write_numeric_array_ffi(
+                output.as_mut_ptr().cast(),
+                0,
+                0,
+                core::ptr::null(),
+                core::ptr::null(),
+                core::ptr::null(),
+                u32::MAX,
+                u32::MAX,
+                1.0,
+                0.0,
+                0,
+                core::ptr::null(),
+                core::ptr::null(),
+                0,
+                0,
             );
-            if (expected as u64) > buffer_size {
-                return OmError_t::ERROR_OUT_OF_BOUND_READ;
-            }
-            OmError_t::ERROR_OK
         }
+        assert_eq!(output, [0xa5; 64]);
     }
 }

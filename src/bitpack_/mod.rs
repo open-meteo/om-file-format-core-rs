@@ -8,6 +8,16 @@
 //!
 //! The horizontal and vertical layouts are deliberately separate and both
 //! match the original C `bitpack_.h` wire format.
+//!
+//! # Unsafe kernel contract
+//!
+//! Raw entry points in this module are conformance and benchmark kernels, not
+//! application API. Unless a function states a narrower contract, input and
+//! output must be non-null, naturally aligned for their element types, valid for
+//! the exact count and bit width, initialized where read, and non-overlapping.
+//! Bit widths must be in the range supported by the named layout. Returned
+//! cursors advance by the meaningful packed byte count. Runtime-dispatched
+//! wrappers establish every CPU feature required by an architecture kernel.
 
 mod horizontal;
 #[cfg(target_arch = "x86_64")]
