@@ -5,9 +5,8 @@ use std::ffi::c_void;
 use crate::common::{
     divide_round_up, om_common_copy16, om_common_copy32, om_common_copy64, om_common_copy8,
     om_common_copy_double_to_int64, om_common_copy_float_to_int16,
-    om_common_copy_float_to_int16_log10, om_common_copy_float_to_int32, om_get_bytes_per_element,
-    om_get_bytes_per_element_compressed, om_min, OmCompression_t, OmDataType_t, OmError_t,
-    LUT_CHUNK_COUNT,
+    om_common_copy_float_to_int16_log10, om_common_copy_float_to_int32, OmCompression_t,
+    OmDataType_t, OmError_t, LUT_CHUNK_COUNT,
 };
 use crate::delta2d::{
     delta2d_encode16, delta2d_encode32, delta2d_encode64, delta2d_encode8, delta2d_encode_xor,
@@ -227,6 +226,266 @@ unsafe fn om_encode_copy(
     }
 }
 
+pub(crate) fn lut_buffer_size(look_up_table: &[u64]) -> usize {
+    let mut tmp = [0u64; 64 + 32];
+    let n_lut_chunks = look_up_table.len().div_ceil(LUT_CHUNK_COUNT as usize);
+    let mut max_length = 0usize;
+    for values in look_up_table.chunks(LUT_CHUNK_COUNT as usize) {
+        // SAFETY: `tmp` includes the compressor's documented 32-value
+        // headroom and `values` is a live exact input slice.
+        let length = unsafe {
+            crate::vp4::p4ndenc64(values.as_ptr(), values.len(), tmp.as_mut_ptr().cast::<u8>())
+        };
+        max_length = max_length.max(length);
+    }
+    max_length * n_lut_chunks + 32 * size_of::<u64>()
+}
+
+pub(crate) fn compress_lut_slice(look_up_table: &[u64], output: &mut [u8]) -> usize {
+    let n_lut_chunks = look_up_table.len().div_ceil(LUT_CHUNK_COUNT as usize);
+    let lut_size = output.len() - 32 * size_of::<u64>();
+    let lut_chunk_length = lut_size / n_lut_chunks;
+
+    for (index, values) in look_up_table.chunks(LUT_CHUNK_COUNT as usize).enumerate() {
+        let start = index * lut_chunk_length;
+        let slot = &mut output[start..start + lut_chunk_length];
+        // SAFETY: the exact slot size comes from `lut_buffer_size`, and each
+        // source chunk has at most `LUT_CHUNK_COUNT` initialized elements.
+        let written =
+            unsafe { crate::vp4::p4ndenc64(values.as_ptr(), values.len(), slot.as_mut_ptr()) };
+        slot[written..].fill(0);
+    }
+    lut_size
+}
+
+/// Native exact-slice chunk kernel shared by the safe API and the C adapter.
+///
+/// # Safety
+///
+/// `input` must contain elements of `data_type` with its declared element
+/// width. The shapes must have equal lengths and describe `input`. `output`
+/// and `chunk_buffer` must have the exact sizes computed by the validated
+/// encoder configuration and must not alias either each other or `input`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn compress_chunk_slices(
+    dimensions: &[usize],
+    chunks: &[usize],
+    scale_factor: f32,
+    add_offset: f32,
+    data_type: OmDataType_t,
+    compression: OmCompression_t,
+    bytes_per_element: usize,
+    bytes_per_element_compressed: usize,
+    input: &[u8],
+    array_dimensions: &[usize],
+    array_offset: &[usize],
+    array_count: &[usize],
+    chunk_index: usize,
+    chunk_index_offset_in_this_array: usize,
+    output: &mut [u8],
+    chunk_buffer: &mut [u8],
+) -> usize {
+    compress_chunk_shapes(
+        dimensions,
+        chunks,
+        scale_factor,
+        add_offset,
+        data_type,
+        compression,
+        bytes_per_element,
+        bytes_per_element_compressed,
+        input,
+        array_dimensions,
+        array_offset,
+        array_count,
+        chunk_index,
+        chunk_index_offset_in_this_array,
+        output,
+        chunk_buffer,
+    )
+}
+
+trait Shape {
+    fn len(&self) -> usize;
+    fn get(&self, index: usize) -> usize;
+}
+
+impl Shape for [usize] {
+    #[inline(always)]
+    fn len(&self) -> usize {
+        <[usize]>::len(self)
+    }
+
+    #[inline(always)]
+    fn get(&self, index: usize) -> usize {
+        self[index]
+    }
+}
+
+impl Shape for [u64] {
+    #[inline(always)]
+    fn len(&self) -> usize {
+        <[u64]>::len(self)
+    }
+
+    #[inline(always)]
+    fn get(&self, index: usize) -> usize {
+        self[index] as usize
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn compress_chunk_shapes<
+    D: Shape + ?Sized,
+    C: Shape + ?Sized,
+    AD: Shape + ?Sized,
+    AO: Shape + ?Sized,
+    AC: Shape + ?Sized,
+>(
+    dimensions: &D,
+    chunks: &C,
+    scale_factor: f32,
+    add_offset: f32,
+    data_type: OmDataType_t,
+    compression: OmCompression_t,
+    bytes_per_element: usize,
+    bytes_per_element_compressed: usize,
+    input: &[u8],
+    array_dimensions: &AD,
+    array_offset: &AO,
+    array_count: &AC,
+    chunk_index: usize,
+    chunk_index_offset_in_this_array: usize,
+    output: &mut [u8],
+    chunk_buffer: &mut [u8],
+) -> usize {
+    let dims = dimensions.len();
+    debug_assert_eq!(chunks.len(), dims);
+    debug_assert_eq!(array_dimensions.len(), dims);
+    debug_assert_eq!(array_offset.len(), dims);
+    debug_assert_eq!(array_count.len(), dims);
+
+    let mut rolling_multiply = 1usize;
+    let mut rolling_multiply_chunk = 1usize;
+    let mut rolling_multiply_cube = 1usize;
+    let mut read_coord = 0usize;
+    let mut write_coord = 0usize;
+    let mut linear_read_count = 1usize;
+    let mut linear_read = true;
+    let mut length_last = 0usize;
+
+    for i in (0..dims).rev() {
+        let dimension = dimensions.get(i);
+        let chunk = chunks.get(i);
+        let array_dimension = array_dimensions.get(i);
+        let array_start = array_offset.get(i);
+        let array_len = array_count.get(i);
+
+        let n_chunks = dimension.div_ceil(chunk);
+        let chunk_position = (chunk_index / rolling_multiply) % n_chunks;
+        let source_chunk = (chunk_index_offset_in_this_array / rolling_multiply) % n_chunks;
+        let length = ((chunk_position + 1) * chunk).min(dimension) - chunk_position * chunk;
+
+        if i == dims - 1 {
+            length_last = length;
+        }
+        read_coord += rolling_multiply_cube * (source_chunk * chunk + array_start);
+
+        if i == dims - 1 && !(array_len == length && array_dimension == length) {
+            linear_read_count = length;
+            linear_read = false;
+        }
+        if linear_read && array_len == length && array_dimension == length {
+            linear_read_count *= length;
+        } else {
+            linear_read = false;
+        }
+
+        rolling_multiply *= n_chunks;
+        rolling_multiply_cube *= array_dimension;
+        rolling_multiply_chunk *= length;
+    }
+
+    let length_in_chunk = rolling_multiply_chunk;
+    loop {
+        let input_start = bytes_per_element * read_coord;
+        let input_length = bytes_per_element * linear_read_count;
+        let output_start = bytes_per_element_compressed * write_coord;
+        debug_assert!(input_start + input_length <= input.len());
+        debug_assert!(
+            output_start + bytes_per_element_compressed * linear_read_count <= chunk_buffer.len()
+        );
+        om_encode_copy(
+            data_type,
+            compression,
+            linear_read_count as u64,
+            scale_factor,
+            add_offset,
+            input.as_ptr().add(input_start),
+            chunk_buffer.as_mut_ptr().add(output_start),
+        );
+
+        read_coord += linear_read_count - 1;
+        write_coord += linear_read_count;
+
+        rolling_multiply_cube = 1;
+        linear_read = true;
+        linear_read_count = 1;
+
+        let mut advanced = false;
+        for i in (0..dims).rev() {
+            let array_dimension = array_dimensions.get(i);
+            let array_start = array_offset.get(i);
+            let array_len = array_count.get(i);
+            let chunk = chunks.get(i);
+
+            let position =
+                ((read_coord / rolling_multiply_cube) % array_dimension - array_start) / chunk;
+            let length = ((position + 1) * chunk).min(array_len) - position * chunk;
+            read_coord += rolling_multiply_cube;
+
+            if i == dims - 1 && !(array_len == length && array_dimension == length) {
+                linear_read_count = length;
+                linear_read = false;
+            }
+            if linear_read && array_len == length && array_dimension == length {
+                linear_read_count *= length;
+            } else {
+                linear_read = false;
+            }
+
+            let position_in_chunk =
+                ((read_coord / rolling_multiply_cube) % array_dimension - array_start) % chunk;
+            if position_in_chunk != 0 && position_in_chunk != length {
+                advanced = true;
+                break;
+            }
+            read_coord -= length * rolling_multiply_cube;
+            rolling_multiply_cube *= array_dimension;
+
+            if i == 0 {
+                om_encode_filter(
+                    data_type,
+                    compression,
+                    chunk_buffer.as_mut_ptr(),
+                    length_in_chunk as u64,
+                    length_last as u64,
+                );
+                return om_encode_compress(
+                    data_type,
+                    compression,
+                    chunk_buffer.as_ptr(),
+                    length_in_chunk as u64,
+                    output.as_mut_ptr(),
+                ) as usize;
+            }
+        }
+        if !advanced {
+            return 0;
+        }
+    }
+}
+
 // ─── Public extern "C" functions ─────────────────────────────────────────────
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
@@ -243,17 +502,31 @@ pub unsafe extern "C" fn om_encoder_init(
     if encoder.is_null() || dimensions.is_null() || chunks.is_null() {
         return OmError_t::ERROR_INVALID_PARAMETER;
     }
-    for i in 0..dimension_count as usize {
-        let dim = *dimensions.add(i);
-        let chk = *chunks.add(i);
-        if dim == 0 {
-            return OmError_t::ERROR_INVALID_DIMENSIONS;
-        }
-        if chk == 0 || chk > dim {
-            return OmError_t::ERROR_INVALID_CHUNK_DIMENSIONS;
-        }
-    }
+    let count = match usize::try_from(dimension_count) {
+        Ok(value) => value,
+        Err(_) => return OmError_t::ERROR_INVALID_DIMENSIONS,
+    };
+    let dimensions_slice = slice::from_raw_parts(dimensions, count);
+    let chunks_slice = slice::from_raw_parts(chunks, count);
+    let native_dimensions = match dimensions_slice
+        .iter()
+        .map(|&value| usize::try_from(value))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(value) => value,
+        Err(_) => return OmError_t::ERROR_INVALID_DIMENSIONS,
+    };
+    let native_chunks = match chunks_slice
+        .iter()
+        .map(|&value| usize::try_from(value))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(value) => value,
+        Err(_) => return OmError_t::ERROR_INVALID_CHUNK_DIMENSIONS,
+    };
 
+    // Match the C ABI exactly: after shape validation the public struct is
+    // populated even when type/compression validation later returns an error.
     let enc = &mut *encoder;
     enc.scale_factor = scale_factor;
     enc.add_offset = add_offset;
@@ -263,11 +536,30 @@ pub unsafe extern "C" fn om_encoder_init(
     enc.data_type = data_type as u8;
     enc.compression = compression as u8;
 
-    let mut error = OmError_t::ERROR_OK;
-    enc.bytes_per_element = om_get_bytes_per_element(data_type, &mut error);
-    enc.bytes_per_element_compressed =
-        om_get_bytes_per_element_compressed(data_type, compression, &mut error);
-    error
+    let native = match crate::api::Encoder::new(
+        &native_dimensions,
+        &native_chunks,
+        compression.into(),
+        data_type.into(),
+        scale_factor,
+        add_offset,
+    ) {
+        Ok(value) => value,
+        Err(_) => {
+            let mut error = OmError_t::ERROR_OK;
+            enc.bytes_per_element = crate::common::om_get_bytes_per_element(data_type, &mut error);
+            enc.bytes_per_element_compressed = crate::common::om_get_bytes_per_element_compressed(
+                data_type,
+                compression,
+                &mut error,
+            );
+            return error;
+        }
+    };
+
+    enc.bytes_per_element = native.bytes_per_element() as u8;
+    enc.bytes_per_element_compressed = native.bytes_per_element_compressed() as u8;
+    OmError_t::ERROR_OK
 }
 
 // ─── Public functions (safe wrappers around C-style struct access) ───────────
@@ -328,23 +620,11 @@ pub unsafe extern "C" fn om_encoder_lut_buffer_size(
     if look_up_table.is_null() {
         return 0;
     }
-    let mut tmp = [0u64; 64 + 32]; // LUT_CHUNK_COUNT + headroom
-    let n_lut_chunks = divide_round_up(look_up_table_count, LUT_CHUNK_COUNT);
-    let mut max_length: u64 = 0;
-    for i in 0..n_lut_chunks as usize {
-        let range_start = i as u64 * LUT_CHUNK_COUNT;
-        let range_end = om_min(range_start + LUT_CHUNK_COUNT, look_up_table_count);
-        let count = (range_end - range_start) as usize;
-        let len = crate::vp4::p4ndenc64(
-            look_up_table.add(range_start as usize),
-            count,
-            tmp.as_mut_ptr() as *mut u8,
-        ) as u64;
-        if len > max_length {
-            max_length = len;
-        }
-    }
-    max_length * n_lut_chunks + 32 * size_of::<u64>() as u64
+    let count = match usize::try_from(look_up_table_count) {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    lut_buffer_size(slice::from_raw_parts(look_up_table, count)) as u64
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
@@ -357,23 +637,18 @@ pub unsafe extern "C" fn om_encoder_compress_lut(
     if look_up_table.is_null() || out.is_null() {
         return 0;
     }
-    let n_lut_chunks = divide_round_up(look_up_table_count, LUT_CHUNK_COUNT) as usize;
-    let lut_size = compressed_lut_buffer_size - 32 * size_of::<u64>() as u64;
-    let lut_chunk_length = (lut_size / n_lut_chunks as u64) as usize;
-
-    for i in 0..n_lut_chunks {
-        let range_start = i as u64 * LUT_CHUNK_COUNT;
-        let range_end = (range_start + LUT_CHUNK_COUNT).min(look_up_table_count);
-        let count = (range_end - range_start) as usize;
-        let chunk_out = out.add(i * lut_chunk_length);
-        let len = crate::vp4::p4ndenc64(look_up_table.add(range_start as usize), count, chunk_out);
-        // Zero-fill remaining bytes in this chunk slot
-        let fill_end = (i + 1) * lut_chunk_length;
-        for j in (i * lut_chunk_length + len)..fill_end {
-            *out.add(j) = 0;
-        }
-    }
-    lut_size
+    let count = match usize::try_from(look_up_table_count) {
+        Ok(value) if value > 0 => value,
+        _ => return 0,
+    };
+    let output_len = match usize::try_from(compressed_lut_buffer_size) {
+        Ok(value) if value >= 32 * size_of::<u64>() => value,
+        _ => return 0,
+    };
+    compress_lut_slice(
+        slice::from_raw_parts(look_up_table, count),
+        slice::from_raw_parts_mut(out, output_len),
+    ) as u64
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
@@ -388,66 +663,24 @@ pub unsafe extern "C" fn om_encoder_compress_chunk(
     out: *mut u8,
     chunk_buffer: *mut u8,
 ) -> u64 {
-    if encoder.is_null() {
+    if encoder.is_null()
+        || array.is_null()
+        || array_dimensions.is_null()
+        || array_offset.is_null()
+        || array_count.is_null()
+        || out.is_null()
+        || chunk_buffer.is_null()
+    {
         return 0;
     }
     let enc = &*encoder;
-    let dims = enc.dimension_count as usize;
-
-    let mut array_total_count: u64 = 1;
-    for i in 0..dims {
-        array_total_count = array_total_count.wrapping_mul(*array_dimensions.add(i));
+    let dims = match usize::try_from(enc.dimension_count) {
+        Ok(value) if value > 0 => value,
+        _ => return 0,
+    };
+    if enc.dimensions.is_null() || enc.chunks.is_null() {
+        return 0;
     }
-
-    let mut rolling_multiply: u64 = 1;
-    let mut rolling_multiply_chunk: u64 = 1;
-    let mut rolling_multiply_cube: u64 = 1;
-    let mut read_coord: u64 = 0;
-    let mut write_coord: u64 = 0;
-    let mut linear_read_count: u64 = 1;
-    let mut linear_read = true;
-    let mut length_last: u64 = 0;
-
-    for i_fwd in 0..dims {
-        let i = dims - i_fwd - 1;
-        let dimension = *enc.dimensions.add(i);
-        let chunk = *enc.chunks.add(i);
-        let arr_dim = *array_dimensions.add(i);
-        let arr_off = *array_offset.add(i);
-        let arr_cnt = *array_count.add(i);
-
-        let n_chunks = divide_round_up(dimension, chunk);
-        let c0 = (chunk_index / rolling_multiply) % n_chunks;
-        let c0_off = (chunk_index_offset_in_this_array / rolling_multiply) % n_chunks;
-        let length0 = om_min((c0 + 1) * chunk, dimension) - c0 * chunk;
-
-        if i == dims - 1 {
-            length_last = length0;
-        }
-
-        // readCoordinate += rollingMultiplyTargetCube * (c0Offset * encoder->chunks[i] + arrayOffset[i])
-        read_coord = read_coord.wrapping_add(
-            rolling_multiply_cube.wrapping_mul(c0_off.wrapping_mul(chunk).wrapping_add(arr_off)),
-        );
-
-        if i == dims - 1 && !(arr_cnt == length0 && arr_dim == length0) {
-            linear_read_count = length0;
-            linear_read = false;
-        }
-        if linear_read && arr_cnt == length0 && arr_dim == length0 {
-            linear_read_count = linear_read_count.wrapping_mul(length0);
-        } else {
-            linear_read = false;
-        }
-
-        rolling_multiply = rolling_multiply.wrapping_mul(n_chunks);
-        rolling_multiply_cube = rolling_multiply_cube.wrapping_mul(arr_dim);
-        rolling_multiply_chunk = rolling_multiply_chunk.wrapping_mul(length0);
-    }
-
-    let length_in_chunk = rolling_multiply_chunk;
-    let bpe_c = enc.bytes_per_element_compressed as usize;
-    let bpe = enc.bytes_per_element as usize;
     let dt = match OmDataType_t::try_from(enc.data_type) {
         Ok(value) => value,
         Err(()) => return 0,
@@ -456,68 +689,79 @@ pub unsafe extern "C" fn om_encoder_compress_chunk(
         Ok(value) => value,
         Err(()) => return 0,
     };
-
-    // Copy loop
-    loop {
-        om_encode_copy(
-            dt,
-            ct,
-            linear_read_count,
-            enc.scale_factor,
-            enc.add_offset,
-            (array as *const u8).add(bpe * read_coord as usize),
-            chunk_buffer.add(bpe_c * write_coord as usize),
-        );
-
-        read_coord = read_coord.wrapping_add(linear_read_count - 1);
-        write_coord = write_coord.wrapping_add(linear_read_count);
-
-        rolling_multiply_cube = 1;
-        linear_read = true;
-        linear_read_count = 1;
-
-        let mut broke = false;
-        for i_fwd in 0..dims {
-            let i = dims - i_fwd - 1;
-            let arr_dim = *array_dimensions.add(i);
-            let arr_off = *array_offset.add(i);
-            let arr_cnt = *array_count.add(i);
-            let enc_chk = *enc.chunks.add(i);
-
-            let q_pos = ((read_coord / rolling_multiply_cube) % arr_dim - arr_off) / enc_chk;
-            let length0 = om_min((q_pos + 1) * enc_chk, arr_cnt) - q_pos * enc_chk;
-            read_coord = read_coord.wrapping_add(rolling_multiply_cube);
-
-            if i == dims - 1 && !(arr_cnt == length0 && arr_dim == length0) {
-                linear_read_count = length0;
-                linear_read = false;
-            }
-            if linear_read && arr_cnt == length0 && arr_dim == length0 {
-                linear_read_count = linear_read_count.wrapping_mul(length0);
-            } else {
-                linear_read = false;
-            }
-
-            let q0 = ((read_coord / rolling_multiply_cube) % arr_dim - arr_off) % enc_chk;
-            if q0 != 0 && q0 != length0 {
-                broke = true;
-                break;
-            }
-            read_coord = read_coord.wrapping_sub(length0.wrapping_mul(rolling_multiply_cube));
-            rolling_multiply_cube = rolling_multiply_cube.wrapping_mul(arr_dim);
-
-            if i == 0 {
-                // All elements copied — apply filter then compress
-                om_encode_filter(dt, ct, chunk_buffer, length_in_chunk, length_last);
-                return om_encode_compress(dt, ct, chunk_buffer, length_in_chunk, out);
-            }
-        }
-        if !broke {
-            // Shouldn't happen in valid input, but avoid infinite loop
-            break;
-        }
+    let dimensions = slice::from_raw_parts(enc.dimensions, dims);
+    let chunks = slice::from_raw_parts(enc.chunks, dims);
+    let array_dimensions = slice::from_raw_parts(array_dimensions, dims);
+    let array_offset = slice::from_raw_parts(array_offset, dims);
+    let array_count = slice::from_raw_parts(array_count, dims);
+    if dimensions
+        .iter()
+        .chain(chunks)
+        .chain(array_dimensions)
+        .chain(array_offset)
+        .chain(array_count)
+        .any(|&value| usize::try_from(value).is_err())
+    {
+        return 0;
     }
-    0
+    let array_elements = match array_dimensions
+        .iter()
+        .try_fold(1usize, |total, &value| total.checked_mul(value as usize))
+    {
+        Some(value) => value,
+        None => return 0,
+    };
+    let chunk_elements = match chunks
+        .iter()
+        .try_fold(1usize, |total, &value| total.checked_mul(value as usize))
+    {
+        Some(value) => value,
+        None => return 0,
+    };
+    let bpe = enc.bytes_per_element as usize;
+    let bpe_compressed = enc.bytes_per_element_compressed as usize;
+    let input_len = match array_elements.checked_mul(bpe) {
+        Some(value) => value,
+        None => return 0,
+    };
+    let scratch_len = match chunk_elements.checked_mul(bpe_compressed) {
+        Some(value) => value,
+        None => return 0,
+    };
+    let output_len = match chunk_elements
+        .checked_add(32)
+        .and_then(|elements| elements.checked_mul(bpe_compressed))
+        .and_then(|bytes| bytes.checked_add(chunk_elements.div_ceil(256)))
+    {
+        Some(value) => value,
+        None => return 0,
+    };
+    let chunk_index = match usize::try_from(chunk_index) {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    let chunk_index_offset_in_this_array = match usize::try_from(chunk_index_offset_in_this_array) {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    compress_chunk_shapes(
+        dimensions,
+        chunks,
+        enc.scale_factor,
+        enc.add_offset,
+        dt,
+        ct,
+        bpe,
+        bpe_compressed,
+        slice::from_raw_parts(array.cast::<u8>(), input_len),
+        array_dimensions,
+        array_offset,
+        array_count,
+        chunk_index,
+        chunk_index_offset_in_this_array,
+        slice::from_raw_parts_mut(out, output_len),
+        slice::from_raw_parts_mut(chunk_buffer, scratch_len),
+    ) as u64
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────

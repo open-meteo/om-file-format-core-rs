@@ -130,28 +130,27 @@ pub unsafe extern "C" fn om_error_string(error: OmError_t) -> *const i8 {
 #[inline]
 fn data_type_to_bytes(dt: OmDataType_t) -> u8 {
     match dt {
-        OmDataType_t::DATA_TYPE_NONE => 0,
-        OmDataType_t::DATA_TYPE_INT8
-        | OmDataType_t::DATA_TYPE_UINT8
-        | OmDataType_t::DATA_TYPE_INT8_ARRAY
-        | OmDataType_t::DATA_TYPE_UINT8_ARRAY => 1,
-        OmDataType_t::DATA_TYPE_INT16
-        | OmDataType_t::DATA_TYPE_UINT16
-        | OmDataType_t::DATA_TYPE_INT16_ARRAY
-        | OmDataType_t::DATA_TYPE_UINT16_ARRAY => 2,
-        OmDataType_t::DATA_TYPE_INT32
-        | OmDataType_t::DATA_TYPE_UINT32
-        | OmDataType_t::DATA_TYPE_FLOAT
-        | OmDataType_t::DATA_TYPE_INT32_ARRAY
+        OmDataType_t::DATA_TYPE_INT8_ARRAY | OmDataType_t::DATA_TYPE_UINT8_ARRAY => 1,
+        OmDataType_t::DATA_TYPE_INT16_ARRAY | OmDataType_t::DATA_TYPE_UINT16_ARRAY => 2,
+        OmDataType_t::DATA_TYPE_INT32_ARRAY
         | OmDataType_t::DATA_TYPE_UINT32_ARRAY
         | OmDataType_t::DATA_TYPE_FLOAT_ARRAY => 4,
-        OmDataType_t::DATA_TYPE_INT64
-        | OmDataType_t::DATA_TYPE_UINT64
-        | OmDataType_t::DATA_TYPE_DOUBLE
-        | OmDataType_t::DATA_TYPE_INT64_ARRAY
+        OmDataType_t::DATA_TYPE_INT64_ARRAY
         | OmDataType_t::DATA_TYPE_UINT64_ARRAY
         | OmDataType_t::DATA_TYPE_DOUBLE_ARRAY => 8,
-        OmDataType_t::DATA_TYPE_STRING | OmDataType_t::DATA_TYPE_STRING_ARRAY => 0,
+        OmDataType_t::DATA_TYPE_NONE
+        | OmDataType_t::DATA_TYPE_INT8
+        | OmDataType_t::DATA_TYPE_UINT8
+        | OmDataType_t::DATA_TYPE_INT16
+        | OmDataType_t::DATA_TYPE_UINT16
+        | OmDataType_t::DATA_TYPE_INT32
+        | OmDataType_t::DATA_TYPE_UINT32
+        | OmDataType_t::DATA_TYPE_INT64
+        | OmDataType_t::DATA_TYPE_UINT64
+        | OmDataType_t::DATA_TYPE_FLOAT
+        | OmDataType_t::DATA_TYPE_DOUBLE
+        | OmDataType_t::DATA_TYPE_STRING
+        | OmDataType_t::DATA_TYPE_STRING_ARRAY => 0,
     }
 }
 
@@ -179,33 +178,20 @@ pub fn om_get_bytes_per_element_compressed(
                 0
             }
         },
-        OmCompression_t::COMPRESSION_PFOR_DELTA2D => match data_type {
-            OmDataType_t::DATA_TYPE_FLOAT
-            | OmDataType_t::DATA_TYPE_FLOAT_ARRAY
-            | OmDataType_t::DATA_TYPE_INT32
-            | OmDataType_t::DATA_TYPE_UINT32
-            | OmDataType_t::DATA_TYPE_INT32_ARRAY
-            | OmDataType_t::DATA_TYPE_UINT32_ARRAY => 4,
-            OmDataType_t::DATA_TYPE_DOUBLE
-            | OmDataType_t::DATA_TYPE_DOUBLE_ARRAY
-            | OmDataType_t::DATA_TYPE_INT64
-            | OmDataType_t::DATA_TYPE_UINT64
-            | OmDataType_t::DATA_TYPE_INT64_ARRAY
-            | OmDataType_t::DATA_TYPE_UINT64_ARRAY => 8,
-            _ => {
-                *error = OmError_t::ERROR_INVALID_DATA_TYPE;
-                0
-            }
-        },
+        OmCompression_t::COMPRESSION_PFOR_DELTA2D => om_get_bytes_per_element(data_type, error),
         OmCompression_t::COMPRESSION_FPX_XOR2D => match data_type {
-            OmDataType_t::DATA_TYPE_FLOAT | OmDataType_t::DATA_TYPE_FLOAT_ARRAY => 4,
-            OmDataType_t::DATA_TYPE_DOUBLE | OmDataType_t::DATA_TYPE_DOUBLE_ARRAY => 8,
+            OmDataType_t::DATA_TYPE_FLOAT_ARRAY | OmDataType_t::DATA_TYPE_DOUBLE_ARRAY => {
+                om_get_bytes_per_element(data_type, error)
+            }
             _ => {
                 *error = OmError_t::ERROR_INVALID_DATA_TYPE;
-                0
+                om_get_bytes_per_element(data_type, error)
             }
         },
-        OmCompression_t::COMPRESSION_NONE => om_get_bytes_per_element(data_type, error),
+        OmCompression_t::COMPRESSION_NONE => {
+            *error = OmError_t::ERROR_INVALID_COMPRESSION_TYPE;
+            om_get_bytes_per_element(data_type, error)
+        }
     }
 }
 

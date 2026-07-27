@@ -89,12 +89,6 @@ unsafe fn read_u64_unaligned(ptr: *const u8) -> u64 {
     ptr::read_unaligned(ptr as *const u64)
 }
 
-/// Write a u64 to a potentially unaligned byte pointer.
-#[inline(always)]
-unsafe fn write_u64_unaligned(ptr: *mut u8, val: u64) {
-    ptr::write_unaligned(ptr as *mut u64, val);
-}
-
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_init(src: *const c_void) -> *const c_void {
     src
@@ -411,55 +405,17 @@ pub unsafe extern "C" fn om_variable_write_scalar_size(
     data_type: OmDataType_t,
     string_size: u64,
 ) -> usize {
-    let base = size_of::<OmVariableV3_t>()
-        .wrapping_add(name_size as usize)
-        .wrapping_add((children_count as usize) * 16);
-    let dt = data_type as u8;
-    if dt == OmDataType_t::DATA_TYPE_NONE as u8 {
-        base
-    } else if dt == OmDataType_t::DATA_TYPE_INT8 as u8 || dt == OmDataType_t::DATA_TYPE_UINT8 as u8
-    {
-        base.wrapping_add(1)
-    } else if dt == OmDataType_t::DATA_TYPE_INT16 as u8
-        || dt == OmDataType_t::DATA_TYPE_UINT16 as u8
-    {
-        base.wrapping_add(2)
-    } else if dt == OmDataType_t::DATA_TYPE_INT32 as u8
-        || dt == OmDataType_t::DATA_TYPE_UINT32 as u8
-        || dt == OmDataType_t::DATA_TYPE_FLOAT as u8
-    {
-        base.wrapping_add(4)
-    } else if dt == OmDataType_t::DATA_TYPE_INT64 as u8
-        || dt == OmDataType_t::DATA_TYPE_UINT64 as u8
-        || dt == OmDataType_t::DATA_TYPE_DOUBLE as u8
-    {
-        base.wrapping_add(8)
-    } else if dt == OmDataType_t::DATA_TYPE_STRING as u8 {
-        base.wrapping_add(size_of::<u64>())
-            .wrapping_add(string_size as usize)
-    } else {
-        0
-    }
-}
-
-unsafe fn _om_variable_write_children(
-    dst: *mut u8,
-    children_count: u32,
-    children_offsets: *const u64,
-    children_sizes: *const u64,
-) {
-    let sizes_ptr = dst;
-    let offsets_ptr = dst.add((children_count as usize) * size_of::<u64>());
-    for i in 0..children_count as usize {
-        write_u64_unaligned(
-            sizes_ptr.add(i * size_of::<u64>()),
-            ptr::read_unaligned(children_sizes.add(i)),
-        );
-        write_u64_unaligned(
-            offsets_ptr.add(i * size_of::<u64>()),
-            ptr::read_unaligned(children_offsets.add(i)),
-        );
-    }
+    let string_size = match usize::try_from(string_size) {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    crate::api::scalar_variable_size(
+        name_size as usize,
+        children_count as usize,
+        data_type.into(),
+        string_size,
+    )
+    .unwrap_or(0)
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
@@ -474,69 +430,50 @@ pub unsafe extern "C" fn om_variable_write_scalar(
     value: *const c_void,
     string_size: usize,
 ) {
-    let dst_ptr = dst as *mut u8;
-    // Write header into potentially-unaligned byte buffer
-    ptr::write_unaligned(
-        dst_ptr as *mut OmVariableV3_t,
-        OmVariableV3_t {
-            data_type: data_type as u8,
-            compression_type: OmCompression_t::COMPRESSION_NONE as u8,
-            name_size,
-            children_count,
-        },
-    );
-    _om_variable_write_children(
-        dst_ptr.add(size_of::<OmVariableV3_t>()),
-        children_count,
-        children_offsets,
-        children_sizes,
-    );
-    let dest_value = dst_ptr
-        .add(size_of::<OmVariableV3_t>())
-        .add(16 * children_count as usize);
-    let mut value_size: usize = 0;
-    let dt = data_type as u8;
-    if dt == OmDataType_t::DATA_TYPE_NONE as u8 {
-        value_size = 0;
-    } else if dt == OmDataType_t::DATA_TYPE_INT8 as u8 || dt == OmDataType_t::DATA_TYPE_UINT8 as u8
+    let native_type: crate::api::DataType = data_type.into();
+    let value_size = if native_type == crate::api::DataType::String {
+        string_size
+    } else {
+        match native_type.element_size() {
+            Some(value) => value,
+            None => return,
+        }
+    };
+    let output_size = match crate::api::scalar_variable_size(
+        name_size as usize,
+        children_count as usize,
+        native_type,
+        string_size,
+    ) {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    if dst.is_null()
+        || (name_size > 0 && name.is_null())
+        || (value_size > 0 && value.is_null())
+        || (children_count > 0 && (children_offsets.is_null() || children_sizes.is_null()))
     {
-        *dest_value = *(value as *const u8);
-        value_size = 1;
-    } else if dt == OmDataType_t::DATA_TYPE_INT16 as u8
-        || dt == OmDataType_t::DATA_TYPE_UINT16 as u8
-    {
-        ptr::write_unaligned(
-            dest_value as *mut i16,
-            ptr::read_unaligned(value as *const i16),
-        );
-        value_size = 2;
-    } else if dt == OmDataType_t::DATA_TYPE_INT32 as u8
-        || dt == OmDataType_t::DATA_TYPE_UINT32 as u8
-        || dt == OmDataType_t::DATA_TYPE_FLOAT as u8
-    {
-        ptr::write_unaligned(
-            dest_value as *mut i32,
-            ptr::read_unaligned(value as *const i32),
-        );
-        value_size = 4;
-    } else if dt == OmDataType_t::DATA_TYPE_INT64 as u8
-        || dt == OmDataType_t::DATA_TYPE_UINT64 as u8
-        || dt == OmDataType_t::DATA_TYPE_DOUBLE as u8
-    {
-        ptr::write_unaligned(
-            dest_value as *mut i64,
-            ptr::read_unaligned(value as *const i64),
-        );
-        value_size = 8;
-    } else if dt == OmDataType_t::DATA_TYPE_STRING as u8 {
-        let string = value as *const u8;
-        write_u64_unaligned(dest_value, string_size as u64);
-        let dest_string = dest_value.add(size_of::<u64>());
-        ptr::copy_nonoverlapping(string, dest_string, string_size);
-        value_size = size_of::<u64>().wrapping_add(string_size);
+        return;
     }
-    let dest_name = dest_value.add(value_size);
-    ptr::copy_nonoverlapping(name as *const u8, dest_name, name_size as usize);
+    let mut children = Vec::with_capacity(children_count as usize);
+    for index in 0..children_count as usize {
+        children.push(crate::api::Child {
+            offset: ptr::read_unaligned(children_offsets.add(index)),
+            size: ptr::read_unaligned(children_sizes.add(index)),
+        });
+    }
+    let name = if name_size == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(name.cast::<u8>(), name_size as usize)
+    };
+    let value = if value_size == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(value.cast::<u8>(), value_size)
+    };
+    let output = core::slice::from_raw_parts_mut(dst.cast::<u8>(), output_size);
+    let _ = crate::api::write_scalar_variable(output, name, &children, native_type, value);
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
@@ -545,10 +482,12 @@ pub unsafe extern "C" fn om_variable_write_numeric_array_size(
     children_count: u32,
     dimension_count: u64,
 ) -> usize {
-    size_of::<OmVariableArrayV3_t>()
-        .wrapping_add(name_size as usize)
-        .wrapping_add((children_count as usize) * 16)
-        .wrapping_add((dimension_count as usize) * 16)
+    let dimensions = match usize::try_from(dimension_count) {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    crate::api::array_variable_size(name_size as usize, children_count as usize, dimensions)
+        .unwrap_or(0)
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
@@ -569,44 +508,72 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
     lut_size: u64,
     lut_offset: u64,
 ) {
-    let dst_ptr = dst as *mut u8;
-    // Write header into potentially-unaligned byte buffer
-    ptr::write_unaligned(
-        dst_ptr as *mut OmVariableArrayV3_t,
-        OmVariableArrayV3_t {
-            data_type: data_type as u8,
-            compression_type: compression_type as u8,
-            name_size,
-            children_count,
-            lut_size,
-            lut_offset,
-            dimension_count,
+    let dimension_count = match usize::try_from(dimension_count) {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    if dst.is_null()
+        || dimensions.is_null()
+        || chunks.is_null()
+        || (name_size > 0 && name.is_null())
+        || (children_count > 0 && (children_offsets.is_null() || children_sizes.is_null()))
+    {
+        return;
+    }
+    let dimensions_u64 = core::slice::from_raw_parts(dimensions, dimension_count);
+    let chunks_u64 = core::slice::from_raw_parts(chunks, dimension_count);
+    let dimensions = match dimensions_u64
+        .iter()
+        .map(|&value| usize::try_from(value))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    let chunks = match chunks_u64
+        .iter()
+        .map(|&value| usize::try_from(value))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    let mut children = Vec::with_capacity(children_count as usize);
+    for index in 0..children_count as usize {
+        children.push(crate::api::Child {
+            offset: ptr::read_unaligned(children_offsets.add(index)),
+            size: ptr::read_unaligned(children_sizes.add(index)),
+        });
+    }
+    let name = if name_size == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(name.cast::<u8>(), name_size as usize)
+    };
+    let output_size = match crate::api::array_variable_size(
+        name_size as usize,
+        children_count as usize,
+        dimension_count,
+    ) {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    let output = core::slice::from_raw_parts_mut(dst.cast::<u8>(), output_size);
+    let _ = crate::api::write_array_variable(
+        output,
+        crate::api::ArrayMetadata {
+            name,
+            children: &children,
+            data_type: data_type.into(),
+            compression: compression_type.into(),
             scale_factor,
             add_offset,
+            dimensions: &dimensions,
+            chunks: &chunks,
+            lut_size,
+            lut_offset,
         },
     );
-    _om_variable_write_children(
-        dst_ptr.add(size_of::<OmVariableArrayV3_t>()),
-        children_count,
-        children_offsets,
-        children_sizes,
-    );
-    let base_dimensions = dst_ptr
-        .add(size_of::<OmVariableArrayV3_t>())
-        .add(16 * children_count as usize);
-    let base_chunks = base_dimensions.add(8 * dimension_count as usize);
-    for i in 0..dimension_count as usize {
-        ptr::write_unaligned(
-            base_dimensions.add(i * 8) as *mut u64,
-            ptr::read_unaligned(dimensions.add(i)),
-        );
-        ptr::write_unaligned(
-            base_chunks.add(i * 8) as *mut u64,
-            ptr::read_unaligned(chunks.add(i)),
-        );
-    }
-    let base_name = base_dimensions.add(16 * dimension_count as usize);
-    ptr::copy_nonoverlapping(name as *const u8, base_name, name_size as usize);
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]

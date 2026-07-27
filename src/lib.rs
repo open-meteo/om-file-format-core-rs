@@ -1,8 +1,10 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 #![cfg_attr(feature = "portable-simd", feature(portable_simd))]
 
+pub mod api;
 pub mod bitpack_;
 pub mod bitutil;
+pub mod c_api;
 pub mod common;
 pub mod conf;
 pub mod decoder;

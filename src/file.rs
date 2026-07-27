@@ -28,17 +28,17 @@ pub enum OmHeaderType_t {
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_header_size() -> usize {
-    size_of::<OmHeaderV1_t>()
+    crate::api::HEADER_READ_SIZE
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_header_write_size() -> usize {
-    size_of::<OmHeaderV3_t>()
+    crate::api::HEADER_WRITE_SIZE
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_trailer_size() -> usize {
-    size_of::<OmTrailer_t>()
+    crate::api::TRAILER_SIZE
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
@@ -46,20 +46,11 @@ pub unsafe extern "C" fn om_header_type(src: *const c_void) -> OmHeaderType_t {
     if src.is_null() {
         return OmHeaderType_t::OM_HEADER_INVALID;
     }
-    let meta: OmHeaderV3_t = core::ptr::read_unaligned(src as *const OmHeaderV3_t);
-    let magic1 = meta.magic_number1;
-    let magic2 = meta.magic_number2;
-    let version = meta.version;
-    if magic1 == b'O' && magic2 == b'M' {
-        if version == 1 || version == 2 {
-            OmHeaderType_t::OM_HEADER_LEGACY
-        } else if version == 3 {
-            OmHeaderType_t::OM_HEADER_READ_TRAILER
-        } else {
-            OmHeaderType_t::OM_HEADER_INVALID
-        }
-    } else {
-        OmHeaderType_t::OM_HEADER_INVALID
+    let bytes = core::slice::from_raw_parts(src.cast::<u8>(), crate::api::HEADER_WRITE_SIZE);
+    match crate::api::header_kind(bytes) {
+        Ok(crate::api::HeaderKind::Legacy) => OmHeaderType_t::OM_HEADER_LEGACY,
+        Ok(crate::api::HeaderKind::Trailer) => OmHeaderType_t::OM_HEADER_READ_TRAILER,
+        Err(_) => OmHeaderType_t::OM_HEADER_INVALID,
     }
 }
 
@@ -72,18 +63,18 @@ pub unsafe extern "C" fn om_trailer_read(
     if src.is_null() || offset.is_null() || size.is_null() {
         return false;
     }
-    let trailer: OmTrailer_t = unsafe { core::ptr::read_unaligned(src as *const OmTrailer_t) };
-    let magic1 = trailer.magic_number1;
-    let magic2 = trailer.magic_number2;
-    let version = trailer.version;
-    if magic1 == b'O' && magic2 == b'M' && version == 3 {
-        *offset = trailer.root_offset;
-        *size = trailer.root_size;
-        true
-    } else {
-        *offset = 0;
-        *size = 0;
-        false
+    let bytes = core::slice::from_raw_parts(src.cast::<u8>(), crate::api::TRAILER_SIZE);
+    match crate::api::read_trailer(bytes) {
+        Ok(trailer) => {
+            *offset = trailer.root_offset;
+            *size = trailer.root_size;
+            true
+        }
+        Err(_) => {
+            *offset = 0;
+            *size = 0;
+            false
+        }
     }
 }
 
@@ -92,14 +83,8 @@ pub unsafe extern "C" fn om_header_write(dest: *mut c_void) {
     if dest.is_null() {
         return;
     }
-    core::ptr::write_unaligned(
-        dest as *mut OmHeaderV3_t,
-        OmHeaderV3_t {
-            magic_number1: b'O',
-            magic_number2: b'M',
-            version: 3,
-        },
-    );
+    let output = core::slice::from_raw_parts_mut(dest.cast::<u8>(), crate::api::HEADER_WRITE_SIZE);
+    let _ = crate::api::write_header(output);
 }
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
@@ -111,14 +96,10 @@ pub unsafe extern "C" fn om_trailer_write(
     if dest.is_null() {
         return;
     }
-    core::ptr::write_unaligned(
-        dest as *mut OmTrailer_t,
-        OmTrailer_t {
-            magic_number1: b'O',
-            magic_number2: b'M',
-            version: 3,
-            reserved: 0,
-            reserved2: 0,
+    let output = core::slice::from_raw_parts_mut(dest.cast::<u8>(), crate::api::TRAILER_SIZE);
+    let _ = crate::api::write_trailer(
+        output,
+        crate::api::Trailer {
             root_offset: trailer_offset,
             root_size: trailer_size,
         },
