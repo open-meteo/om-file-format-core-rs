@@ -126,7 +126,7 @@ pub unsafe fn _om_variable_memory_layout(variable: *const c_void) -> OmMemoryLay
 pub unsafe extern "C" fn om_variable_get_name(
     variable: *const c_void,
     length: *mut u16,
-) -> *const i8 {
+) -> *const core::ffi::c_char {
     if variable.is_null() || length.is_null() {
         if !length.is_null() {
             *length = 0;
@@ -145,7 +145,7 @@ pub unsafe extern "C" fn om_variable_get_name(
                 .add(16 * meta.children_count as usize)
                 .add(16 * meta.dimension_count as usize);
             *length = meta.name_size;
-            name as *const i8
+            name as *const core::ffi::c_char
         }
         OmMemoryLayout_t::OM_MEMORY_LAYOUT_SCALAR => {
             let meta: OmVariableV3_t = read_struct(variable as *const u8);
@@ -181,7 +181,7 @@ pub unsafe extern "C" fn om_variable_get_name(
                 return ptr::null();
             };
             *length = meta.name_size;
-            name_ptr as *const i8
+            name_ptr as *const core::ffi::c_char
         }
     }
 }
@@ -469,7 +469,7 @@ pub unsafe extern "C" fn om_variable_write_scalar(
     children_count: u32,
     children_offsets: *const u64,
     children_sizes: *const u64,
-    name: *const i8,
+    name: *const core::ffi::c_char,
     data_type: OmDataType_t,
     value: *const c_void,
     string_size: usize,
@@ -558,7 +558,7 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
     children_count: u32,
     children_offsets: *const u64,
     children_sizes: *const u64,
-    name: *const i8,
+    name: *const core::ffi::c_char,
     data_type: OmDataType_t,
     compression_type: OmCompression_t,
     scale_factor: f32,
@@ -609,78 +609,26 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
     ptr::copy_nonoverlapping(name as *const u8, base_name, name_size as usize);
 }
 
+/// Validate a bounded variable metadata record.
+///
+/// # Safety
+/// Unless null, `src` must point to `buffer_size` initialized, readable bytes in
+/// one allocation, unchanged for this call. No alignment beyond one byte is
+/// required. Native callers should use [`crate::format::VariableView::parse`].
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
 pub unsafe extern "C" fn om_variable_validate(src: *const c_void, buffer_size: u64) -> OmError_t {
     if src.is_null() {
         return OmError_t::ERROR_NOT_AN_OM_FILE;
     }
-    if buffer_size < size_of::<OmHeaderV3_t>() as u64 {
-        return OmError_t::ERROR_NOT_AN_OM_FILE;
-    }
-    match _om_variable_memory_layout(src) {
-        OmMemoryLayout_t::OM_MEMORY_LAYOUT_LEGACY => {
-            if buffer_size < size_of::<OmHeaderV1_t>() as u64 {
-                return OmError_t::ERROR_OUT_OF_BOUND_READ;
-            }
-            let meta: OmHeaderV1_t = read_struct(src as *const u8);
-            if meta.dim0 == 0 || meta.dim1 == 0 {
-                return OmError_t::ERROR_INVALID_DIMENSIONS;
-            }
-            if meta.chunk0 == 0 || meta.chunk0 > meta.dim0 {
-                return OmError_t::ERROR_INVALID_CHUNK_DIMENSIONS;
-            }
-            if meta.chunk1 == 0 || meta.chunk1 > meta.dim1 {
-                return OmError_t::ERROR_INVALID_CHUNK_DIMENSIONS;
-            }
-            OmError_t::ERROR_OK
-        }
-        OmMemoryLayout_t::OM_MEMORY_LAYOUT_ARRAY => {
-            if buffer_size < size_of::<OmVariableArrayV3_t>() as u64 {
-                return OmError_t::ERROR_OUT_OF_BOUND_READ;
-            }
-            let meta: OmVariableArrayV3_t = read_struct(src as *const u8);
-            let expected = om_variable_write_numeric_array_size(
-                meta.name_size,
-                meta.children_count,
-                meta.dimension_count,
-            );
-            if (expected as u64) > buffer_size {
-                return OmError_t::ERROR_OUT_OF_BOUND_READ;
-            }
-            if meta.dimension_count == 0 {
-                return OmError_t::ERROR_INVALID_DIMENSIONS;
-            }
-            OmError_t::ERROR_OK
-        }
-        OmMemoryLayout_t::OM_MEMORY_LAYOUT_SCALAR => {
-            if buffer_size < size_of::<OmVariableV3_t>() as u64 {
-                return OmError_t::ERROR_OUT_OF_BOUND_READ;
-            }
-            let meta: OmVariableV3_t = read_struct(src as *const u8);
-            let string_size: u64 = if meta.data_type == OmDataType_t::DATA_TYPE_STRING as u8 {
-                let string_size_offset =
-                    size_of::<OmVariableV3_t>() as u64 + 16 * meta.children_count as u64;
-                if string_size_offset + size_of::<u64>() as u64 > buffer_size {
-                    return OmError_t::ERROR_OUT_OF_BOUND_READ;
-                }
-                read_u64_unaligned((src as *const u8).add(string_size_offset as usize))
-            } else {
-                0
-            };
-            let data_type = match OmDataType_t::try_from(meta.data_type) {
-                Ok(value) => value,
-                Err(()) => return OmError_t::ERROR_INVALID_DATA_TYPE,
-            };
-            let expected = om_variable_write_scalar_size(
-                meta.name_size,
-                meta.children_count,
-                data_type,
-                string_size,
-            );
-            if (expected as u64) > buffer_size {
-                return OmError_t::ERROR_OUT_OF_BOUND_READ;
-            }
-            OmError_t::ERROR_OK
-        }
+    let length = match usize::try_from(buffer_size) {
+        Ok(length) if length <= isize::MAX as usize => length,
+        _ => return OmError_t::ERROR_OUT_OF_BOUND_READ,
+    };
+    // SAFETY: the caller of this raw ABI must provide buffer_size readable bytes.
+    // The bounded parser establishes all field and payload lengths before access.
+    let bytes = core::slice::from_raw_parts(src.cast::<u8>(), length);
+    match crate::format::VariableView::parse(bytes) {
+        Ok(_) => OmError_t::ERROR_OK,
+        Err(error) => error,
     }
 }

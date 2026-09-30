@@ -1,18 +1,22 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
-#![cfg_attr(feature = "portable-simd", feature(portable_simd))]
 
-pub mod bitpack_;
-pub mod bitutil;
+#[cfg(not(any(feature = "legacy-codec", feature = "independent-codec")))]
+compile_error!("enable either legacy-codec (default) or independent-codec");
+
+// Compatibility paths for existing Rust consumers and comparison tooling.
+// Algorithms live exclusively in the selected codec crates.
+#[cfg(all(
+    feature = "legacy-codec",
+    any(not(feature = "independent-codec"), feature = "legacy-reference")
+))]
+pub use om_codec_legacy::{bitpack_, bitutil, conf, fp, vint, vp4, DecodeError};
 pub mod common;
-pub mod conf;
 pub mod decoder;
 pub mod delta2d;
 pub mod encoder;
 pub mod file;
-pub mod fp;
+pub mod format;
 pub mod variable;
-pub mod vint;
-pub mod vp4;
 
 pub use common::{
     divide_round_up, om_common_copy16, om_common_copy32, om_common_copy64, om_common_copy8,
@@ -47,3 +51,5 @@ pub use variable::{
     om_variable_write_scalar, om_variable_write_scalar_size, OmHeaderV1_t, OmHeaderV3_t,
     OmVariableArrayV3_t, OmVariableV3_t, OmVariable_t,
 };
+
+mod codec;

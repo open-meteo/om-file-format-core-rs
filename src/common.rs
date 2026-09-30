@@ -108,7 +108,7 @@ impl TryFrom<u8> for OmCompression_t {
 pub const LUT_CHUNK_COUNT: u64 = 64;
 
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
-pub unsafe extern "C" fn om_error_string(error: OmError_t) -> *const i8 {
+pub unsafe extern "C" fn om_error_string(error: OmError_t) -> *const core::ffi::c_char {
     match error {
         OmError_t::ERROR_OK => c"OK".as_ptr(),
         OmError_t::ERROR_INVALID_COMPRESSION_TYPE => c"Invalid compression type".as_ptr(),
@@ -127,41 +127,19 @@ pub unsafe extern "C" fn om_error_string(error: OmError_t) -> *const i8 {
     }
 }
 
-#[inline]
-fn data_type_to_bytes(dt: OmDataType_t) -> u8 {
-    match dt {
-        OmDataType_t::DATA_TYPE_NONE => 0,
-        OmDataType_t::DATA_TYPE_INT8
-        | OmDataType_t::DATA_TYPE_UINT8
-        | OmDataType_t::DATA_TYPE_INT8_ARRAY
-        | OmDataType_t::DATA_TYPE_UINT8_ARRAY => 1,
-        OmDataType_t::DATA_TYPE_INT16
-        | OmDataType_t::DATA_TYPE_UINT16
-        | OmDataType_t::DATA_TYPE_INT16_ARRAY
-        | OmDataType_t::DATA_TYPE_UINT16_ARRAY => 2,
-        OmDataType_t::DATA_TYPE_INT32
-        | OmDataType_t::DATA_TYPE_UINT32
-        | OmDataType_t::DATA_TYPE_FLOAT
-        | OmDataType_t::DATA_TYPE_INT32_ARRAY
-        | OmDataType_t::DATA_TYPE_UINT32_ARRAY
-        | OmDataType_t::DATA_TYPE_FLOAT_ARRAY => 4,
-        OmDataType_t::DATA_TYPE_INT64
-        | OmDataType_t::DATA_TYPE_UINT64
-        | OmDataType_t::DATA_TYPE_DOUBLE
-        | OmDataType_t::DATA_TYPE_INT64_ARRAY
-        | OmDataType_t::DATA_TYPE_UINT64_ARRAY
-        | OmDataType_t::DATA_TYPE_DOUBLE_ARRAY => 8,
-        OmDataType_t::DATA_TYPE_STRING | OmDataType_t::DATA_TYPE_STRING_ARRAY => 0,
-    }
-}
-
 #[inline(always)]
 pub fn om_get_bytes_per_element(data_type: OmDataType_t, error: &mut OmError_t) -> u8 {
-    let b = data_type_to_bytes(data_type);
-    if b == 0 {
-        *error = OmError_t::ERROR_INVALID_DATA_TYPE;
+    use OmDataType_t::*;
+    match data_type {
+        DATA_TYPE_INT8_ARRAY | DATA_TYPE_UINT8_ARRAY => 1,
+        DATA_TYPE_INT16_ARRAY | DATA_TYPE_UINT16_ARRAY => 2,
+        DATA_TYPE_INT32_ARRAY | DATA_TYPE_UINT32_ARRAY | DATA_TYPE_FLOAT_ARRAY => 4,
+        DATA_TYPE_INT64_ARRAY | DATA_TYPE_UINT64_ARRAY | DATA_TYPE_DOUBLE_ARRAY => 8,
+        _ => {
+            *error = OmError_t::ERROR_INVALID_DATA_TYPE;
+            0
+        }
     }
-    b
 }
 
 #[inline(always)]
@@ -170,43 +148,26 @@ pub fn om_get_bytes_per_element_compressed(
     compression: OmCompression_t,
     error: &mut OmError_t,
 ) -> u8 {
+    use OmCompression_t::*;
+    use OmDataType_t::*;
     match compression {
-        OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16
-        | OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16_LOGARITHMIC => match data_type {
-            OmDataType_t::DATA_TYPE_FLOAT | OmDataType_t::DATA_TYPE_FLOAT_ARRAY => 2,
-            _ => {
-                *error = OmError_t::ERROR_INVALID_DATA_TYPE;
-                0
+        COMPRESSION_PFOR_DELTA2D_INT16 | COMPRESSION_PFOR_DELTA2D_INT16_LOGARITHMIC => {
+            if data_type == DATA_TYPE_FLOAT_ARRAY {
+                return 2;
             }
-        },
-        OmCompression_t::COMPRESSION_PFOR_DELTA2D => match data_type {
-            OmDataType_t::DATA_TYPE_FLOAT
-            | OmDataType_t::DATA_TYPE_FLOAT_ARRAY
-            | OmDataType_t::DATA_TYPE_INT32
-            | OmDataType_t::DATA_TYPE_UINT32
-            | OmDataType_t::DATA_TYPE_INT32_ARRAY
-            | OmDataType_t::DATA_TYPE_UINT32_ARRAY => 4,
-            OmDataType_t::DATA_TYPE_DOUBLE
-            | OmDataType_t::DATA_TYPE_DOUBLE_ARRAY
-            | OmDataType_t::DATA_TYPE_INT64
-            | OmDataType_t::DATA_TYPE_UINT64
-            | OmDataType_t::DATA_TYPE_INT64_ARRAY
-            | OmDataType_t::DATA_TYPE_UINT64_ARRAY => 8,
-            _ => {
+            *error = OmError_t::ERROR_INVALID_DATA_TYPE;
+        }
+        COMPRESSION_FPX_XOR2D => {
+            if !matches!(data_type, DATA_TYPE_FLOAT_ARRAY | DATA_TYPE_DOUBLE_ARRAY) {
                 *error = OmError_t::ERROR_INVALID_DATA_TYPE;
-                0
             }
-        },
-        OmCompression_t::COMPRESSION_FPX_XOR2D => match data_type {
-            OmDataType_t::DATA_TYPE_FLOAT | OmDataType_t::DATA_TYPE_FLOAT_ARRAY => 4,
-            OmDataType_t::DATA_TYPE_DOUBLE | OmDataType_t::DATA_TYPE_DOUBLE_ARRAY => 8,
-            _ => {
-                *error = OmError_t::ERROR_INVALID_DATA_TYPE;
-                0
-            }
-        },
-        OmCompression_t::COMPRESSION_NONE => om_get_bytes_per_element(data_type, error),
+        }
+        COMPRESSION_PFOR_DELTA2D => {}
+        COMPRESSION_NONE => {
+            *error = OmError_t::ERROR_INVALID_COMPRESSION_TYPE;
+        }
     }
+    om_get_bytes_per_element(data_type, error)
 }
 
 #[inline(always)]
@@ -259,32 +220,7 @@ fn copy_float_to_int32_impl(src: &[f32], dst: &mut [i32], scale_factor: f32, add
 }
 
 #[inline(always)]
-pub fn om_common_copy_float_to_int16(
-    src: &[f32],
-    dst: &mut [i16],
-    scale_factor: f32,
-    add_offset: f32,
-) {
-    copy_float_to_int16_impl(src, dst, scale_factor, add_offset);
-}
-
-#[inline(always)]
-pub fn om_common_copy_float_to_int32(
-    src: &[f32],
-    dst: &mut [i32],
-    scale_factor: f32,
-    add_offset: f32,
-) {
-    copy_float_to_int32_impl(src, dst, scale_factor, add_offset);
-}
-
-#[inline(always)]
-pub fn om_common_copy_double_to_int64(
-    src: &[f64],
-    dst: &mut [i64],
-    scale_factor: f32,
-    add_offset: f32,
-) {
+fn copy_double_to_int64_impl(src: &[f64], dst: &mut [i64], scale_factor: f32, add_offset: f32) {
     for (s, d) in src.iter().zip(dst.iter_mut()) {
         let val = *s;
         *d = if val.is_nan() {
@@ -327,12 +263,7 @@ pub fn om_common_copy_float_to_int16_log10(src: &[f32], dst: &mut [i16], scale_f
 }
 
 #[inline(always)]
-pub fn om_common_copy_int16_to_float(
-    src: &[i16],
-    dst: &mut [f32],
-    scale_factor: f32,
-    add_offset: f32,
-) {
+fn copy_int16_to_float_impl(src: &[i16], dst: &mut [f32], scale_factor: f32, add_offset: f32) {
     for (s, d) in src.iter().zip(dst.iter_mut()) {
         let val = *s;
         *d = if val == i16::MAX {
@@ -344,12 +275,7 @@ pub fn om_common_copy_int16_to_float(
 }
 
 #[inline(always)]
-pub fn om_common_copy_int32_to_float(
-    src: &[i32],
-    dst: &mut [f32],
-    scale_factor: f32,
-    add_offset: f32,
-) {
+fn copy_int32_to_float_impl(src: &[i32], dst: &mut [f32], scale_factor: f32, add_offset: f32) {
     for (s, d) in src.iter().zip(dst.iter_mut()) {
         let val = *s;
         *d = if val == i32::MAX {
@@ -361,12 +287,7 @@ pub fn om_common_copy_int32_to_float(
 }
 
 #[inline(always)]
-pub fn om_common_copy_int64_to_double(
-    src: &[i64],
-    dst: &mut [f64],
-    scale_factor: f32,
-    add_offset: f32,
-) {
+fn copy_int64_to_double_impl(src: &[i64], dst: &mut [f64], scale_factor: f32, add_offset: f32) {
     for (s, d) in src.iter().zip(dst.iter_mut()) {
         let val = *s;
         *d = if val == i64::MAX {
@@ -375,6 +296,145 @@ pub fn om_common_copy_int64_to_double(
             val as f64 / scale_factor as f64 - add_offset as f64
         };
     }
+}
+
+// Compile the same readable loops for each supported CPU tier. A globally
+// baseline build otherwise scalarizes rounding/conversion even on an AVX2 host.
+// The algorithms contain no SIMD intrinsics and remain shared with ARM/WASM.
+macro_rules! conversions {
+    ($emit:ident $(, $feature:literal)?) => {
+        $emit!(om_common_copy_float_to_int16, copy_float_to_int16_impl, f32, i16 $(, $feature)?);
+        $emit!(om_common_copy_float_to_int32, copy_float_to_int32_impl, f32, i32 $(, $feature)?);
+        $emit!(om_common_copy_double_to_int64, copy_double_to_int64_impl, f64, i64 $(, $feature)?);
+        $emit!(om_common_copy_int16_to_float, copy_int16_to_float_impl, i16, f32 $(, $feature)?);
+        $emit!(om_common_copy_int32_to_float, copy_int32_to_float_impl, i32, f32 $(, $feature)?);
+        $emit!(om_common_copy_int64_to_double, copy_int64_to_double_impl, i64, f64 $(, $feature)?);
+    };
+}
+
+#[cfg(target_arch = "x86_64")]
+mod conversion_x86 {
+    macro_rules! kernel {
+        ($name:ident, $algorithm:ident, $src:ty, $dst:ty, $features:literal) => {
+            #[target_feature(enable = $features)]
+            pub(in crate::common) unsafe fn $name(
+                src: &[$src],
+                dst: &mut [$dst],
+                scale: f32,
+                offset: f32,
+            ) {
+                super::super::$algorithm(src, dst, scale, offset);
+            }
+        };
+    }
+    pub(super) mod avx2 {
+        conversions!(kernel, "avx2");
+    }
+    pub(super) mod avx512 {
+        conversions!(kernel, "avx512f,avx512dq");
+    }
+}
+
+macro_rules! dispatch_conversion {
+    ($name:ident, $algorithm:ident, $src:ty, $dst:ty) => {
+        #[inline]
+        pub fn $name(src: &[$src], dst: &mut [$dst], scale_factor: f32, add_offset: f32) {
+            #[cfg(target_arch = "x86_64")]
+            {
+                if std::arch::is_x86_feature_detected!("avx512f")
+                    && std::arch::is_x86_feature_detected!("avx512dq")
+                {
+                    // SAFETY: both features required by the shared-loop kernel
+                    // are available; slice bounds are enforced by zip iteration.
+                    return unsafe {
+                        conversion_x86::avx512::$name(src, dst, scale_factor, add_offset)
+                    };
+                }
+                if std::arch::is_x86_feature_detected!("avx2") {
+                    // SAFETY: AVX2 detected, with the same exact slice contract.
+                    return unsafe {
+                        conversion_x86::avx2::$name(src, dst, scale_factor, add_offset)
+                    };
+                }
+            }
+            $algorithm(src, dst, scale_factor, add_offset);
+        }
+    };
+}
+
+conversions!(dispatch_conversion);
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod conversion_backend_tests {
+    use super::*;
+
+    macro_rules! compare_backends {
+        ($name:ident, $algorithm:ident, $src:ty, $dst:ty) => {
+            #[test]
+            fn $name() {
+                let values = [
+                    0.0,
+                    -0.0,
+                    0.5,
+                    -0.5,
+                    3.5,
+                    -3.5,
+                    32767.0,
+                    -32768.0,
+                    2147483648.0,
+                    -2147483648.0,
+                    f64::NAN,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    <$src>::MIN as f64,
+                    <$src>::MAX as f64,
+                ];
+                for length in 0..=65 {
+                    let input: Vec<$src> = (0..length)
+                        .map(|i| values[i % values.len()] as $src)
+                        .collect();
+                    for (scale, offset) in [
+                        (1.0, 0.0),
+                        (-2.0, 1.5),
+                        (0.0, 0.0),
+                        (f32::NAN, 1.0),
+                        (f32::INFINITY, -1.0),
+                    ] {
+                        let mut expected = vec![0 as $dst; length];
+                        $algorithm(&input, &mut expected, scale, offset);
+                        let mut actual = vec![0 as $dst; length];
+                        let check = |actual: &[$dst]| {
+                            for (&a, &b) in actual.iter().zip(&expected) {
+                                assert!(
+                                    a.to_ne_bytes() == b.to_ne_bytes()
+                                        || ((a as f64).is_nan() && (b as f64).is_nan()),
+                                    "{} len={length}: {a:?} != {b:?}",
+                                    stringify!($name)
+                                );
+                            }
+                        };
+                        if std::arch::is_x86_feature_detected!("avx2") {
+                            // SAFETY: feature detected; both buffers have length elements.
+                            unsafe {
+                                conversion_x86::avx2::$name(&input, &mut actual, scale, offset);
+                            }
+                            check(&actual);
+                        }
+                        if std::arch::is_x86_feature_detected!("avx512f")
+                            && std::arch::is_x86_feature_detected!("avx512dq")
+                        {
+                            // SAFETY: both kernel features detected, with exact buffers.
+                            unsafe {
+                                conversion_x86::avx512::$name(&input, &mut actual, scale, offset);
+                            }
+                            check(&actual);
+                        }
+                    }
+                }
+            }
+        };
+    }
+    conversions!(compare_backends);
 }
 
 #[inline(always)]
