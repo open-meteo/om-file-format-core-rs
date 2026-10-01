@@ -1,15 +1,5 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 
-#[cfg(not(any(feature = "legacy-codec", feature = "independent-codec")))]
-compile_error!("enable either legacy-codec (default) or independent-codec");
-
-// Compatibility paths for existing Rust consumers and comparison tooling.
-// Algorithms live exclusively in the selected codec crates.
-#[cfg(all(
-    feature = "legacy-codec",
-    any(not(feature = "independent-codec"), feature = "legacy-reference")
-))]
-pub use om_codec_legacy::{bitpack_, bitutil, conf, fp, vint, vp4, DecodeError};
 pub mod common;
 pub mod decoder;
 pub mod delta2d;
@@ -52,4 +42,5 @@ pub use variable::{
     OmVariableArrayV3_t, OmVariableV3_t, OmVariable_t,
 };
 
-mod codec;
+pub mod codec;
+mod codec_adapter;

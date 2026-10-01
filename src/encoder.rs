@@ -193,7 +193,7 @@ pub unsafe extern "C" fn om_encoder_init(
     if encoder.is_null() || dimensions.is_null() || chunks.is_null() {
         return OmError_t::ERROR_INVALID_PARAMETER;
     }
-    if dimension_count == 0 || crate::codec::span(dimension_count, 8).is_err() {
+    if dimension_count == 0 || crate::codec_adapter::span(dimension_count, 8).is_err() {
         return OmError_t::ERROR_INVALID_DIMENSIONS;
     }
     let (mut total, mut chunk_total) = (1u64, 1u64);
@@ -234,17 +234,21 @@ pub unsafe extern "C" fn om_encoder_init(
     if error != OmError_t::ERROR_OK {
         return error;
     }
-    if crate::codec::span(total, enc.bytes_per_element as usize).is_err()
-        || crate::codec::span(chunk_total, enc.bytes_per_element_compressed as usize).is_err()
-        || crate::codec::compressed_capacity(chunk_total, enc.bytes_per_element_compressed as usize)
+    if crate::codec_adapter::span(total, enc.bytes_per_element as usize).is_err()
+        || crate::codec_adapter::span(chunk_total, enc.bytes_per_element_compressed as usize)
             .is_err()
+        || crate::codec_adapter::compressed_capacity(
+            chunk_total,
+            enc.bytes_per_element_compressed as usize,
+        )
+        .is_err()
     {
         return OmError_t::ERROR_INVALID_DIMENSIONS;
     }
     error
 }
 
-// ─── Migration helpers over caller-owned raw state ─────────────────────────
+// ─── Helpers over caller-owned raw state ─────────────────────────
 
 #[cfg_attr(feature = "benchmark-no-export", inline(always))]
 /// # Safety
@@ -288,7 +292,7 @@ pub unsafe extern "C" fn om_encoder_chunk_buffer_size(encoder: *const OmEncoder_
     let Some(encoder) = encoder.as_ref() else {
         return 0;
     };
-    if encoder.chunks.is_null() || crate::codec::span(encoder.dimension_count, 8).is_err() {
+    if encoder.chunks.is_null() || crate::codec_adapter::span(encoder.dimension_count, 8).is_err() {
         return 0;
     }
     let mut count = 1u64;
@@ -314,7 +318,7 @@ pub unsafe extern "C" fn om_encoder_compressed_chunk_buffer_size(
     let Some(encoder) = encoder.as_ref() else {
         return 0;
     };
-    if encoder.chunks.is_null() || crate::codec::span(encoder.dimension_count, 8).is_err() {
+    if encoder.chunks.is_null() || crate::codec_adapter::span(encoder.dimension_count, 8).is_err() {
         return 0;
     }
     let mut count = 1u64;
@@ -324,7 +328,7 @@ pub unsafe extern "C" fn om_encoder_compressed_chunk_buffer_size(
         };
         count = next;
     }
-    crate::codec::compressed_capacity(count, encoder.bytes_per_element_compressed as usize)
+    crate::codec_adapter::compressed_capacity(count, encoder.bytes_per_element_compressed as usize)
         .map(|n| n as u64)
         .unwrap_or(0)
 }
@@ -462,7 +466,7 @@ pub unsafe extern "C" fn om_encoder_compress_chunk(
             if i == 0 {
                 // All elements copied — apply filter then compress
                 om_encode_filter(dt, ct, chunk_buffer, length_in_chunk, length_last);
-                return crate::codec::encode(dt, ct, chunk_buffer, length_in_chunk, out)
+                return crate::codec_adapter::encode(dt, ct, chunk_buffer, length_in_chunk, out)
                     .unwrap_or(0);
             }
         }
@@ -483,7 +487,7 @@ pub unsafe extern "C" fn om_encoder_lut_buffer_size(
     look_up_table: *const u64,
     look_up_table_count: u64,
 ) -> u64 {
-    crate::codec::lut_buffer_size(look_up_table, look_up_table_count)
+    crate::codec_adapter::lut_buffer_size(look_up_table, look_up_table_count)
 }
 /// # Safety
 /// Input is initialized/aligned and disjoint from the writable output allocation
@@ -495,7 +499,7 @@ pub unsafe extern "C" fn om_encoder_compress_lut(
     out: *mut u8,
     compressed_lut_buffer_size: u64,
 ) -> u64 {
-    crate::codec::compress_lut(
+    crate::codec_adapter::compress_lut(
         look_up_table,
         look_up_table_count,
         out,
@@ -517,7 +521,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unaddressable_layout_with_either_codec() {
+    fn rejects_unaddressable_layout() {
         let chunks = [1u64, 1];
         for dimensions in [[u64::MAX, 2], [isize::MAX as u64, 1]] {
             // SAFETY: this ABI struct contains only integers, floats and raw

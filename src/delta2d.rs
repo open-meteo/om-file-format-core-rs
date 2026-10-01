@@ -77,6 +77,7 @@ unsafe fn delta2d_encode8_width_avx512<const WIDTH: usize>(length0: usize, data:
 }
 
 #[inline]
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 fn is_i8_avx512_width(length1: usize) -> bool {
     matches!(length1, 128 | 512)
 }
@@ -407,6 +408,7 @@ unsafe fn delta2d_encode_xor_words_avx512(length0: usize, length1: usize, data: 
 }
 
 #[inline]
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 fn is_xor_avx512_width(length1: usize) -> bool {
     matches!(length1, 32 | 128 | 512)
 }

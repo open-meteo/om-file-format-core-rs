@@ -11,13 +11,8 @@ crate-type = ["staticlib", "lib"]
 rand = "0.8"
 
 [features]
-default = ["legacy-codec"]
-legacy-codec = ["dep:om-codec-legacy"]
-benchmark-no-export = ["om-codec-legacy?/benchmark-no-export"]
-independent-codec = ["dep:om-codec"]
-# Developer-only access to the preserved translated codec for comparisons.
-legacy-reference = ["legacy-codec"]
-
-[dependencies]
-om-codec = { path = "../om-codec", optional = true }
-om-codec-legacy = { path = "../om-codec-legacy", optional = true }
+default = []
+# Suppress unmangled OM symbols only for same-process C/Rust comparisons.
+benchmark-no-export = []
+# Exclude handwritten codec SIMD; LLVM auto-vectorization is still permitted.
+force-scalar = []

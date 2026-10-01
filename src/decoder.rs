@@ -62,6 +62,12 @@ pub struct OmDecoder_indexRead_t {
 
 pub type OmDecoder_dataRead_t = OmDecoder_indexRead_t;
 
+/// Size of caller-owned decoder storage for this target's C ABI.
+#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+pub extern "C" fn om_decoder_size() -> usize {
+    size_of::<OmDecoder_t>()
+}
+
 // ─── Size assertions ────────────────────────────────────────────────────────
 
 const _: () = assert!(size_of::<OmRange_t>() == 16);
@@ -397,6 +403,7 @@ pub unsafe extern "C" fn om_decoder_init(
     }
 
     // Compute lut_chunk_length for V3
+    let compressed_lut = lut_chunk_length > 0;
     if lut_chunk_length > 0 {
         let Some(lut_entries) = n_chunks.checked_add(1) else {
             return OmError_t::ERROR_INVALID_DIMENSIONS;
@@ -446,12 +453,26 @@ pub unsafe extern "C" fn om_decoder_init(
         om_get_bytes_per_element_compressed(data_type, compression, &mut error);
     {
         for count in [total_elements, chunk_elements, cube_elements] {
-            if crate::codec::span(count, dec.bytes_per_element as usize).is_err() {
+            if crate::codec_adapter::span(count, dec.bytes_per_element as usize).is_err() {
                 return OmError_t::ERROR_INVALID_DIMENSIONS;
             }
         }
         if lut_start.checked_add(lut_size).is_none() {
             return OmError_t::ERROR_INVALID_DIMENSIONS;
+        }
+        if compressed_lut {
+            // A zero slot would incorrectly select the legacy flat-LUT path.
+            // All V3 slots occupy the same padded span, including the final slot.
+            let slots = divide_round_up(n_chunks + 1, LUT_CHUNK_COUNT);
+            if lut_chunk_length == 0 || lut_size % slots != 0 {
+                return OmError_t::ERROR_OUT_OF_BOUND_READ;
+            }
+        } else if n_chunks
+            .checked_mul(size_of::<u64>() as u64)
+            .and_then(|size| lut_start.checked_add(size))
+            .is_none()
+        {
+            return OmError_t::ERROR_OUT_OF_BOUND_READ;
         }
     }
     error
@@ -622,7 +643,7 @@ pub unsafe extern "C" fn om_decoder_next_data_read(
     if decoder.is_null() || data_read.is_null() {
         return false;
     }
-    if index_data.is_null() || crate::codec::span(index_data_size, 1).is_err() {
+    if index_data.is_null() || crate::codec_adapter::span(index_data_size, 1).is_err() {
         if !error.is_null() {
             *error = OmError_t::ERROR_INVALID_PARAMETER;
         }
@@ -704,8 +725,18 @@ pub unsafe extern "C" fn om_decoder_next_data_read(
         }
 
         let om_header_v1_length = size_of::<OmHeaderV1_t>() as u64;
-        let data_start = om_header_v1_length + number_of_chunks * size_of::<u64>() as u64;
-        dr.offset = start_pos + data_start;
+        let data_start = number_of_chunks
+            .checked_mul(size_of::<u64>() as u64)
+            .and_then(|size| om_header_v1_length.checked_add(size));
+        let offset = data_start.and_then(|base| base.checked_add(start_pos));
+        let end = data_start.and_then(|base| base.checked_add(end_pos));
+        let (Some(offset), Some(_)) = (offset, end) else {
+            if !error.is_null() {
+                *error = OmError_t::ERROR_OUT_OF_BOUND_READ;
+            }
+            return false;
+        };
+        dr.offset = offset;
         dr.count = end_pos - start_pos;
         dr.chunkIndex.upperBound = chunk_idx + 1;
         return true;
@@ -743,7 +774,7 @@ pub unsafe extern "C" fn om_decoder_next_data_read(
             }
             return false;
         }
-        if let Err(value) = crate::codec::decode_lut(
+        if let Err(value) = crate::codec_adapter::decode_lut(
             index_data_ptr.add(start as usize),
             lut_chunk_length,
             &mut uncompressed_lut[..this_elem_count as usize],
@@ -783,7 +814,7 @@ pub unsafe extern "C" fn om_decoder_next_data_read(
                 }
                 return false;
             }
-            if let Err(value) = crate::codec::decode_lut(
+            if let Err(value) = crate::codec_adapter::decode_lut(
                 index_data_ptr.add(start as usize),
                 lut_chunk_length,
                 &mut uncompressed_lut[..next_elem_count as usize],
@@ -841,7 +872,7 @@ pub unsafe extern "C" fn om_decoder_read_buffer_size(decoder: *const OmDecoder_t
         return 0;
     }
     let dec = &*decoder;
-    if dec.chunks.is_null() || crate::codec::span(dec.dimensions_count, 8).is_err() {
+    if dec.chunks.is_null() || crate::codec_adapter::span(dec.dimensions_count, 8).is_err() {
         return 0;
     }
     let mut count = 1u64;
@@ -948,7 +979,7 @@ fn decode_chunk(
     let bpe_c = decoder.bytes_per_element_compressed as usize;
     let bpe = decoder.bytes_per_element as usize;
     let uncompressed_bytes = unsafe {
-        crate::codec::decode(
+        crate::codec_adapter::decode(
             data_type,
             compression,
             data,
@@ -1090,7 +1121,7 @@ pub unsafe extern "C" fn om_decoder_decode_chunks(
     if data.is_null()
         || into.is_null()
         || chunk_buffer.is_null()
-        || crate::codec::span(data_size, 1).is_err()
+        || crate::codec_adapter::span(data_size, 1).is_err()
     {
         if !error.is_null() {
             *error = OmError_t::ERROR_INVALID_PARAMETER;
@@ -1154,6 +1185,107 @@ pub unsafe extern "C" fn om_decoder_decode_chunks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn init_rejects_v3_lut_that_cannot_hold_its_slots() {
+        // Aligned metadata with 129 LUT entries, requiring three equal slots.
+        let mut storage = [0u64; 7];
+        let offsets = [2u64];
+        let counts = [1u64];
+        for (size, offset) in [(0, u64::MAX), (1, 0), (2, 0), (4, 0)] {
+            let metadata = OmVariableArrayV3_t {
+                data_type: OmDataType_t::DATA_TYPE_INT32_ARRAY as u8,
+                compression_type: OmCompression_t::COMPRESSION_PFOR_DELTA2D as u8,
+                name_size: 0,
+                children_count: 0,
+                lut_size: size,
+                lut_offset: offset,
+                dimension_count: 1,
+                scale_factor: 1.0,
+                add_offset: 0.0,
+            };
+            // SAFETY: storage includes the complete header and two u64 dimensions.
+            unsafe {
+                storage
+                    .as_mut_ptr()
+                    .cast::<OmVariableArrayV3_t>()
+                    .write(metadata)
+            };
+            storage[5] = 128;
+            storage[6] = 1;
+            let mut decoder = unsafe { core::mem::zeroed::<OmDecoder_t>() };
+            let error = unsafe {
+                om_decoder_init(
+                    &mut decoder,
+                    storage.as_ptr().cast(),
+                    1,
+                    offsets.as_ptr(),
+                    counts.as_ptr(),
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    512,
+                    65536,
+                )
+            };
+            assert_ne!(
+                error,
+                OmError_t::ERROR_OK,
+                "LUT size={size}, offset={offset}"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_lut_absolute_offsets_cannot_wrap() {
+        let metadata = OmHeaderV1_t {
+            magic_number1: b'O',
+            magic_number2: b'M',
+            version: 1,
+            compression_type: 0,
+            scale_factor: 1.0,
+            dim0: 1,
+            dim1: 3,
+            chunk0: 1,
+            chunk1: 1,
+        };
+        let offsets = [0, 1];
+        let counts = [1, 1];
+        // SAFETY: all metadata, request arrays and index buffers remain live;
+        // only the values stored in the index are invalid, not its memory span.
+        unsafe {
+            let mut decoder = core::mem::zeroed::<OmDecoder_t>();
+            assert_eq!(
+                om_decoder_init(
+                    &mut decoder,
+                    (&metadata as *const OmHeaderV1_t).cast(),
+                    2,
+                    offsets.as_ptr(),
+                    counts.as_ptr(),
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    512,
+                    65536
+                ),
+                OmError_t::ERROR_OK
+            );
+            let mut index = core::mem::zeroed::<OmDecoder_indexRead_t>();
+            om_decoder_init_index_read(&decoder, &mut index);
+            assert!(om_decoder_next_index_read(&decoder, &mut index));
+            for entries in [[u64::MAX - 8, u64::MAX], [1, u64::MAX]] {
+                let mut data = core::mem::zeroed::<OmDecoder_dataRead_t>();
+                om_decoder_init_data_read(&mut data, &index);
+                let mut error = OmError_t::ERROR_OK;
+                assert!(!om_decoder_next_data_read(
+                    &decoder,
+                    &mut data,
+                    entries.as_ptr().cast(),
+                    16,
+                    &mut error
+                ));
+                assert_eq!(error, OmError_t::ERROR_OUT_OF_BOUND_READ);
+            }
+        }
+    }
 
     #[test]
     fn test_struct_sizes() {

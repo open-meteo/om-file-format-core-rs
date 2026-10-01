@@ -1,48 +1,46 @@
 # om-file-format-core
 
-The shared Rust OM layer: file metadata, conversions, two-dimensional filters,
-chunk/LUT orchestration and the compatibility ABI. Compression algorithms live in
-separate crates:
+The Rust OM implementation in one dependency-free production crate: metadata,
+conversions, two-dimensional filters, chunk/LUT orchestration, the active OM ABI,
+and bounded integer/FPX compression in `codec`. No C or legacy codec fallback.
 
-- `om-codec-legacy`: preserved GPL-2.0-only Rust translation, including its existing
-  optimizations. Selected by default through the `legacy-codec` feature.
-- `om-codec`: independently authored implementation with bounded slice APIs.
-  Selected by `independent-codec`, which takes precedence if both are enabled.
+The codec was independently implemented from documented wire behavior and
+synthetic vectors. Compatibility is checked through a compact C-generated corpus,
+cross-decoding and roundtrips. Existing source notices remain intact.
 
-For an independent-only dependency graph, disable default features:
+Codec APIs take slices and return consumed/written lengths. They require no hidden
+input padding; output may be partially modified on error. FPX uses integer bit
+patterns to preserve NaN payloads and signed zero. Raw OM FFI entry points retain
+their caller pointer, allocation and ownership requirements.
+
+From this crate directory or the parent workspace:
 
 ```sh
-cargo test --offline -p om-file-format-core --no-default-features --features independent-codec
+cargo test --offline -p om-file-format-core
+cargo test --offline -p om-file-format-core --features force-scalar
+cargo clippy --offline -p om-file-format-core --all-targets
+cargo fmt -p om-file-format-core --check
+cargo tree --offline -p om-file-format-core --edges normal
 ```
 
-For the translated backend and its own unit tests:
+`force-scalar` excludes handwritten SIMD in the codec; compiler auto-vectorization
+and the OM layer's filter/conversion kernels are unaffected. The codec module
+forbids unsafe code in this configuration. With default features, optional x86
+kernels use runtime dispatch outside stream loops and an SSE2 baseline. Native
+service builds may use `RUSTFLAGS='-C target-cpu=native'`; distributable x86 builds
+use `RUSTFLAGS='-C target-cpu=x86-64'`. Run `stream_backend_tests` to exercise explicit
+fallbacks even on an AVX2 host. Emscripten requires SIMD128 and specializes FPX32.
+Platform qualification and performance work remain ongoing.
+
+`benchmark-no-export` suppresses unmangled OM ABI symbols for same-process C/Rust
+comparisons. It is not a production backend. From the workspace root:
 
 ```sh
-cargo test --offline -p om-file-format-core -p om-codec-legacy
-```
-
-`legacy-reference` exposes the old Rust module paths for comparison tooling even
-when the independent backend is selected. `benchmark-no-export` suppresses unmangled
-OM ABI names for same-process comparisons with C. These features do not change the
-default backend of the higher-level `omfiles` crate, which continues to select C.
-
-The internal `src/codec/mod.rs` selects an adapter at compile time; shared
-`encoder.rs` and `decoder.rs` do not import either codec implementation. Layout and
-scratch-size validation applies to both backends. Backend-specific capacities and
-raw buffer contracts remain in their adapters. Existing public Rust module paths
-are compatibility re-exports of `om-codec-legacy`.
-
-To compare either backend with C through `omfiles`:
-
-```sh
+cargo test --offline -p omfiles --no-default-features --features use-rust-core
 cargo test --offline -p omfiles --features use-c-backend,use-rust-core
-cargo test --offline -p omfiles --features independent-codec,legacy-reference
+rust/rust-omfiles/scripts/bench_compare.sh
 ```
 
-The `omfiles` dependency currently retains the core's default features, so its
-independent configuration also builds the legacy dependency. Use the core's
-independent-only command above to verify dependency exclusion.
-
-The legacy raw codec APIs retain their unsafe buffer/padding contracts. Selecting
-the independent backend enables bounded decoding; feature selection alone does not
-make legacy lengthless decoders safe.
+The consumer's existing default C configuration remains until its separate cutover.
+The old standalone `om-codec` and translated `om-codec-legacy` directories are
+inactive archives, outside the workspace and this crate's dependency graph.

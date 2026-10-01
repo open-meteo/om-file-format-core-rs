@@ -195,26 +195,20 @@ fn copy_float_to_int16_impl(src: &[f32], dst: &mut [i16], scale_factor: f32, add
 fn copy_float_to_int32_impl(src: &[f32], dst: &mut [i32], scale_factor: f32, add_offset: f32) {
     for (s, d) in src.iter().zip(dst.iter_mut()) {
         let val = *s;
-        *d = if val.is_nan() {
+        let rounded = ((val + add_offset) * scale_factor).round();
+        // Unlike clamp, max/min select the finite operand for a NaN. Thus
+        // every lane is representable before the conversion, including lanes
+        // whose result will be replaced by a sentinel or generated-NaN zero.
+        #[allow(clippy::manual_clamp)]
+        let clamped = rounded.max(i32::MIN as f32).min(2_147_483_520.0);
+        // SAFETY: max/min above guarantee a finite value in the i32 range.
+        let converted = unsafe { clamped.to_int_unchecked::<i32>() };
+        *d = if val.is_nan() || rounded >= 2_147_483_648.0 {
             i32::MAX
+        } else if rounded.is_nan() {
+            0
         } else {
-            let s = (val + add_offset) * scale_factor;
-            let rounded = s.round();
-            if rounded.is_nan() {
-                0
-            } else {
-                let positive_overflow = rounded >= 2_147_483_648.0;
-                let clamped = rounded.clamp(i32::MIN as f32, 2_147_483_520.0);
-                // The clamp proves the value is finite and within the range
-                // representable by i32. Keeping the overflow selection separate
-                // lets LLVM use a packed float-to-int conversion.
-                let converted = unsafe { clamped.to_int_unchecked::<i32>() };
-                if positive_overflow {
-                    i32::MAX
-                } else {
-                    converted
-                }
-            }
+            converted
         };
     }
 }
@@ -620,6 +614,72 @@ mod tests {
         assert_eq!(invalid_scale, [0]);
     }
 
+    #[test]
+    fn float_to_int32_arbitrary_bits_scaling_and_backend_boundaries() {
+        type Convert = fn(&[f32], &mut [i32], f32, f32);
+        let mut values = vec![
+            0.0,
+            -0.0,
+            0.5,
+            -0.5,
+            f32::MIN,
+            f32::MAX,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+        ];
+        for center in [0.5f32, 8_388_608.0, 2_147_483_648.0] {
+            for bits in center.to_bits() - 2..=center.to_bits() + 2 {
+                values.push(f32::from_bits(bits));
+                values.push(-f32::from_bits(bits));
+            }
+        }
+        let mut seed = 42u32;
+        while values.len() < 513 {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            values.push(f32::from_bits(seed));
+        }
+        for count in [0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 65, 127, 128, 129, 513] {
+            let source = &values[..count];
+            for scale in [0.0, 0.001, -2.0, f32::MAX, f32::INFINITY, f32::NAN] {
+                for offset in [0.0, 1.5, f32::MIN, f32::NAN] {
+                    // f64 represents each scaled f32 exactly; round and saturate
+                    // through a wider integer to avoid mirroring the SIMD clamp.
+                    let expected: Vec<i32> = source
+                        .iter()
+                        .map(|&value| {
+                            if value.is_nan() {
+                                return i32::MAX;
+                            }
+                            let scaled = (value + offset) * scale;
+                            let wide = (f64::from(scaled).round()) as i64;
+                            wide.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+                        })
+                        .collect();
+                    let mut actual = vec![0x12345678; count + 2];
+                    let mut check = |convert: Convert| {
+                        actual.fill(0x12345678);
+                        convert(source, &mut actual[1..count + 1], scale, offset);
+                        assert_eq!(&actual[1..count + 1], expected);
+                        assert_eq!(actual[0], 0x12345678);
+                        assert_eq!(actual[count + 1], 0x12345678);
+                    };
+                    check(copy_float_to_int32_impl);
+                    check(om_common_copy_float_to_int32);
+                    #[cfg(target_arch = "x86_64")]
+                    if is_x86_feature_detected!("avx2") {
+                        // SAFETY: feature detected and both spans are exact.
+                        check(|s, d, scale, offset| unsafe {
+                            conversion_x86::avx2::om_common_copy_float_to_int32(s, d, scale, offset)
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     // --- copy_double_to_int64 / copy_int64_to_double round-trip ---
 
     #[test]
@@ -669,3 +729,6 @@ mod tests {
         assert_eq!(src64, dst64);
     }
 }
+
+/// Raw-pointer compatibility exports; slice-based conversions remain in this module.
+pub mod ffi;

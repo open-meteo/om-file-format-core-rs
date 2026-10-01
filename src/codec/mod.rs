@@ -1,25 +1,23 @@
-//! Compile-time selection of the compression adapter used by OM orchestration.
-//! Independent wins when both features are enabled, allowing reference comparisons.
-//! Adapters preserve their backend's existing unsafe ABI buffer contracts.
-use crate::common::OmError_t;
+//! Bounded, independently authored OM wire primitives.
+//!
+//! Calls require only the meaningful input bytes. Output may be partially
+//! modified when an operation returns an error.
+//!
+//! Enable `force-scalar` to exclude handwritten SIMD kernels throughout the
+//! module, including packing, VP4 and FPX. LLVM may still auto-vectorize Rust code.
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
+#![cfg_attr(feature = "force-scalar", forbid(unsafe_code))]
 
-#[cfg(feature = "independent-codec")]
-#[path = "independent.rs"]
-mod selected;
-#[cfg(not(feature = "independent-codec"))]
-#[path = "legacy.rs"]
-mod selected;
+#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
+mod backend;
+mod error;
+pub mod fpx;
+pub mod integer;
+pub mod packing;
+pub mod vp4;
+mod word;
 
-pub(crate) use selected::{
-    compress_lut, compressed_capacity, decode, decode_lut, encode, lut_buffer_size,
-};
-
-/// Validate the byte extent of an element count, returning the converted count.
-pub(crate) fn span(count: u64, bytes: usize) -> Result<usize, OmError_t> {
-    let count = usize::try_from(count).map_err(|_| OmError_t::ERROR_INVALID_PARAMETER)?;
-    count
-        .checked_mul(bytes)
-        .filter(|&n| n <= isize::MAX as usize)
-        .ok_or(OmError_t::ERROR_INVALID_PARAMETER)?;
-    Ok(count)
-}
+pub use error::{Error, Result};
+pub use packing::Layout;
+pub use word::Word;
