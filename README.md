@@ -13,6 +13,18 @@ input padding; output may be partially modified on error. FPX uses integer bit
 patterns to preserve NaN payloads and signed zero. Raw OM FFI entry points retain
 their caller pointer, allocation and ownership requirements.
 
+The maintained C/C++ interface is `include/om_file_format.h`; `include/module.modulemap`
+exposes it to Swift as `OmFileFormatC`. These files declare only the exported OM
+ABI, not legacy codec internals. Update them with ABI changes and run the compiled
+layout comparison against Rust and reference C:
+
+```sh
+cargo test --offline -p omfiles --features use-c-backend,use-rust-core --test compare_abi
+```
+
+Swift's artifact helper packages these files directly; no header generator or
+reference C source is needed by that helper.
+
 From this crate directory or the parent workspace:
 
 ```sh
