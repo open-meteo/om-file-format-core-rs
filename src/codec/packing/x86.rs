@@ -1,6 +1,9 @@
 use crate::codec::{backend::Avx2, Word};
 use core::arch::x86_64::*;
 
+mod wide_full_block;
+mod wide_simd;
+
 pub(super) fn select_packer<T: Word>() -> Option<super::Packer<T>> {
     if T::BITS == 32 && Avx2::detect().is_some() {
         Some(pack_selected::<T>)
@@ -612,6 +615,16 @@ fn unpack_selected<T: Word>(
     layout: super::Layout,
     output: &mut [T],
 ) -> crate::codec::Result<usize> {
+    // Wide u64 values use horizontal wire bits for both layout labels.
+    if T::BITS == 64 && (33..=63).contains(&width) && output.len() == 128 {
+        let len = 16 * usize::from(width);
+        let input = input.get(..len).ok_or(crate::codec::Error::Truncated)?;
+        let output: &mut [T; 128] = output.try_into().unwrap();
+        // SAFETY: the selector proves AVX2, sealed Word identifies u64, and
+        // both input and output spans are exact.
+        unsafe { wide_full_block::unpack(input, width, output) };
+        return Ok(len);
+    }
     if layout == super::Layout::Vertical128 {
         return unpack_sse2(input, width, layout, output);
     }
@@ -849,5 +862,73 @@ unsafe fn unpack_short64<const B: usize>(input: &[u8], output: &mut [u64]) {
         let offset = i * B / 8;
         *value = u64::from(u16::from_le_bytes([last[offset], last[offset + 1]]) >> (i * B % 8))
             & ((1 << B) - 1);
+    }
+}
+
+#[cfg(test)]
+mod wide_tests {
+    use super::*;
+    use crate::codec::{Error, Layout};
+
+    #[test]
+    fn avx2_generated_wide_exact_unaligned() {
+        let Some(avx2) = Avx2::detect() else {
+            assert!(!cfg!(miri), "run this Miri test with AVX2 enabled");
+            return;
+        };
+        for width in 33..=63 {
+            let len = 16 * usize::from(width);
+            let storage = vec![0xffu8; len + 1].into_boxed_slice();
+            let input = &storage[1..];
+            let mask = u64::MAX >> (64 - width);
+            for layout in [Layout::Horizontal, Layout::Vertical128] {
+                let mut output = [0xdeadbeefu64; 130];
+                assert_eq!(
+                    avx2.unpack(input, width, layout, &mut output[1..129]),
+                    Ok(len)
+                );
+                assert_eq!(output[1..129], [mask; 128]);
+                assert_eq!([output[0], output[129]], [0xdeadbeef; 2]);
+                assert_eq!(
+                    avx2.unpack(&input[..len - 1], width, layout, &mut output[1..129]),
+                    Err(Error::Truncated)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn avx2_wide52_exact_unaligned_and_truncated() {
+        let Some(avx2) = Avx2::detect() else {
+            if cfg!(miri) {
+                panic!("run this Miri test with AVX2 enabled");
+            }
+            return;
+        };
+        const SENTINEL: u64 = 0xa55aa55aa55aa55a;
+        for offset in 0..8 {
+            // The allocation ends at the last meaningful byte, including when
+            // the start is unaligned. No unused capacity hides an overread.
+            let input: Box<[u8]> = (0..offset + 832)
+                .map(|i| (i as u8).wrapping_mul(37).wrapping_add(0xa5))
+                .collect();
+            let input = &input[offset..];
+            for layout in [Layout::Horizontal, Layout::Vertical128] {
+                let mut expected = [0u64; 128];
+                super::super::unpack_portable(input, 52, layout, &mut expected).unwrap();
+                let mut output = [SENTINEL; 130];
+                assert_eq!(avx2.unpack(input, 52, layout, &mut output[1..129]), Ok(832));
+                assert_eq!(&output[1..129], &expected);
+                assert_eq!([output[0], output[129]], [SENTINEL; 2]);
+                output.fill(SENTINEL);
+                for end in 0..832 {
+                    assert_eq!(
+                        avx2.unpack(&input[..end], 52, layout, &mut output[1..129]),
+                        Err(Error::Truncated)
+                    );
+                }
+                assert_eq!(output, [SENTINEL; 130]);
+            }
+        }
     }
 }

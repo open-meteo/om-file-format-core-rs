@@ -738,4 +738,47 @@ mod stream_backend_tests {
     fn fpx_stream_backends_match64() {
         fixtures::<u64>();
     }
+
+    #[test]
+    fn fpx_wide52_blocks_preserve_shift_carry_and_tail() {
+        let mut input = vec![0xa5];
+        let mut expected = Vec::new();
+        let start = 0xfff123456789abcdu64;
+        let mut previous = start;
+        for (block, (count, shift)) in [(128usize, 0u8), (128, 7), (128, 12), (7, 64)]
+            .into_iter()
+            .enumerate()
+        {
+            let words: Vec<u64> = (0..count)
+                .map(|i| {
+                    (i as u64 + 1)
+                        .wrapping_mul(0x9e3779b97f4a7c15)
+                        .rotate_left(block as u32 * 7)
+                        & (u64::MAX >> 12)
+                })
+                .collect();
+            input.extend_from_slice(&[shift, 52]);
+            let begin = input.len();
+            input.resize(begin + (count * 52).div_ceil(8), 0);
+            let layout = if count == 128 {
+                Layout::Vertical128
+            } else {
+                Layout::Horizontal
+            };
+            packing::pack(&words, 52, layout, &mut input[begin..]).unwrap();
+            for word in words {
+                previous ^= if shift == 64 {
+                    0
+                } else {
+                    word.reverse_bits() >> shift
+                };
+                expected.push(previous);
+            }
+        }
+        let input = input.into_boxed_slice();
+        let mut actual = vec![0u64; expected.len()];
+        assert_eq!(decode(&input[1..], start, &mut actual), Ok(input.len() - 1));
+        assert_eq!(actual, expected);
+        compare_all::<u64>(&input[1..], actual.len());
+    }
 }

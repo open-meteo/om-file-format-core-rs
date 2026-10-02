@@ -3,7 +3,7 @@ use crate::codec::Word;
 
 // A short final word is assembled without reading beyond the meaningful span.
 #[inline]
-fn load(bytes: &[u8]) -> u64 {
+pub(super) fn load(bytes: &[u8]) -> u64 {
     let mut word = [0; 8];
     word[..bytes.len()].copy_from_slice(bytes);
     u64::from_le_bytes(word)
