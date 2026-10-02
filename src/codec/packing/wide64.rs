@@ -1,11 +1,6 @@
 //! Horizontal wide words, derived from wire bit position `i * B + k`.
 use crate::codec::Word;
 
-macro_rules! eight {
-    (|$i:ident| $body:block) => { eight!(|$i| $body; 0,1,2,3,4,5,6,7); };
-    (|$i:ident| $body:block; $($n:literal),*) => { $( { let $i = $n; $body } )* };
-}
-
 // A short final word is assembled without reading beyond the meaningful span.
 #[inline]
 fn load(bytes: &[u8]) -> u64 {
@@ -22,21 +17,21 @@ fn pack_width<T: Word, const B: usize>(input: &[T], output: &mut [u8]) -> bool {
     for (values, bytes) in full.chunks_exact(8).zip(bytes.chunks_exact_mut(B)) {
         let values: &[T; 8] = values.try_into().unwrap();
         let mut words = [0u64; 8];
-        eight!(|i| {
-            let value = values[i].to_u64();
+        for (i, value) in values.iter().enumerate() {
+            let value = value.to_u64();
             validation |= value;
             let bit = i * B;
             words[bit / 64] |= value << (bit % 64);
             if bit % 64 + B > 64 {
                 words[bit / 64 + 1] |= value >> (64 - bit % 64);
             }
-        });
-        eight!(|i| {
+        }
+        for (i, word) in words.iter().enumerate() {
             if i * 8 < B {
                 let end = (i * 8 + 8).min(B);
-                bytes[i * 8..end].copy_from_slice(&words[i].to_le_bytes()[..end - i * 8]);
+                bytes[i * 8..end].copy_from_slice(&word.to_le_bytes()[..end - i * 8]);
             }
-        });
+        }
     }
     // At most seven values remain. Byte insertion keeps their final padding zero.
     last.fill(0);
@@ -64,7 +59,7 @@ fn unpack_width<T: Word, const B: usize>(input: &[u8], output: &mut [T]) {
     let mask = u64::MAX >> (64 - B);
     for (bytes, values) in bytes.chunks_exact(B).zip(full.chunks_exact_mut(8)) {
         let values: &mut [T; 8] = values.try_into().unwrap();
-        eight!(|i| {
+        for (i, decoded) in values.iter_mut().enumerate() {
             let offset = i * B / 8;
             let shift = i * B % 8;
             let length = (shift + B).div_ceil(8);
@@ -72,8 +67,8 @@ fn unpack_width<T: Word, const B: usize>(input: &[u8], output: &mut [T]) {
             if length > 8 {
                 value |= u64::from(bytes[offset + 8]) << (64 - shift);
             }
-            values[i] = T::from_u64(value & mask);
-        });
+            *decoded = T::from_u64(value & mask);
+        }
     }
     for (i, value) in tail.iter_mut().enumerate() {
         let offset = i * B / 8;

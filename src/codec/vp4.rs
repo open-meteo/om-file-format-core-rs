@@ -956,6 +956,8 @@ fn reconstruct_zero_mode1<T: Word, const TRANSFORM: u8>(
 // Equal-valued first/last groups may overlap safely. Fixed-size copies avoid
 // a group loop plus scalar remainder for the common short u16 runs, while
 // every written element remains inside the exact run slice.
+// C1's slice.fill substitution slowed full/right-edge OM decompression by
+// about 20%/28% on Zen4 in both measurement orders; retain the small cases.
 #[inline]
 fn fill_short_run<T: Word>(run: &mut [T], value: T) {
     let len = run.len();

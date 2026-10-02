@@ -1,603 +1,198 @@
-#[cfg(target_arch = "x86")]
-use core::arch::x86::*;
-#[cfg(target_arch = "x86_64")]
-use core::arch::x86_64::*;
+//! Row-wise delta/XOR filters. Safe loops provide auto-vectorized kernels;
+//! optional x86 ISA selection occurs once per operation, outside the row loops.
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f,avx512bw")]
-#[inline(never)]
-/// `data` must reference `length0 * WIDTH` writable bytes, `WIDTH` must be a
-/// multiple of 64, and the caller must have established AVX-512F/BW support.
-unsafe fn delta2d_decode8_width_avx512<const WIDTH: usize>(length0: usize, data: *mut i8) {
-    let mut previous = data;
-    let mut current = data.add(WIDTH);
-    for _ in 1..length0 {
-        let mut column = 0;
-        macro_rules! add_vector {
-            ($offset:expr) => {{
-                let offset = column + $offset;
-                let previous_values = _mm512_loadu_si512(previous.add(offset).cast());
-                let current_values = _mm512_loadu_si512(current.add(offset).cast());
-                _mm512_storeu_si512(
-                    current.add(offset).cast(),
-                    _mm512_add_epi8(current_values, previous_values),
-                );
-            }};
-        }
-        while column + 256 <= WIDTH {
-            add_vector!(0);
-            add_vector!(64);
-            add_vector!(128);
-            add_vector!(192);
-            column += 256;
-        }
-        while column < WIDTH {
-            add_vector!(0);
-            column += 64;
+// Both helpers receive an exact rectangle with at least two nonempty rows.
+#[inline]
+fn decode_rows<T: Copy>(data: &mut [T], width: usize, combine: impl Fn(T, T) -> T) {
+    let mut rows = data.chunks_exact_mut(width);
+    let mut previous = rows.next().unwrap();
+    for current in rows {
+        for (value, &prior) in current.iter_mut().zip(previous.iter()) {
+            *value = combine(*value, prior);
         }
         previous = current;
-        current = current.add(WIDTH);
     }
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f,avx512bw")]
-#[inline(never)]
-/// `data` must reference `length0 * WIDTH` writable bytes, `WIDTH` must be a
-/// multiple of 64, and the caller must have established AVX-512F/BW support.
-unsafe fn delta2d_encode8_width_avx512<const WIDTH: usize>(length0: usize, data: *mut i8) {
-    let mut current = data.add((length0 - 1) * WIDTH);
-    for _ in (1..length0).rev() {
-        let previous = current.sub(WIDTH);
-        let mut column = 0;
-        macro_rules! subtract_vector {
-            ($offset:expr) => {{
-                let offset = column + $offset;
-                let current_values = _mm512_loadu_si512(current.add(offset).cast());
-                let previous_values = _mm512_loadu_si512(previous.add(offset).cast());
-                _mm512_storeu_si512(
-                    current.add(offset).cast(),
-                    _mm512_sub_epi8(current_values, previous_values),
-                );
-            }};
-        }
-        while column + 256 <= WIDTH {
-            subtract_vector!(0);
-            subtract_vector!(64);
-            subtract_vector!(128);
-            subtract_vector!(192);
-            column += 256;
-        }
-        while column < WIDTH {
-            subtract_vector!(0);
-            column += 64;
+#[inline]
+fn encode_rows<T: Copy>(data: &mut [T], width: usize, combine: impl Fn(T, T) -> T) {
+    let mut rows = data.rchunks_exact_mut(width);
+    let mut current = rows.next().unwrap();
+    for previous in rows {
+        for (value, &prior) in current.iter_mut().zip(previous.iter()) {
+            *value = combine(*value, prior);
         }
         current = previous;
     }
 }
 
-#[inline]
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-fn is_i8_avx512_width(length1: usize) -> bool {
-    matches!(length1, 128 | 512)
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-unsafe fn delta2d_decode8_avx512(length0: usize, length1: usize, data: *mut i8) {
-    match length1 {
-        128 => delta2d_decode8_width_avx512::<128>(length0, data),
-        512 => delta2d_decode8_width_avx512::<512>(length0, data),
-        _ => unreachable!(),
-    }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-unsafe fn delta2d_encode8_avx512(length0: usize, length1: usize, data: *mut i8) {
-    match length1 {
-        128 => delta2d_encode8_width_avx512::<128>(length0, data),
-        512 => delta2d_encode8_width_avx512::<512>(length0, data),
-        _ => unreachable!(),
-    }
-}
-
-macro_rules! define_delta2d_wrapping {
-    (
-        $decode:ident,
-        $encode:ident,
-        $type:ty
-        $(, $feature:tt, $condition:ident, $decode_simd:ident, $encode_simd:ident)?
-    ) => {
-        /// Applies the inverse row-wise delta transform in place.
-        ///
-        /// # Safety
-        ///
-        /// Retained as an unsafe API for compatibility with the translated codec
-        /// internals. A short slice is rejected before pointer traversal begins.
-        #[inline(never)]
-        pub unsafe fn $decode(length0: usize, length1: usize, chunk_buffer: &mut [$type]) {
-            if length0 <= 1 || length1 == 0 {
-                return;
+// Fixed arrays expose common row widths to LLVM. Narrow decoding and wider
+// element encoding keep dynamic rows to avoid strided gather/scatter code.
+#[inline(always)]
+fn fixed_rows<T: Copy, const DECODE: bool, const WIDTH: usize>(
+    data: &mut [T],
+    combine: impl Fn(T, T) -> T,
+) {
+    let (rows, tail) = data.as_chunks_mut::<WIDTH>();
+    debug_assert!(tail.is_empty());
+    if DECODE {
+        let (mut previous, rest) = rows.split_first_mut().unwrap();
+        for current in rest {
+            for column in 0..WIDTH {
+                current[column] = combine(current[column], previous[column]);
             }
-            let length = length0
-                .checked_mul(length1)
-                .expect("delta2d dimensions overflow");
-            let data = chunk_buffer[..length].as_mut_ptr();
-            $(
-                #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-                if $condition(length1) && is_x86_feature_detected!($feature) {
-                    $decode_simd(length0, length1, data);
-                    return;
-                }
-            )?
-            let mut previous = data;
-            let mut current = data.add(length1);
-            for _ in 1..length0 {
-                for column in 0..length1 {
-                    let value = current.add(column);
-                    *value = (*value).wrapping_add(*previous.add(column));
-                }
-                previous = current;
-                current = current.add(length1);
-            }
+            previous = current;
         }
+    } else {
+        let (mut current, rest) = rows.split_last_mut().unwrap();
+        for previous in rest.iter_mut().rev() {
+            for column in 0..WIDTH {
+                current[column] = combine(current[column], previous[column]);
+            }
+            current = previous;
+        }
+    }
+}
 
-        /// Applies the row-wise delta transform in place.
+#[inline(always)]
+fn rows<T: Copy, const DECODE: bool, const SPECIALIZE_ENCODE_32: bool>(
+    data: &mut [T],
+    width: usize,
+    combine: impl Fn(T, T) -> T,
+) {
+    match width {
+        128 => fixed_rows::<T, DECODE, 128>(data, combine),
+        512 => fixed_rows::<T, DECODE, 512>(data, combine),
+        32 if SPECIALIZE_ENCODE_32 && !DECODE => fixed_rows::<T, false, 32>(data, combine),
+        _ if DECODE => decode_rows(data, width, combine),
+        _ => encode_rows(data, width, combine),
+    }
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn rows_avx2<T: Copy, const DECODE: bool, const SPECIALIZE_ENCODE_32: bool>(
+    data: &mut [T],
+    width: usize,
+    combine: impl Fn(T, T) -> T,
+) {
+    rows::<T, DECODE, SPECIALIZE_ENCODE_32>(data, width, combine);
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f,avx512bw")]
+unsafe fn rows_avx512<T: Copy, const DECODE: bool, const SPECIALIZE_ENCODE_32: bool>(
+    data: &mut [T],
+    width: usize,
+    combine: impl Fn(T, T) -> T,
+) {
+    rows::<T, DECODE, SPECIALIZE_ENCODE_32>(data, width, combine);
+}
+
+#[inline]
+fn transform<T: Copy, const DECODE: bool, const SPECIALIZE_ENCODE_32: bool>(
+    data: &mut [T],
+    width: usize,
+    combine: impl Fn(T, T) -> T,
+) {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512bw") {
+            // SAFETY: both required ISA features were detected. The kernel
+            // itself only uses safe slices and wrapping/bitwise operations.
+            unsafe { rows_avx512::<T, DECODE, SPECIALIZE_ENCODE_32>(data, width, combine) };
+            return;
+        }
+        if is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 support was detected before entering this function.
+            unsafe { rows_avx2::<T, DECODE, SPECIALIZE_ENCODE_32>(data, width, combine) };
+            return;
+        }
+    }
+    rows::<T, DECODE, SPECIALIZE_ENCODE_32>(data, width, combine);
+}
+
+macro_rules! integer_filter {
+    ($decode:ident, $encode:ident, $ty:ty, $fixed:literal) => {
+        /// Inverts the row-wise wrapping delta transform.
         ///
-        /// # Safety
-        ///
-        /// Retained as an unsafe API for compatibility with the translated codec
-        /// internals. A short slice is rejected before pointer traversal begins.
+        /// # Panics
+        /// For two or more nonempty rows, panics if the dimensions overflow
+        /// or the slice is shorter than their product.
         #[inline(never)]
-        pub unsafe fn $encode(length0: usize, length1: usize, chunk_buffer: &mut [$type]) {
+        pub fn $decode(length0: usize, length1: usize, data: &mut [$ty]) {
             if length0 <= 1 || length1 == 0 {
                 return;
             }
             let length = length0
                 .checked_mul(length1)
                 .expect("delta2d dimensions overflow");
-            let data = chunk_buffer[..length].as_mut_ptr();
-            $(
-                #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-                if $condition(length1) && is_x86_feature_detected!($feature) {
-                    $encode_simd(length0, length1, data);
-                    return;
-                }
-            )?
-            let mut current = data.add((length0 - 1) * length1);
-            for _ in (1..length0).rev() {
-                let previous = current.sub(length1);
-                for column in 0..length1 {
-                    let value = current.add(column);
-                    *value = (*value).wrapping_sub(*previous.add(column));
-                }
-                current = previous;
+            transform::<_, true, false>(&mut data[..length], length1, <$ty>::wrapping_add);
+        }
+        /// Applies the row-wise wrapping delta transform.
+        ///
+        /// # Panics
+        /// For two or more nonempty rows, panics if the dimensions overflow
+        /// or the slice is shorter than their product.
+        #[inline(never)]
+        pub fn $encode(length0: usize, length1: usize, data: &mut [$ty]) {
+            if length0 <= 1 || length1 == 0 {
+                return;
             }
+            let length = length0
+                .checked_mul(length1)
+                .expect("delta2d dimensions overflow");
+            transform::<_, false, $fixed>(&mut data[..length], length1, <$ty>::wrapping_sub);
         }
     };
 }
+integer_filter!(delta2d_decode8, delta2d_encode8, i8, true);
+integer_filter!(delta2d_decode16, delta2d_encode16, i16, true);
+integer_filter!(delta2d_decode32, delta2d_encode32, i32, false);
+integer_filter!(delta2d_decode64, delta2d_encode64, i64, false);
 
-define_delta2d_wrapping!(
-    delta2d_decode8,
-    delta2d_encode8,
-    i8,
-    "avx512bw",
-    is_i8_avx512_width,
-    delta2d_decode8_avx512,
-    delta2d_encode8_avx512
-);
-define_delta2d_wrapping!(delta2d_decode32, delta2d_encode32, i32);
-define_delta2d_wrapping!(delta2d_decode64, delta2d_encode64, i64);
-
-/// AVX2 avoids the substantial frequency/code-generation penalty observed for
-/// LLVM's otherwise equivalent AVX-512 row loop on Zen 4.
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-unsafe fn delta2d_decode16_avx2(length0: usize, length1: usize, data: *mut i16) {
-    debug_assert_eq!(length1, 128);
-    let mut previous = data;
-    let mut current = data.add(128);
-    for _ in 1..length0 {
-        macro_rules! add_vector {
-            ($column:literal) => {{
-                let previous_values = _mm256_loadu_si256(previous.add($column).cast());
-                let current_values = _mm256_loadu_si256(current.add($column).cast());
-                _mm256_storeu_si256(
-                    current.add($column).cast(),
-                    _mm256_add_epi16(current_values, previous_values),
-                );
-            }};
+macro_rules! xor_filter {
+    ($name:ident, $ty:ty, $decode:literal, $words:ident) => {
+        /// Applies the bit-preserving row-wise XOR transform.
+        ///
+        /// # Panics
+        /// For two or more nonempty rows, panics if the dimensions overflow
+        /// or the slice is shorter than their product.
+        #[inline(never)]
+        pub fn $name(length0: usize, length1: usize, data: &mut [$ty]) {
+            if length0 <= 1 || length1 == 0 {
+                return;
+            }
+            let length = length0
+                .checked_mul(length1)
+                .expect("delta2d dimensions overflow");
+            let data = &mut data[..length];
+            $words::<$decode>(data, length1);
         }
-        add_vector!(0);
-        add_vector!(16);
-        add_vector!(32);
-        add_vector!(48);
-        add_vector!(64);
-        add_vector!(80);
-        add_vector!(96);
-        add_vector!(112);
-        previous = current;
-        current = current.add(128);
-    }
+    };
 }
-
-/// Applies the inverse row-wise `i16` delta transform in place.
-///
-/// # Safety
-///
-/// Retained as an unsafe API for compatibility with the translated codec
-/// internals. A short slice is rejected before pointer traversal begins.
-#[inline(never)]
-pub unsafe fn delta2d_decode16(length0: usize, length1: usize, chunk_buffer: &mut [i16]) {
-    if length0 <= 1 || length1 == 0 {
-        return;
-    }
-    let length = length0
-        .checked_mul(length1)
-        .expect("delta2d dimensions overflow");
-    let data = chunk_buffer[..length].as_mut_ptr();
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if length1 == 128 && is_x86_feature_detected!("avx2") {
-        delta2d_decode16_avx2(length0, length1, data);
-        return;
-    }
-    for row in 1..length0 {
-        let previous = data.add((row - 1) * length1);
-        let current = data.add(row * length1);
-        for column in 0..length1 {
-            *current.add(column) = (*current.add(column)).wrapping_add(*previous.add(column));
-        }
-    }
-}
-
-/// Applies the row-wise `i16` delta transform in place.
-///
-/// # Safety
-///
-/// Retained as an unsafe API for compatibility with the translated codec
-/// internals. A short slice is rejected before pointer traversal begins.
-#[inline(never)]
-pub unsafe fn delta2d_encode16(length0: usize, length1: usize, chunk_buffer: &mut [i16]) {
-    if length0 <= 1 || length1 == 0 {
-        return;
-    }
-    let length = length0
-        .checked_mul(length1)
-        .expect("delta2d dimensions overflow");
-    let data = chunk_buffer[..length].as_mut_ptr();
-    let mut current = data.add((length0 - 1) * length1);
-    for _ in (1..length0).rev() {
-        let previous = current.sub(length1);
-        for column in 0..length1 {
-            let value = current.add(column);
-            *value = (*value).wrapping_sub(*previous.add(column));
-        }
-        current = previous;
-    }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-#[inline(never)]
-unsafe fn xor_words_row_avx2(previous: *const i32, current: *mut i32, length: usize) {
-    let mut column = 0;
-    macro_rules! xor_vector {
-        ($offset:expr) => {{
-            let offset = column + $offset;
-            let previous_values = _mm256_loadu_si256(previous.add(offset).cast());
-            let current_values = _mm256_loadu_si256(current.add(offset).cast());
-            _mm256_storeu_si256(
-                current.add(offset).cast(),
-                _mm256_xor_si256(current_values, previous_values),
-            );
-        }};
-    }
-    while column + 32 <= length {
-        xor_vector!(0);
-        xor_vector!(8);
-        xor_vector!(16);
-        xor_vector!(24);
-        column += 32;
-    }
-    while column + 8 <= length {
-        xor_vector!(0);
-        column += 8;
-    }
-    while column < length {
-        *current.add(column) ^= *previous.add(column);
-        column += 1;
-    }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-#[inline(never)]
-/// `data` must reference `length0 * WIDTH` writable `i32` words, `WIDTH` must
-/// be a multiple of 16, and the caller must have established AVX-512F support.
-unsafe fn delta2d_decode_xor_words_width_avx512<const WIDTH: usize>(
-    length0: usize,
-    data: *mut i32,
-) {
-    let mut previous = data;
-    let mut current = data.add(WIDTH);
-    for _ in 1..length0 {
-        let mut column = 0;
-        macro_rules! xor_vector {
-            ($offset:expr) => {{
-                let offset = column + $offset;
-                let previous_values = _mm512_loadu_si512(previous.add(offset).cast());
-                let current_values = _mm512_loadu_si512(current.add(offset).cast());
-                _mm512_storeu_si512(
-                    current.add(offset).cast(),
-                    _mm512_xor_si512(current_values, previous_values),
-                );
-            }};
-        }
-        while column + 64 <= WIDTH {
-            xor_vector!(0);
-            xor_vector!(16);
-            xor_vector!(32);
-            xor_vector!(48);
-            column += 64;
-        }
-        while column < WIDTH {
-            xor_vector!(0);
-            column += 16;
-        }
-        previous = current;
-        current = current.add(WIDTH);
-    }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-#[inline(never)]
-/// `data` must reference `length0 * WIDTH` writable `i32` words, `WIDTH` must
-/// be a multiple of 16, and the caller must have established AVX-512F support.
-unsafe fn delta2d_encode_xor_words_width_avx512<const WIDTH: usize>(
-    length0: usize,
-    data: *mut i32,
-) {
-    let mut current = data.add((length0 - 1) * WIDTH);
-    for _ in (1..length0).rev() {
-        let previous = current.sub(WIDTH);
-        let mut column = 0;
-        macro_rules! xor_vector {
-            ($offset:expr) => {{
-                let offset = column + $offset;
-                let current_values = _mm512_loadu_si512(current.add(offset).cast());
-                let previous_values = _mm512_loadu_si512(previous.add(offset).cast());
-                _mm512_storeu_si512(
-                    current.add(offset).cast(),
-                    _mm512_xor_si512(current_values, previous_values),
-                );
-            }};
-        }
-        while column + 64 <= WIDTH {
-            xor_vector!(0);
-            xor_vector!(16);
-            xor_vector!(32);
-            xor_vector!(48);
-            column += 64;
-        }
-        while column < WIDTH {
-            xor_vector!(0);
-            column += 16;
-        }
-        current = previous;
-    }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-unsafe fn delta2d_decode_xor_words_avx512(length0: usize, length1: usize, data: *mut i32) {
-    match length1 {
-        32 => delta2d_decode_xor_words_width_avx512::<32>(length0, data),
-        128 => delta2d_decode_xor_words_width_avx512::<128>(length0, data),
-        512 => delta2d_decode_xor_words_width_avx512::<512>(length0, data),
-        _ => unreachable!(),
-    }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-unsafe fn delta2d_encode_xor_words_avx512(length0: usize, length1: usize, data: *mut i32) {
-    match length1 {
-        32 => delta2d_encode_xor_words_width_avx512::<32>(length0, data),
-        128 => delta2d_encode_xor_words_width_avx512::<128>(length0, data),
-        512 => delta2d_encode_xor_words_width_avx512::<512>(length0, data),
-        _ => unreachable!(),
-    }
-}
-
 #[inline]
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-fn is_xor_avx512_width(length1: usize) -> bool {
-    matches!(length1, 32 | 128 | 512)
+fn xor_f32<const DECODE: bool>(data: &mut [f32], width: usize) {
+    transform::<_, DECODE, false>(data, width, |a, b| {
+        f32::from_bits(a.to_bits() ^ b.to_bits())
+    });
 }
+#[inline]
+fn xor_f64_compat<const DECODE: bool>(data: &mut [f64], width: usize) {
+    // The C double filter transforms only data.len() 32-bit words, not all
+    // 64-bit elements. Preserve its native word order and untouched second half.
+    // SAFETY: f64 storage is aligned for u32; every initialized f64 bit pattern
+    // is valid u32 storage and vice versa. This exclusive borrow covers only
+    // the first half of the validated allocation and does not outlive `data`.
+    let words =
+        unsafe { std::slice::from_raw_parts_mut(data.as_mut_ptr().cast::<u32>(), data.len()) };
+    transform::<_, DECODE, false>(words, width, |a, b| a ^ b);
+}
+xor_filter!(delta2d_decode_xor, f32, true, xor_f32);
+xor_filter!(delta2d_encode_xor, f32, false, xor_f32);
+xor_filter!(delta2d_decode_xor_double, f64, true, xor_f64_compat);
+xor_filter!(delta2d_encode_xor_double, f64, false, xor_f64_compat);
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-#[inline(never)]
-unsafe fn delta2d_decode_xor_words_128_avx2(length0: usize, data: *mut i32) {
-    let mut previous = data;
-    let mut current = data.add(128);
-    for _ in 1..length0 {
-        for column in 0..128 {
-            *current.add(column) ^= *previous.add(column);
-        }
-        previous = current;
-        current = current.add(128);
-    }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-#[inline(never)]
-unsafe fn delta2d_encode_xor_words_128_avx2(length0: usize, data: *mut i32) {
-    let mut current = data.add((length0 - 1) * 128);
-    for _ in (1..length0).rev() {
-        let previous = current.sub(128);
-        for column in 0..128 {
-            *current.add(column) ^= *previous.add(column);
-        }
-        current = previous;
-    }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-#[inline(never)]
-unsafe fn delta2d_decode_xor_words_avx2(length0: usize, length1: usize, data: *mut i32) {
-    let mut previous = data;
-    let mut current = data.add(length1);
-    for _ in 1..length0 {
-        xor_words_row_avx2(previous, current, length1);
-        previous = current;
-        current = current.add(length1);
-    }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-#[inline(never)]
-unsafe fn delta2d_encode_xor_words_avx2(length0: usize, length1: usize, data: *mut i32) {
-    let mut current = data.add((length0 - 1) * length1);
-    for _ in (1..length0).rev() {
-        let previous = current.sub(length1);
-        xor_words_row_avx2(previous, current, length1);
-        current = previous;
-    }
-}
-
-/// Applies the inverse row-wise f32 XOR transform in place.
-///
-/// # Safety
-///
-/// A short slice is rejected before pointer traversal begins.
-#[inline(never)]
-pub unsafe fn delta2d_decode_xor(length0: usize, length1: usize, chunk_buffer: &mut [f32]) {
-    if length0 <= 1 || length1 == 0 {
-        return;
-    }
-    let length = length0
-        .checked_mul(length1)
-        .expect("delta2d dimensions overflow");
-    let data = chunk_buffer[..length].as_mut_ptr();
-    let mut previous = data;
-    let mut current = data.add(length1);
-    for _ in 1..length0 {
-        for column in 0..length1 {
-            let value = current.add(column);
-            *value = f32::from_bits((*value).to_bits() ^ (*previous.add(column)).to_bits());
-        }
-        previous = current;
-        current = current.add(length1);
-    }
-}
-
-/// Applies the row-wise f32 XOR transform in place.
-///
-/// # Safety
-///
-/// A short slice is rejected before pointer traversal begins.
-#[inline(never)]
-pub unsafe fn delta2d_encode_xor(length0: usize, length1: usize, chunk_buffer: &mut [f32]) {
-    if length0 <= 1 || length1 == 0 {
-        return;
-    }
-    let length = length0
-        .checked_mul(length1)
-        .expect("delta2d dimensions overflow");
-    let data = chunk_buffer[..length].as_mut_ptr();
-    let mut current = data.add((length0 - 1) * length1);
-    for _ in (1..length0).rev() {
-        let previous = current.sub(length1);
-        for column in 0..length1 {
-            let value = current.add(column);
-            *value = f32::from_bits((*value).to_bits() ^ (*previous.add(column)).to_bits());
-        }
-        current = previous;
-    }
-}
-
-/// Reproduces the legacy C f64 XOR decode, including its 32-bit word stride.
-///
-/// # Safety
-///
-/// The dimensions must describe elements within `chunk_buffer`.
-pub unsafe fn delta2d_decode_xor_double(length0: usize, length1: usize, chunk_buffer: &mut [f64]) {
-    if length0 <= 1 || length1 == 0 {
-        return;
-    }
-    let length = length0
-        .checked_mul(length1)
-        .expect("delta2d dimensions overflow");
-    let exact_buffer = &mut chunk_buffer[..length];
-    let words_len = length.checked_mul(2).expect("delta2d word count overflow");
-    // The C implementation casts double* → int* and XORs with stride length1
-    // (not length1*2). This means it only touches the first `length1` 32-bit
-    // words per row — the second half of each f64 is left untouched.
-    // We replicate this exactly to maintain bit-identical output with C.
-    let buf_i32 = std::slice::from_raw_parts_mut(exact_buffer.as_mut_ptr() as *mut i32, words_len);
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if is_xor_avx512_width(length1) && is_x86_feature_detected!("avx512f") {
-        delta2d_decode_xor_words_avx512(length0, length1, buf_i32.as_mut_ptr());
-        return;
-    }
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if is_x86_feature_detected!("avx2") {
-        if length1 == 128 {
-            delta2d_decode_xor_words_128_avx2(length0, buf_i32.as_mut_ptr());
-        } else {
-            delta2d_decode_xor_words_avx2(length0, length1, buf_i32.as_mut_ptr());
-        }
-        return;
-    }
-    for d0 in 1..length0 {
-        for d1 in 0..length1 {
-            let idx = d0 * length1 + d1;
-            let prev = (d0 - 1) * length1 + d1;
-            buf_i32[idx] ^= buf_i32[prev];
-        }
-    }
-}
-
-/// Reproduces the legacy C f64 XOR encode, including its 32-bit word stride.
-///
-/// # Safety
-///
-/// The dimensions must describe elements within `chunk_buffer`.
-pub unsafe fn delta2d_encode_xor_double(length0: usize, length1: usize, chunk_buffer: &mut [f64]) {
-    if length0 <= 1 || length1 == 0 {
-        return;
-    }
-    let length = length0
-        .checked_mul(length1)
-        .expect("delta2d dimensions overflow");
-    let exact_buffer = &mut chunk_buffer[..length];
-    let words_len = length.checked_mul(2).expect("delta2d word count overflow");
-    // Same as decode: replicate C's int* cast with stride length1 (not length1*2).
-    let buf_i32 = std::slice::from_raw_parts_mut(exact_buffer.as_mut_ptr() as *mut i32, words_len);
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if is_xor_avx512_width(length1) && is_x86_feature_detected!("avx512f") {
-        delta2d_encode_xor_words_avx512(length0, length1, buf_i32.as_mut_ptr());
-        return;
-    }
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if is_x86_feature_detected!("avx2") {
-        if length1 == 128 {
-            delta2d_encode_xor_words_128_avx2(length0, buf_i32.as_mut_ptr());
-        } else {
-            delta2d_encode_xor_words_avx2(length0, length1, buf_i32.as_mut_ptr());
-        }
-        return;
-    }
-    for d0 in (1..length0).rev() {
-        for d1 in 0..length1 {
-            let idx = d0 * length1 + d1;
-            let prev = (d0 - 1) * length1 + d1;
-            buf_i32[idx] ^= buf_i32[prev];
-        }
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -606,8 +201,8 @@ mod tests {
     fn delta2d_i16_rt() {
         let mut buf: Vec<i16> = (0..64).map(|i| i as i16).collect();
         let orig = buf.clone();
-        unsafe { delta2d_encode16(4, 16, &mut buf) };
-        unsafe { delta2d_decode16(4, 16, &mut buf) };
+        delta2d_encode16(4, 16, &mut buf);
+        delta2d_decode16(4, 16, &mut buf);
         assert_eq!(buf, orig);
     }
 
@@ -617,8 +212,8 @@ mod tests {
             .map(|index| (index as i16).wrapping_mul(31).wrapping_add(7))
             .collect();
         let original = buf.clone();
-        unsafe { delta2d_encode16(7, 128, &mut buf) };
-        unsafe { delta2d_decode16(7, 128, &mut buf) };
+        delta2d_encode16(7, 128, &mut buf);
+        delta2d_decode16(7, 128, &mut buf);
         assert_eq!(buf, original);
     }
 
@@ -626,8 +221,8 @@ mod tests {
     fn delta2d_i32_rt() {
         let mut buf: Vec<i32> = (0..64).map(|i| i as i32).collect();
         let orig = buf.clone();
-        unsafe { delta2d_encode32(4, 16, &mut buf) };
-        unsafe { delta2d_decode32(4, 16, &mut buf) };
+        delta2d_encode32(4, 16, &mut buf);
+        delta2d_decode32(4, 16, &mut buf);
         assert_eq!(buf, orig);
     }
 
@@ -635,8 +230,8 @@ mod tests {
     fn delta2d_f32_xor_rt() {
         let mut buf: Vec<f32> = (0..64).map(|i| (i as f32) * 1.5).collect();
         let orig = buf.clone();
-        unsafe { delta2d_encode_xor(4, 16, &mut buf) };
-        unsafe { delta2d_decode_xor(4, 16, &mut buf) };
+        delta2d_encode_xor(4, 16, &mut buf);
+        delta2d_decode_xor(4, 16, &mut buf);
         assert_eq!(buf, orig);
     }
 
@@ -647,14 +242,14 @@ mod tests {
                 .map(|index| (index as i8).wrapping_mul(37).wrapping_add(11))
                 .collect();
             let original = buffer.clone();
-            unsafe { delta2d_encode8(rows, columns, &mut buffer) };
-            unsafe { delta2d_decode8(rows, columns, &mut buffer) };
+            delta2d_encode8(rows, columns, &mut buffer);
+            delta2d_decode8(rows, columns, &mut buffer);
             assert_eq!(buffer, original, "shape {rows}x{columns}");
         }
     }
 
     #[test]
-    fn legacy_f64_xor_agreed_shapes_round_trip_without_touching_tail_words() {
+    fn compat_f64_xor_agreed_shapes_round_trip_without_touching_tail_words() {
         for &(rows, columns) in &[(128, 128), (32, 512), (512, 32)] {
             let mut buffer: Vec<f64> = (0..rows * columns)
                 .map(|index| f64::from_bits((index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)))
@@ -666,13 +261,13 @@ mod tests {
             }
             .to_vec();
 
-            unsafe { delta2d_encode_xor_double(rows, columns, &mut buffer) };
+            delta2d_encode_xor_double(rows, columns, &mut buffer);
             let encoded_tail = unsafe {
                 std::slice::from_raw_parts(buffer.as_ptr().cast::<i32>().add(word_len), word_len)
             };
             assert_eq!(encoded_tail, original_tail, "shape {rows}x{columns}");
 
-            unsafe { delta2d_decode_xor_double(rows, columns, &mut buffer) };
+            delta2d_decode_xor_double(rows, columns, &mut buffer);
             assert_eq!(
                 buffer
                     .iter()
@@ -684,6 +279,184 @@ mod tests {
                     .collect::<Vec<_>>(),
                 "shape {rows}x{columns}"
             );
+        }
+    }
+
+    #[test]
+    fn portable_row_traversal_matches_math() {
+        macro_rules! check {
+            ($ty:ty) => {
+                for rows in [2, 3, 7] {
+                    for width in [1, 2, 3, 7, 15, 16, 31, 32, 63, 64, 127, 128, 129, 511, 512] {
+                        let len = rows * width;
+                        let input: Vec<$ty> = (0..len)
+                            .map(|i| (i as $ty).wrapping_mul(79).wrapping_add(<$ty>::MAX))
+                            .collect();
+                        let expected: Vec<$ty> = (0..len)
+                            .map(|i| {
+                                if i < width {
+                                    input[i]
+                                } else {
+                                    input[i].wrapping_sub(input[i - width])
+                                }
+                            })
+                            .collect();
+                        let mut guarded = vec![<$ty>::MIN; len + 2];
+                        guarded[1..len + 1].copy_from_slice(&input);
+                        encode_rows(&mut guarded[1..len + 1], width, <$ty>::wrapping_sub);
+                        assert_eq!(&guarded[1..len + 1], expected);
+                        decode_rows(&mut guarded[1..len + 1], width, <$ty>::wrapping_add);
+                        assert_eq!(&guarded[1..len + 1], input);
+                        assert_eq!(guarded[0], <$ty>::MIN);
+                        assert_eq!(guarded[len + 1], <$ty>::MIN);
+                    }
+                }
+            };
+        }
+        check!(i8);
+        check!(i16);
+        check!(i32);
+        check!(i64);
+    }
+
+    #[test]
+    fn public_integer_filters_match_math_at_boundaries() {
+        macro_rules! check {
+            ($ty:ty, $encode:ident, $decode:ident) => {
+                for rows in [0usize, 1, 2, 3, 7] {
+                    for width in [
+                        0usize, 1, 7, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 511, 512, 513,
+                    ] {
+                        let length = rows * width;
+                        let input: Vec<$ty> = (0..length)
+                            .map(|i| (i as $ty).wrapping_mul(79).wrapping_add(<$ty>::MAX))
+                            .collect();
+                        let expected: Vec<$ty> = (0..length)
+                            .map(|i| {
+                                if i < width {
+                                    input[i]
+                                } else {
+                                    input[i].wrapping_sub(input[i - width])
+                                }
+                            })
+                            .collect();
+                        let mut buffer = vec![<$ty>::MIN; length + 2];
+                        buffer[1..length + 1].copy_from_slice(&input);
+                        $encode(rows, width, &mut buffer[1..length + 1]);
+                        assert_eq!(&buffer[1..length + 1], expected);
+                        $decode(rows, width, &mut buffer[1..length + 1]);
+                        assert_eq!(&buffer[1..length + 1], input);
+                        assert_eq!(buffer[0], <$ty>::MIN);
+                        assert_eq!(buffer[length + 1], <$ty>::MIN);
+                    }
+                }
+            };
+        }
+        check!(i8, delta2d_encode8, delta2d_decode8);
+        check!(i16, delta2d_encode16, delta2d_decode16);
+        check!(i32, delta2d_encode32, delta2d_decode32);
+        check!(i64, delta2d_encode64, delta2d_decode64);
+    }
+
+    #[test]
+    fn compat_xor_odd_rows_preserve_word_layout_and_tail() {
+        for (rows, width) in [(2, 1), (3, 3), (7, 17), (3, 129)] {
+            let length = rows * width;
+            let mut data: Vec<f64> = (0..length)
+                .map(|i| f64::from_bits((i as u64).wrapping_mul(0x9e3779b97f4a7c15)))
+                .collect();
+            let original: Vec<u64> = data.iter().map(|x| x.to_bits()).collect();
+            let input: Vec<u32> = original
+                .iter()
+                .flat_map(|x| {
+                    let bytes = x.to_ne_bytes();
+                    [
+                        u32::from_ne_bytes(bytes[..4].try_into().unwrap()),
+                        u32::from_ne_bytes(bytes[4..].try_into().unwrap()),
+                    ]
+                })
+                .collect();
+            let mut expected = input.clone();
+            for i in width..length {
+                expected[i] ^= input[i - width];
+            }
+            delta2d_encode_xor_double(rows, width, &mut data);
+            let actual: Vec<u32> = data
+                .iter()
+                .flat_map(|x| {
+                    let bytes = x.to_bits().to_ne_bytes();
+                    [
+                        u32::from_ne_bytes(bytes[..4].try_into().unwrap()),
+                        u32::from_ne_bytes(bytes[4..].try_into().unwrap()),
+                    ]
+                })
+                .collect();
+            assert_eq!(actual, expected);
+            delta2d_decode_xor_double(rows, width, &mut data);
+            assert_eq!(
+                data.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                original
+            );
+        }
+    }
+
+    #[test]
+    fn f32_xor_preserves_special_bit_patterns() {
+        let patterns = [
+            0, 0x80000000, 1, 0x007fffff, 0x7f800000, 0xff800000, 0x7fc01234, 0x7f801234,
+            0xffc05678,
+        ];
+        for width in [1, 17, 32, 128, 512] {
+            let input: Vec<u32> = (0..3 * width)
+                .map(|i| patterns[i % patterns.len()])
+                .collect();
+            let expected: Vec<u32> = (0..input.len())
+                .map(|i| {
+                    if i < width {
+                        input[i]
+                    } else {
+                        input[i] ^ input[i - width]
+                    }
+                })
+                .collect();
+            let mut data: Vec<f32> = input.iter().copied().map(f32::from_bits).collect();
+            delta2d_encode_xor(3, width, &mut data);
+            assert_eq!(
+                data.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                expected
+            );
+            delta2d_decode_xor(3, width, &mut data);
+            assert_eq!(data.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), input);
+        }
+    }
+
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[test]
+    fn optional_isa_rows_match_portable() {
+        for width in [17, 32, 128, 512] {
+            let input: Vec<i16> = (0..3 * width)
+                .map(|i| (i as i16).wrapping_mul(977))
+                .collect();
+            let mut expected = input.clone();
+            encode_rows(&mut expected, width, i16::wrapping_sub);
+            if is_x86_feature_detected!("avx2") {
+                let mut data = input.clone();
+                unsafe {
+                    rows_avx2::<_, false, true>(&mut data, width, i16::wrapping_sub);
+                    assert_eq!(data, expected);
+                    rows_avx2::<_, true, false>(&mut data, width, i16::wrapping_add);
+                }
+                assert_eq!(data, input);
+            }
+            if is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512bw") {
+                let mut data = input.clone();
+                unsafe {
+                    rows_avx512::<_, false, true>(&mut data, width, i16::wrapping_sub);
+                    assert_eq!(data, expected);
+                    rows_avx512::<_, true, false>(&mut data, width, i16::wrapping_add);
+                }
+                assert_eq!(data, input);
+            }
         }
     }
 }

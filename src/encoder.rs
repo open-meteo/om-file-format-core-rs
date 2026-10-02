@@ -250,7 +250,6 @@ pub unsafe extern "C" fn om_encoder_init(
 
 // ─── Helpers over caller-owned raw state ─────────────────────────
 
-#[cfg_attr(feature = "benchmark-no-export", inline(always))]
 /// # Safety
 /// The dimension and chunk pointers must reference dimension_count initialized,
 /// aligned u64 values with nonzero chunk lengths for the duration of the call.
@@ -284,7 +283,6 @@ pub unsafe extern "C" fn om_encoder_count_chunks_in_array(
     n
 }
 
-#[cfg_attr(feature = "benchmark-no-export", inline(always))]
 /// # Safety
 /// The chunk pointer must reference dimension_count initialized, aligned u64s.
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
@@ -308,7 +306,6 @@ pub unsafe extern "C" fn om_encoder_chunk_buffer_size(encoder: *const OmEncoder_
         .unwrap_or(0)
 }
 
-#[cfg_attr(feature = "benchmark-no-export", inline(always))]
 /// # Safety
 /// The chunk pointer must reference dimension_count initialized, aligned u64s.
 #[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
