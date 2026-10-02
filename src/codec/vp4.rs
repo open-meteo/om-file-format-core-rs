@@ -11,7 +11,9 @@ mod reconstruction_x86;
 
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
 #[allow(unsafe_code)]
-mod lut_x86;
+mod delta_x86;
+
+mod block_decode;
 
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
 #[allow(unsafe_code)]
@@ -321,26 +323,16 @@ pub(crate) fn decode_block_using<T: Word, const AVX2: bool>(
             Ok(len)
         }
         2 => {
-            let e = *input.get(1).ok_or(Error::Truncated)?;
-            if e == 0 || b >= T::BITS || e > T::BITS - b {
-                return Err(Error::InvalidEncoding);
-            }
-            let bitmap_len = output.len().div_ceil(8);
-            let bitmap = input.get(2..2 + bitmap_len).ok_or(Error::Truncated)?;
-            if output.len() & 7 != 0 && bitmap[bitmap_len - 1] >> (output.len() & 7) != 0 {
-                return Err(Error::InvalidEncoding);
-            }
-            let k = bitmap_count(bitmap);
-            if k == 0 {
-                return Err(Error::InvalidEncoding);
-            }
-            let high_len = bytes(k, e);
-            let low_start = 2 + bitmap_len + high_len;
-            let len = low_start + bytes(output.len(), b);
-            let input = input.get(..len).ok_or(Error::Truncated)?;
+            let BitmapBlock {
+                e,
+                bitmap,
+                upper,
+                low,
+                k,
+                consumed: len,
+            } = parse_bitmap::<T>(input, b, output.len())?;
             if e <= 8 {
-                unpack(&input[low_start..], b, layout, output)?;
-                let upper = &input[2 + bitmap_len..low_start];
+                unpack(low, b, layout, output)?;
                 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
                 if AVX2 && T::BITS == 32 && output.len() == 128 && k >= 32 {
                     match e {
@@ -365,16 +357,11 @@ pub(crate) fn decode_block_using<T: Word, const AVX2: bool>(
                 return Ok(len);
             }
             let mut high = [T::default(); 128];
-            unpack(
-                &input[2 + bitmap_len..low_start],
-                e,
-                Layout::Horizontal,
-                &mut high[..k],
-            )?;
+            unpack(upper, e, Layout::Horizontal, &mut high[..k])?;
             if high[..k].iter().any(|v| v.to_u64() == 0) {
                 return Err(Error::InvalidEncoding);
             }
-            unpack(&input[low_start..], b, layout, output)?;
+            unpack(low, b, layout, output)?;
             let mut j = 0;
             for (byte_index, &byte) in bitmap.iter().enumerate() {
                 let mut marked = byte;
@@ -400,6 +387,45 @@ pub(crate) fn decode_block_using<T: Word, const AVX2: bool>(
         }
         _ => unreachable!(),
     }
+}
+
+// Bitmap spans are bounded here; upper-value validation belongs to the merger.
+struct BitmapBlock<'a> {
+    e: u8,
+    bitmap: &'a [u8],
+    upper: &'a [u8],
+    low: &'a [u8],
+    k: usize,
+    consumed: usize,
+}
+
+#[inline]
+fn parse_bitmap<T: Word>(input: &[u8], b: u8, count: usize) -> Result<BitmapBlock<'_>> {
+    let e = *input.get(1).ok_or(Error::Truncated)?;
+    if e == 0 || b >= T::BITS || e > T::BITS - b {
+        return Err(Error::InvalidEncoding);
+    }
+    let bitmap_len = count.div_ceil(8);
+    let bitmap = input.get(2..2 + bitmap_len).ok_or(Error::Truncated)?;
+    if count & 7 != 0 && bitmap[bitmap_len - 1] >> (count & 7) != 0 {
+        return Err(Error::InvalidEncoding);
+    }
+    let k = bitmap_count(bitmap);
+    if k == 0 {
+        return Err(Error::InvalidEncoding);
+    }
+    let high_len = bytes(k, e);
+    let low_start = 2 + bitmap_len + high_len;
+    let len = low_start + bytes(count, b);
+    let input = input.get(..len).ok_or(Error::Truncated)?;
+    Ok(BitmapBlock {
+        e,
+        bitmap,
+        upper: &input[2 + bitmap_len..low_start],
+        low: &input[low_start..],
+        k,
+        consumed: len,
+    })
 }
 
 // The parser alone constructs this metadata, after validating every exception.
@@ -763,8 +789,8 @@ fn decode_stream<T: Word, const TRANSFORM: u8>(
                     move |input, width, layout, output| avx2.unpack(input, width, layout, output),
                     reconstruct_scalar::<T, TRANSFORM>,
                     if layout == Layout::Horizontal {
-                        Some(move |input: &[u8], width, output: &mut [T], previous| {
-                            lut_x86::plain_delta(avx2, input, width, output, previous)
+                        Some(move |input: &[u8], output: &mut [T], previous| {
+                            delta_x86::decode_block(avx2, input, output, previous)
                         })
                     } else {
                         None
@@ -777,7 +803,7 @@ fn decode_stream<T: Word, const TRANSFORM: u8>(
                 output,
                 packing::unpack_sse2::<T>,
                 reconstruct_scalar::<T, TRANSFORM>,
-                None::<LutDecoder<T>>,
+                None::<FusedDecoder<T>>,
             );
         }
         #[cfg(not(all(target_arch = "x86_64", not(feature = "force-scalar"))))]
@@ -787,7 +813,7 @@ fn decode_stream<T: Word, const TRANSFORM: u8>(
             output,
             packing::unpack_portable::<T>,
             reconstruct_scalar::<T, TRANSFORM>,
-            None::<LutDecoder<T>>,
+            None::<FusedDecoder<T>>,
         );
     }
     let unpack = packing::select_unpacker::<T>();
@@ -799,7 +825,7 @@ fn decode_stream<T: Word, const TRANSFORM: u8>(
             output,
             unpack,
             reconstruct,
-            None::<LutDecoder<T>>,
+            None::<FusedDecoder<T>>,
         )
     } else {
         decode_stream_using::<T, TRANSFORM, false>(
@@ -808,12 +834,12 @@ fn decode_stream<T: Word, const TRANSFORM: u8>(
             output,
             unpack,
             reconstruct,
-            None::<LutDecoder<T>>,
+            None::<FusedDecoder<T>>,
         )
     }
 }
 
-type LutDecoder<T> = fn(&[u8], u8, &mut [T], u64) -> u64;
+type FusedDecoder<T> = fn(&[u8], &mut [T], u64) -> Option<Result<(usize, u64)>>;
 
 fn decode_stream_using<T: Word, const TRANSFORM: u8, const AVX2: bool>(
     input: &[u8],
@@ -821,7 +847,7 @@ fn decode_stream_using<T: Word, const TRANSFORM: u8, const AVX2: bool>(
     output: &mut [T],
     unpack: impl Fn(&[u8], u8, Layout, &mut [T]) -> Result<usize> + Copy,
     reconstruct: impl Fn(&mut [T], u64) -> u64,
-    fused_lut: Option<impl Fn(&[u8], u8, &mut [T], u64) -> u64>,
+    fused_decode: Option<impl Fn(&[u8], &mut [T], u64) -> Option<Result<(usize, u64)>>>,
 ) -> Result<usize> {
     let (mut offset, remaining, mut previous) = if TRANSFORM == 0 {
         (0, output, 0)
@@ -833,151 +859,25 @@ fn decode_stream_using<T: Word, const TRANSFORM: u8, const AVX2: bool>(
         }
         (consumed, &mut output[1..], value.to_u64())
     };
-    #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-    let fused = TRANSFORM == 3 && T::BITS == 16 && layout == Layout::Vertical128;
-    // Initialize exception scratch only when a fused sparse block needs it,
-    // then reuse its initialized storage for the rest of this stream.
+    let kernels = block_decode::Kernels {
+        unpack,
+        reconstruct,
+        fused: fused_decode,
+    };
+    // Scratch belongs to this operation; initialized only if a block needs it.
     let mut sparse_high = None;
     for chunk in remaining.chunks_mut(128) {
-        // Restrict this run-fill optimization to the measured u16 path.
-        // The type/transform conditions disappear from specialized hot loops.
-        if T::BITS == 16 && TRANSFORM != 0 && input[offset..].first() == Some(&0x40) {
-            let high = sparse_high.get_or_insert_with(|| [T::default(); 128]);
-            let block = parse_mode1(&input[offset..], 0, chunk.len(), high)?;
-            previous = reconstruct_zero_mode1::<T, TRANSFORM>(&block, chunk, previous);
-            offset += block.consumed;
-            continue;
-        }
-        if let Some(decode) = &fused_lut {
-            if let Some(&width @ (9 | 10)) = input[offset..].first() {
-                let end = 1 + bytes(chunk.len(), width);
-                let wire = input[offset..].get(1..end).ok_or(Error::Truncated)?;
-                previous = decode(wire, width, chunk, previous);
-                offset += end;
-                continue;
-            }
-        }
-        // A plain width-zero block represents only zero residuals. Reconstruct
-        // directly, including short blocks, without writing and rereading zeros.
-        if input[offset..].first() == Some(&0) {
-            if TRANSFORM == 2 {
-                for value in chunk {
-                    previous = previous.wrapping_add(1);
-                    *value = T::from_u64(previous);
-                }
-            } else {
-                chunk.fill(T::from_u64(previous));
-            }
-            offset += 1;
-            continue;
-        }
-        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        if fused && chunk.len() == 128 && input[offset..].first() == Some(&2) {
-            let wire = input[offset..].get(1..33).ok_or(Error::Truncated)?;
-            previous = reconstruction_x86::plain2(wire, chunk, previous);
-            offset += 33;
-            continue;
-        }
-        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        if TRANSFORM == 3 && T::BITS == 32 && layout == Layout::Vertical128 && chunk.len() == 128 {
-            if input[offset..].first() == Some(&0x42) {
-                let high = sparse_high.get_or_insert_with(|| [T::default(); 128]);
-                let block = parse_mode1(&input[offset..], 2, chunk.len(), high)?;
-                previous = reconstruction_x86::sparse_u32::<T, AVX2>(&block, chunk, previous);
-                offset += block.consumed;
-                continue;
-            }
-            // Measured stream families concentrate plain blocks at these widths.
-            // Check the full wire span before the fused kernel can modify output.
-            if let Some(&width @ (2 | 5 | 32)) = input[offset..].first() {
-                let end = 1 + usize::from(width) * 16;
-                let wire = input[offset..].get(1..end).ok_or(Error::Truncated)?;
-                previous = match width {
-                    2 => reconstruction_x86::plain_u32::<T, 2, AVX2>(wire, chunk, previous),
-                    5 => reconstruction_x86::plain_u32::<T, 5, AVX2>(wire, chunk, previous),
-                    32 => reconstruction_x86::plain_u32::<T, 32, AVX2>(wire, chunk, previous),
-                    _ => unreachable!(),
-                };
-                offset += end;
-                continue;
-            }
-        }
-        offset += decode_block_using::<T, AVX2>(&input[offset..], layout, chunk, unpack)?;
-        if TRANSFORM != 0 {
-            previous = reconstruct(chunk, previous);
-        }
+        let (consumed, carry) = kernels.decode::<T, TRANSFORM, AVX2>(
+            &input[offset..],
+            layout,
+            chunk,
+            previous,
+            &mut sparse_high,
+        )?;
+        offset += consumed;
+        previous = carry;
     }
     Ok(offset)
-}
-
-// A validated width-zero block changes the running value only at exceptions
-// (Delta1 also increments at every position). Fill those intervening runs
-// directly instead of materializing and scanning a complete residual block.
-fn reconstruct_zero_mode1<T: Word, const TRANSFORM: u8>(
-    block: &Mode1<'_, '_, T>,
-    output: &mut [T],
-    mut previous: u64,
-) -> u64 {
-    let mut start = 0;
-    for (&position, &residual) in block.positions.iter().zip(block.high) {
-        let position = usize::from(position);
-        let run = &mut output[start..position];
-        if TRANSFORM == 2 {
-            for value in run {
-                previous = T::from_u64(previous.wrapping_add(1)).to_u64();
-                *value = T::from_u64(previous);
-            }
-        } else {
-            fill_short_run(run, T::from_u64(previous));
-        }
-        let value = T::from_u64(previous.wrapping_add(difference::<TRANSFORM>(residual.to_u64())));
-        previous = value.to_u64();
-        if TRANSFORM == 2 {
-            output[position] = value;
-            start = position + 1;
-        } else {
-            // Delta and Zigzag remain constant from this exception through
-            // the next run. Include the exception in that fill, avoiding a
-            // separate store and output bounds check for each exception.
-            start = position;
-        }
-    }
-    if TRANSFORM == 2 {
-        for value in &mut output[start..] {
-            previous = T::from_u64(previous.wrapping_add(1)).to_u64();
-            *value = T::from_u64(previous);
-        }
-    } else {
-        fill_short_run(&mut output[start..], T::from_u64(previous));
-    }
-    previous
-}
-
-// Equal-valued first/last groups may overlap safely. Fixed-size copies avoid
-// a group loop plus scalar remainder for the common short u16 runs, while
-// every written element remains inside the exact run slice.
-// C1's slice.fill substitution slowed full/right-edge OM decompression by
-// about 20%/28% on Zen4 in both measurement orders; retain the small cases.
-#[inline]
-fn fill_short_run<T: Word>(run: &mut [T], value: T) {
-    let len = run.len();
-    match len {
-        0 => {}
-        1 => run[0] = value,
-        2..=3 => {
-            run[..2].copy_from_slice(&[value; 2]);
-            run[len - 2..].copy_from_slice(&[value; 2]);
-        }
-        4..=7 => {
-            run[..4].copy_from_slice(&[value; 4]);
-            run[len - 4..].copy_from_slice(&[value; 4]);
-        }
-        8..=16 => {
-            run[..8].copy_from_slice(&[value; 8]);
-            run[len - 8..].copy_from_slice(&[value; 8]);
-        }
-        _ => run.fill(value),
-    }
 }
 
 #[inline]
@@ -1151,7 +1051,7 @@ mod short_run_tests {
         for len in 0..=128 {
             for value in [0u16, 1, 0x1234, 0xff01, u16::MAX] {
                 let mut output = [0xa55au16; 130];
-                super::fill_short_run(&mut output[1..len + 1], value);
+                super::block_decode::fill_short_run(&mut output[1..len + 1], value);
                 assert_eq!([output[0], output[len + 1]], [0xa55a; 2]);
                 assert!(output[1..len + 1].iter().all(|&v| v == value));
                 assert!(output[len + 1..].iter().all(|&v| v == 0xa55a));
@@ -1389,7 +1289,7 @@ mod stream_backend_tests {
                 &mut sse2[1..expected.len() + 1],
                 packing::unpack_sse2::<u64>,
                 reconstruct_scalar::<u64, 1>,
-                None::<LutDecoder<u64>>,
+                None::<FusedDecoder<u64>>,
             );
             let portable = decode_stream_using::<u64, 1, false>(
                 &wire[..end],
@@ -1397,7 +1297,7 @@ mod stream_backend_tests {
                 &mut scalar[1..expected.len() + 1],
                 packing::unpack_portable::<u64>,
                 reconstruct_scalar::<u64, 1>,
-                None::<LutDecoder<u64>>,
+                None::<FusedDecoder<u64>>,
             );
             assert_eq!(result, portable);
             assert_eq!(
@@ -1461,6 +1361,51 @@ mod stream_backend_tests {
     }
 
     #[test]
+    fn mixed_fused_and_fallback_blocks_preserve_delta_carry() {
+        let initial = u64::MAX - 23;
+        let mut wire = vec![0; 10];
+        let n = integer::encode_initial(initial, &mut wire).unwrap();
+        wire.truncate(n);
+        let mut expected = vec![initial];
+        let mut previous = initial;
+        // Plain fusion, generic unpack/reconstruct, zero fill, then fusion again.
+        for width in [9, 17, 0, 10] {
+            let residuals: Vec<u64> = (0..128)
+                .map(|i| {
+                    if width == 0 {
+                        0
+                    } else {
+                        (i * 317) & mask(width)
+                    }
+                })
+                .collect();
+            wire.push(width);
+            let start = wire.len();
+            wire.resize(start + bytes(128, width), 0);
+            packing::pack(&residuals, width, Layout::Horizontal, &mut wire[start..]).unwrap();
+            for value in residuals {
+                previous = previous.wrapping_add(value);
+                expected.push(previous);
+            }
+        }
+        // A short final bitmap block uses fused low/exception/Delta decoding.
+        // Construct its representation explicitly rather than relying on selection.
+        wire.extend_from_slice(&[0x8a, 3]);
+        wire.extend_from_slice(&[0xff; 7]);
+        wire.push(0x7f);
+        for (width, values) in [(3, vec![1u64; 63]), (10, vec![511u64; 63])] {
+            let start = wire.len();
+            wire.resize(start + bytes(63, width), 0);
+            packing::pack(&values, width, Layout::Horizontal, &mut wire[start..]).unwrap();
+        }
+        for _ in 0..63 {
+            previous = previous.wrapping_add(1024 | 511);
+            expected.push(previous);
+        }
+        check(&wire, &expected, Layout::Horizontal, true);
+    }
+
+    #[test]
     fn sse2_stream_exception_modes_share_validation() {
         for mode in 0..4 {
             let residuals: Vec<u64> = (0..128)
@@ -1508,7 +1453,7 @@ mod stream_backend_tests {
                     &mut a,
                     packing::unpack_sse2::<u64>,
                     reconstruct_scalar::<u64, 1>,
-                    None::<LutDecoder<u64>>
+                    None::<FusedDecoder<u64>>
                 ),
                 decode(&wire, Layout::Horizontal, Transform::Delta, &mut b)
             );

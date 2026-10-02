@@ -13,6 +13,17 @@ input padding; output may be partially modified on error. FPX uses integer bit
 patterns to preserve NaN payloads and signed zero. Raw OM FFI entry points retain
 their caller pointer, allocation and ownership requirements.
 
+Integer compression uses the paired `codec::vp4::encode` / `decode` APIs,
+parameterized by word type, packing layout and transform (Plain, Delta, Delta1
+or Zigzag). `encode_block` / `decode_block` operate on residual blocks; FPX has
+its own encode/decode pair. OM chunks and LUTs call these shared codec APIs.
+Internally, stream decoding selects the backend once and carries state between
+blocks. Integer block kernels combine unpacking, exception application and
+reconstruction where measured fusion helps, with a shared bounded fallback for
+other representations. Width/type specializations belong inside those kernels,
+not in the OM adapter. `vp4/delta_x86.rs` serves horizontal u64 Delta streams,
+including LUTs; it is not a separate LUT codec.
+
 The maintained C/C++ interface is `include/om_file_format.h`; `include/module.modulemap`
 exposes it to Swift as `OmFileFormatC`. These files declare only the exported OM
 ABI, not legacy codec internals. Update them with ABI changes and run the compiled
