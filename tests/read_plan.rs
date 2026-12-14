@@ -1,7 +1,7 @@
 //! Independent LUT and payload fixtures for the safe array API.
 #![forbid(unsafe_code)]
 use om_file_format_core::{
-    array::{IoLimits, ReadPlan, Scratch},
+    array::{IoLimits, ReadPlan, ReadStep, Scratch},
     codec::{vp4, Layout},
     format::VariableView,
     OmError_t::*,
@@ -61,6 +61,39 @@ fn slot_boundaries_and_partial_last_slot() {
                             .unwrap();
                     }
                 }
+                assert_eq!(plan.output_bytes(), output.len() * size_of::<u16>());
+                let mut traversal = plan.into_traversal();
+                let mut resumed = vec![u16::MAX; output.len()];
+                while let Some(step) = traversal.current() {
+                    match step {
+                        ReadStep::Index(r) => {
+                            assert_eq!(traversal.advance(), Err(ERROR_INVALID_PARAMETER));
+                            let data = &index[r.start as usize - 1024..r.end as usize - 1024];
+                            assert_eq!(
+                                traversal.supply_index(data[1..].to_vec()),
+                                Err(ERROR_OUT_OF_BOUND_READ)
+                            );
+                            traversal.supply_index(data.to_vec()).unwrap();
+                        }
+                        ReadStep::Data(batch) => {
+                            let r = batch.bytes();
+                            batch
+                                .decode(
+                                    &bytes[r.start as usize - 3..r.end as usize - 3],
+                                    &mut resumed,
+                                    &mut scratch,
+                                )
+                                .unwrap();
+                            assert_eq!(
+                                traversal.supply_index(vec![]),
+                                Err(ERROR_INVALID_PARAMETER)
+                            );
+                            traversal.advance().unwrap();
+                        }
+                    }
+                }
+                assert_eq!(traversal.advance(), Err(ERROR_INVALID_PARAMETER));
+                assert_eq!(resumed, output);
                 assert_eq!(
                     output,
                     bytes[start as usize..]
@@ -93,6 +126,12 @@ fn boundary_chunk_rejects_corrupt_end_offset_slot() {
         read.batches(&index).unwrap().next(),
         Some(Err(ERROR_DEFLATED_SIZE_MISMATCH))
     ));
+    let mut traversal = plan.into_traversal();
+    assert_eq!(
+        traversal.supply_index(index),
+        Err(ERROR_DEFLATED_SIZE_MISMATCH)
+    );
+    assert!(traversal.current().is_none());
 }
 
 #[test]

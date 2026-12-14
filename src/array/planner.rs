@@ -73,6 +73,7 @@ impl Lut {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Request {
     pub bytes: Range<u64>,
     pub chunks: Range<u64>,
