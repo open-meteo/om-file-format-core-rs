@@ -129,18 +129,19 @@ targets and jq. macOS requires Xcode. The command writes one ZIP under
 `OmFileFormatC` module map. Run `bash ci/check-package.sh` to compile and
 execute a C caller against the host architecture from that ZIP.
 
-The Release workflow's manual dispatch builds and verifies both archives
-without publishing. On pushes to main, Release Please manages a Rust release
-PR from conventional commits. Allow Actions to create pull requests. Use
+Manual dispatch verifies both archives and prints their checksums without
+publishing. On pushes to main, Release Please manages a Rust release PR
+from conventional commits. Allow Actions to create pull requests. Use
 `feat:` and `fix:` for changes that should produce a release. Enable required
 PR checks for automation-created PRs using a repository GitHub App token if
 needed. The first planned version is 0.1.0. Tags have no prefix.
 
-After merging the release PR, the workflow publishes only a matching draft
-for the tested commit. It checks the uploaded assets against local SHA-256
-digests. Retry an interrupted upload by rerunning failed jobs on that push.
-Existing assets are preserved. Investigate any digest mismatch before
-retrying. Use a new version for corrections to a published release.
+When Release Please creates a draft, publication reuses the two archives
+tested by CI. It verifies the draft tag, commit and uploaded SHA-256 digests.
+Retry an interrupted upload by rerunning failed jobs on that push. Only
+empty `starter` uploads on the matching draft are removed. Investigate any
+digest mismatch before retrying. Use a new version for corrections to a
+published release.
 
 - `OmFileFormatCore.xcframework.zip` supports macOS.
 - `OmFileFormatCore.artifactbundle.zip` supports GNU/Linux.
