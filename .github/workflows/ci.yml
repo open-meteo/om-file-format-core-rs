@@ -25,14 +25,14 @@ jobs:
             profile: test
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: rust
         shell: bash
         run: echo "prefix=native-${{ matrix.os }}-${{ matrix.profile }}-$(rustc -V)-" >> "$GITHUB_OUTPUT"
       - name: Cache incremental Rust builds
-        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/*/incremental
           key: ${{ steps.rust.outputs.prefix }}${{ hashFiles('Cargo.*', 'src/**', 'tests/**') }}
@@ -57,7 +57,7 @@ jobs:
   quality:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo clippy --frozen --all-targets -- -D warnings
@@ -69,11 +69,11 @@ jobs:
     env:
       EMSDK: emscripten/emsdk@sha256:744fb6a68941970951bacf9d6632041a0398260492232691ef22bbf54b0585c6
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: rust
         run: echo "prefix=wasm-$(rustc -V)-${EMSDK##*:}-" >> "$GITHUB_OUTPUT"
       - name: Cache linked WASM tests and incremental Rust builds
-        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: wasm
         with:
           path: |
