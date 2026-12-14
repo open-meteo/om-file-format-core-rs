@@ -75,6 +75,27 @@ fn slot_boundaries_and_partial_last_slot() {
 }
 
 #[test]
+fn boundary_chunk_rejects_corrupt_end_offset_slot() {
+    let mut index = slots(&(3..=68).collect::<Vec<_>>());
+    let plan = plan(
+        [1, 65],
+        [0..1, 63..64],
+        index.len() as u64,
+        IoLimits::default(),
+    );
+    let read = plan.index_reads().next().unwrap();
+    let batch = read.batches(&index).unwrap().next().unwrap().unwrap();
+    assert_eq!(batch.bytes(), 66..67);
+
+    // Chunk 63 starts in the first slot and ends in the second.
+    index[128..131].copy_from_slice(&[0, 0x80, 65]);
+    assert!(matches!(
+        read.batches(&index).unwrap().next(),
+        Some(Err(ERROR_DEFLATED_SIZE_MISMATCH))
+    ));
+}
+
+#[test]
 fn exact_spans_and_partial_output() {
     let plan = plan([1, 2], [0..1, 0..2], 128, IoLimits::default());
     let read = plan.index_reads().next().unwrap();

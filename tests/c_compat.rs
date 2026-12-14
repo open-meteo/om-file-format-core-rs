@@ -216,7 +216,7 @@ fn check<T: TestWord>(c: &Case<'_>) {
 #[test]
 fn frozen_c_compatibility() {
     let cases = cases();
-    assert_eq!(cases.len(), 242, "review coverage when changing the corpus");
+    assert_eq!(cases.len(), 274, "review coverage when changing the corpus");
     assert!(cases.iter().all(|c| c.c_roundtrip));
     assert!(cases
         .iter()

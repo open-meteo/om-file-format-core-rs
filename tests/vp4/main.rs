@@ -150,6 +150,11 @@ fn stream_roundtrips_exact_lengths_truncation_and_canaries() {
 #[test]
 fn malformed_exceptions_are_rejected() {
     let malformed: &[&[u8]] = &[
+        &[17, 0, 0, 0, 0, 0],      // Packed width exceeds u16.
+        &[0xd1, 0, 0, 0],          // Constant width exceeds u16.
+        &[0x80, 17, 1, 1, 0, 0],   // Exception width exceeds u16.
+        &[0x40, 1, 254],           // Oversized variable-byte prefix.
+        &[0x40, 1, 255, 1],        // Truncated raw exception.
         &[0x91, 1, 1, 1, 0, 0, 0], // Base width exceeds u16.
         &[0x80, 0, 1],             // Zero exception width.
         &[0x8f, 2, 1, 1],          // Combined width exceeds u16.
