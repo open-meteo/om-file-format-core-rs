@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Standalone OM file metadata, array compression and bounded VP4 and FPX codecs"
 exclude = ["/AGENTS.md", "/ROADMAP.md", "/ci", "/.github", "/release-please-config.json", "/.release-please-manifest.json"]
-license = "GPL-2.0-only"
+license = "MIT"
 
 [lib]
 crate-type = ["staticlib", "lib"]
