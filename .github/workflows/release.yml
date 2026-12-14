@@ -24,8 +24,29 @@ jobs:
       tag: ${{ steps.release.outputs.tag_name }}
       upload_url: ${{ steps.release.outputs.upload_url }}
     steps:
-      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+      - name: Create a draft from a merged release PR
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         id: release
+        with:
+          skip-github-pull-request: true
+
+      # Release Please cannot see an unpublished draft as a release boundary.
+      - name: Check for drafts awaiting publication
+        if: steps.release.outputs.releases_created == 'false'
+        id: drafts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          drafts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft) | .id')
+          if [[ -z "$drafts" ]]; then
+            echo "clear=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open or update the next release PR
+        if: steps.drafts.outputs.clear == 'true'
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          skip-github-release: true
 
   package:
     needs: [verify, release]
