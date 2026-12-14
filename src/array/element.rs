@@ -132,6 +132,16 @@ impl Samples {
             .expect("numeric array encoding")
     }
 
+    pub(super) fn destination<'a>(&self, words: &'a mut [MaybeUninit<u64>]) -> Destination<'a> {
+        // u64 storage covers the alignment of every supported primitive.
+        Destination {
+            ptr: words.as_mut_ptr().cast(),
+            len: size_of_val(words) / usize::from(self.width()),
+            data_type: self.data_type,
+            borrow: PhantomData,
+        }
+    }
+
     pub fn encoding(&self) -> Encoding {
         self.encoding
     }

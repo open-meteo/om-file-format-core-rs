@@ -543,6 +543,7 @@ fn uninitialized_partial_fpx_output_preserves_padding() {
     for i in [0, 4, 5, 9] {
         output[i].write(42.0);
     }
+    let mut words = [MaybeUninit::new(u64::MAX); 5];
     for read in plan.index_reads() {
         let r = read.bytes();
         for batch in read
@@ -551,21 +552,35 @@ fn uninitialized_partial_fpx_output_preserves_padding() {
         {
             let batch = batch.unwrap();
             let r = batch.bytes();
+            let payload = &file[r.start as usize..r.end as usize];
+            assert_eq!(
+                batch.decode_untyped(payload, &mut words[..4], &mut scratch),
+                Err(OmError_t::ERROR_INVALID_CUBE_OFFSET)
+            );
             batch
-                .decode_uninit(
-                    &file[r.start as usize..r.end as usize],
-                    &mut output,
-                    &mut scratch,
-                )
+                .decode_untyped(payload, &mut words, &mut scratch)
+                .unwrap();
+            batch
+                .decode_uninit(payload, &mut output, &mut scratch)
                 .unwrap();
         }
     }
+    // SAFETY: all words started initialized and decoding writes only whole samples.
+    let raw = words
+        .map(|word| unsafe { word.assume_init() }.to_ne_bytes())
+        .concat();
     for (i, sample) in output.into_iter().enumerate() {
         let expected = if i % 5 == 0 || i % 5 == 4 {
             42.0
         } else {
             input[(2 + i / 5) * 35 + 2 + i % 5]
         };
+        let bits = if i % 5 == 0 || i % 5 == 4 {
+            u32::MAX
+        } else {
+            expected.to_bits()
+        };
+        assert_eq!(&raw[i * 4..i * 4 + 4], &bits.to_ne_bytes());
         // SAFETY: padding was initialized above and every selected batch succeeded.
         assert_eq!(
             unsafe { sample.assume_init() }.to_bits(),

@@ -309,6 +309,26 @@ impl ReadBatch<'_> {
         self.decode_into(bytes, Destination::uninit(output), scratch.as_mut_slice())
     }
 
+    /// Decode when the element type is only known at runtime. The words
+    /// provide aligned storage for [ReadPlan::output_bytes] bytes of packed,
+    /// native-endian elements of the variable's type. The same initialization
+    /// rules as [Self::decode_uninit] apply, including any trailing padding.
+    pub fn decode_untyped(
+        &self,
+        bytes: &[u8],
+        storage: &mut [MaybeUninit<u64>],
+        scratch: &mut Scratch,
+    ) -> Result<(), Error> {
+        if size_of_val(storage) < self.plan.output_bytes() {
+            return Err(ERROR_INVALID_CUBE_OFFSET);
+        }
+        self.decode_into(
+            bytes,
+            self.plan.samples.destination(storage),
+            scratch.as_mut_slice(),
+        )
+    }
+
     fn decode_into(
         &self,
         bytes: &[u8],
