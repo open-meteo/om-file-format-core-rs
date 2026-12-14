@@ -2,19 +2,33 @@
 use super::{Axes, Region};
 use crate::{codec_adapter::Encoding, OmDataType_t as DataType, OmError_t as Error};
 
-use core::mem::MaybeUninit;
+use core::{marker::PhantomData, mem::MaybeUninit};
 
-// Both destinations permit writes. Neither path reads the previous value.
-pub(super) enum Destination<'a, T> {
-    Initialized(&'a mut [T]),
-    Uninit(&'a mut [MaybeUninit<T>]),
+// Erase the primitive type once per batch. Only restore can access the
+// pointer, and its exclusive borrow cannot outlive the destination slice.
+pub(super) struct Destination<'a> {
+    ptr: *mut u8,
+    len: usize,
+    data_type: DataType,
+    borrow: PhantomData<&'a mut [MaybeUninit<u8>]>,
 }
 
-impl<T> Destination<'_, T> {
-    pub(super) fn len(&self) -> usize {
-        match self {
-            Self::Initialized(v) => v.len(),
-            Self::Uninit(v) => v.len(),
+impl<'a> Destination<'a> {
+    pub(super) fn initialized<T: Element>(dst: &'a mut [T]) -> Self {
+        Self {
+            ptr: dst.as_mut_ptr().cast(),
+            len: dst.len(),
+            data_type: T::ARRAY_TYPE,
+            borrow: PhantomData,
+        }
+    }
+
+    pub(super) fn uninit<T: Element>(dst: &'a mut [MaybeUninit<T>]) -> Self {
+        Self {
+            ptr: dst.as_mut_ptr().cast(),
+            len: dst.len(),
+            data_type: T::ARRAY_TYPE,
+            borrow: PhantomData,
         }
     }
 }
@@ -146,14 +160,15 @@ impl Samples {
         }
     }
 
-    fn check_chunk<T: Element>(
+    fn check_chunk(
         &self,
         region: &Region<impl Axes + ?Sized>,
+        data_type: DataType,
         len: usize,
         scratch: &[u8],
     ) {
         let word = usize::from(self.encoding.width());
-        assert_eq!(self.data_type, T::ARRAY_TYPE);
+        assert_eq!(self.data_type, data_type);
         assert!(len >= region.cube_len());
         assert_eq!(scratch.len() / word, region.elements());
         assert!(scratch.as_ptr().addr().is_multiple_of(word));
@@ -166,7 +181,7 @@ impl Samples {
         src: &[T],
         dst: &mut [u8],
     ) {
-        self.check_chunk::<T>(region, src.len(), dst);
+        self.check_chunk(region, T::ARRAY_TYPE, src.len(), dst);
         // SAFETY: the sealed input type matches the encoding. Both disjoint
         // spans cover the complete cube and aligned scratch rectangle.
         unsafe {
@@ -181,22 +196,18 @@ impl Samples {
     }
 
     #[inline]
-    pub(super) fn restore<T: Element>(
+    pub(super) fn restore(
         &self,
         region: &Region<impl Axes + ?Sized>,
         src: &[u8],
-        dst: &mut Destination<'_, T>,
+        dst: &mut Destination<'_>,
     ) {
-        self.check_chunk::<T>(region, dst.len(), src);
-        let ptr = match dst {
-            Destination::Initialized(v) => v.as_mut_ptr(),
-            Destination::Uninit(v) => v.as_mut_ptr().cast::<T>(),
-        };
+        self.check_chunk(region, dst.data_type, dst.len, src);
         // SAFETY: the checked spans cover the aligned rectangle and a separate
         // cube of the matching primitive type. All written bit patterns are valid.
         unsafe {
             self.encoding
-                .decode_runs(region, self.scale, self.offset, src.as_ptr(), ptr.cast())
+                .decode_runs(region, self.scale, self.offset, src.as_ptr(), dst.ptr)
         }
     }
 }

@@ -291,7 +291,8 @@ impl ReadBatch<'_> {
         output: &mut [T],
         buffer: &mut [u8],
     ) -> Result<(), Error> {
-        self.decode_into(bytes, Destination::Initialized(output), buffer)
+        self.plan.check_output(output)?;
+        self.decode_into(bytes, Destination::initialized(output), buffer)
     }
 
     /// Decode into storage that need not be initialized, such as Vec::spare_capacity_mut.
@@ -304,17 +305,17 @@ impl ReadBatch<'_> {
         output: &mut [MaybeUninit<T>],
         scratch: &mut Scratch,
     ) -> Result<(), Error> {
-        self.decode_into(bytes, Destination::Uninit(output), scratch.as_mut_slice())
+        self.plan.check_len::<T>(output.len())?;
+        self.decode_into(bytes, Destination::uninit(output), scratch.as_mut_slice())
     }
 
-    fn decode_into<T: Element>(
+    fn decode_into(
         &self,
         bytes: &[u8],
-        mut output: Destination<'_, T>,
+        mut output: Destination<'_>,
         buffer: &mut [u8],
     ) -> Result<(), Error> {
         let plan = self.plan;
-        plan.check_len::<T>(output.len())?;
         let buffer = buffer
             .get_mut(..plan.scratch)
             .ok_or(ERROR_INVALID_PARAMETER)?;
