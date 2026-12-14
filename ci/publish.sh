@@ -6,7 +6,10 @@ if [[ $CREATED_TAG != "$version" ]]; then
   echo "Release tag does not match the manifest" >&2
   exit 1
 fi
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+  echo "Expected a bare release or prerelease version" >&2
+  exit 1
+}
 [[ $UPLOAD_URL =~ /releases/([0-9]+)/assets ]] || { echo "Missing release ID" >&2; exit 1; }
 draft=${BASH_REMATCH[1]}
 [[ $(cargo metadata --frozen --no-deps --format-version 1 | jq -r '.packages[0].version') == "$version" ]]
@@ -17,7 +20,11 @@ api="repos/$GITHUB_REPOSITORY/releases/$draft"
 read_draft() {
   gh api "$api" >draft.json
   jq -e --arg sha "$GITHUB_SHA" --arg tag "$version" \
-    '.draft and .target_commitish == $sha and .tag_name == $tag' draft.json >/dev/null
+    '.draft and .target_commitish == $sha and .tag_name == $tag
+     and .prerelease == ($tag | contains("-"))' draft.json >/dev/null || {
+      echo "Draft commit, tag or prerelease status does not match" >&2
+      exit 1
+    }
 }
 read_draft
 files=(OmFileFormatCore.{xcframework,artifactbundle}.zip SHA256SUMS)

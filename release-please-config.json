@@ -3,10 +3,17 @@
   "packages": {
     ".": {
       "release-type": "rust",
-      "initial-version": "0.1.0",
+      "prerelease": true,
       "include-component-in-tag": false,
       "include-v-in-tag": false,
-      "draft": true
+      "draft": true,
+      "extra-files": [
+        {
+          "type": "toml",
+          "path": "fuzz/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'om-file-format-core')].version"
+        }
+      ]
     }
   }
 }

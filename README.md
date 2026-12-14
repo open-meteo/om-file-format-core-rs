@@ -135,7 +135,12 @@ checksums without publishing. On pushes to main, Release Please manages
 a Rust release PR from conventional commits. Allow Actions to create pull
 requests. Use `feat:` and `fix:` for changes that should produce a release.
 Enable required PR checks for automation-created PRs using a repository GitHub App
-token if needed. The first planned version is 0.1.0. Tags have no prefix.
+token if needed. Tags have no prefix.
+
+The first release is `0.1.0-alpha`. Verify that the Release Please PR records
+that version in `.release-please-manifest.json` before merging. To promote to
+`0.1.0`, remove `"prerelease": true` from `release-please-config.json` and
+include a `Release-As: 0.1.0` footer in the commit message.
 
 Publication verifies the draft tag, commit and uploaded SHA-256 digests.
 Retry an interrupted upload by rerunning failed jobs on that push. Only
