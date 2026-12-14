@@ -1,0 +1,25 @@
+[package]
+name = "om-file-format-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.om-file-format-core]
+path = ".."
+
+# Use independent workspace for fuzzers
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "bounded"
+path = "fuzz_targets/bounded.rs"
+test = false
+doc = false
+bench = false

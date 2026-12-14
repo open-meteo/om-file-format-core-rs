@@ -1,0 +1,33 @@
+name: Extended checks
+on:
+  schedule:
+    - cron: '17 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [miri, asan, fuzz]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal --component rust-src
+      - if: matrix.check == 'miri'
+        run: |
+          rustup component add miri --toolchain nightly
+          cargo +nightly miri test --frozen --features force-scalar --test read_plan --test file_roundtrip --test metadata --test array
+      - if: matrix.check == 'asan'
+        env:
+          RUSTFLAGS: -Zsanitizer=address
+        run: cargo +nightly test --frozen --target x86_64-unknown-linux-gnu --lib --tests
+      - if: matrix.check == 'fuzz'
+        run: |
+          cargo +nightly install cargo-fuzz --locked
+          cargo +nightly fuzz run bounded -- -runs=1000000 -max_len=1100 -seed=42 -len_control=0

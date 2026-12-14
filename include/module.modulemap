@@ -1,0 +1,4 @@
+module OmFileFormatC {
+    header "om_file_format.h"
+    export *
+}

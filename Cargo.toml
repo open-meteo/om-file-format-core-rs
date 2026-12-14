@@ -1,0 +1,17 @@
+[package]
+name = "om-file-format-core"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone OM file metadata, array compression and bounded VP4 and FPX codecs"
+exclude = ["/AGENTS.md", "/ROADMAP.md", "/ci", "/.github", "/release-please-config.json", "/.release-please-manifest.json"]
+license = "GPL-2.0-only"
+
+[lib]
+crate-type = ["staticlib", "lib"]
+
+[features]
+default = []
+# Suppress unmangled OM symbols only for same-process C/Rust comparisons.
+benchmark-no-export = []
+# Exclude handwritten codec SIMD; LLVM auto-vectorization is still permitted.
+force-scalar = []

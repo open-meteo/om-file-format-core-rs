@@ -1,0 +1,312 @@
+use super::*;
+
+fn delta(
+    input: &[u8],
+    layout: Layout,
+    output: &mut [u64],
+    unpack: packing::Unpacker<u64>,
+) -> Result<usize> {
+    decode_stream_using::<u64, DELTA, false>(
+        input,
+        layout,
+        output,
+        unpack,
+        reconstruct_scalar::<u64, DELTA>,
+        None::<FusedDecoder<u64>>,
+    )
+}
+
+fn check(wire: &[u8], expected: &[u64], layout: Layout, truncate: bool) {
+    let first = if truncate { 0 } else { wire.len() };
+    for end in first..=wire.len() {
+        let input = &wire[..end];
+        let mut output = vec![0xface; expected.len() + 2];
+        let mut run = |unpack| {
+            output.fill(0xface);
+            let dst = &mut output[1..=expected.len()];
+            let result = match unpack {
+                Some(kernel) => delta(input, layout, dst, kernel),
+                None => decode(input, layout, Transform::Delta, dst),
+            };
+            assert_eq!([output[0], output[expected.len() + 1]], [0xface; 2]);
+            if end == wire.len() {
+                assert_eq!(result, Ok(end));
+                assert_eq!(&output[1..=expected.len()], expected);
+            } else {
+                assert!(result.is_err());
+            }
+            result
+        };
+        let reference = run(Some(packing::unpack_portable));
+        assert_eq!(run(Some(packing::unpack_sse2)), reference);
+        assert_eq!(run(None), reference);
+    }
+}
+
+#[test]
+fn sse2_stream_all_widths_tails_and_wrapping_match_selected_and_scalar() {
+    for layout in [Layout::Horizontal, Layout::Vertical128] {
+        for width in (0..=62).chain([64]) {
+            for tail in 1..=128 {
+                let mut wire = vec![0xa5; 10];
+                let initial = u64::MAX - 17;
+                let n = integer::encode_initial(initial, &mut wire).unwrap();
+                wire.truncate(n);
+                let mut expected = vec![initial];
+                let mut previous = initial;
+                for count in [128, tail] {
+                    let values: Vec<_> = (0..count)
+                        .map(|i| {
+                            (i as u64).wrapping_mul(0x7139_902a_ff00_a137)
+                                & if width == 0 { 0 } else { mask(width) }
+                        })
+                        .collect();
+                    wire.push(if width == 64 { 63 } else { width });
+                    let block_layout = layout_for::<u64>(layout, count).unwrap();
+                    let mut payload = vec![0; bytes(count, width)];
+                    packing::pack(&values, width, block_layout, &mut payload).unwrap();
+                    wire.extend_from_slice(&payload);
+                    for value in values {
+                        previous = previous.wrapping_add(value);
+                        expected.push(previous);
+                    }
+                }
+                check(
+                    &wire,
+                    &expected,
+                    layout,
+                    matches!(width, 9 | 10 | 33 | 64) && matches!(tail, 1 | 7 | 128),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn mixed_fused_and_fallback_blocks_preserve_delta_carry() {
+    let initial = u64::MAX - 23;
+    let mut wire = vec![0; 10];
+    let n = integer::encode_initial(initial, &mut wire).unwrap();
+    wire.truncate(n);
+    let mut expected = vec![initial];
+    let mut previous = initial;
+    // Plain fusion, generic unpack/reconstruct, zero fill, then fusion again.
+    for width in [9, 17, 0, 10] {
+        let residuals: Vec<u64> = (0..128)
+            .map(|i| {
+                if width == 0 {
+                    0
+                } else {
+                    (i * 317) & mask(width)
+                }
+            })
+            .collect();
+        wire.push(width);
+        let start = wire.len();
+        wire.resize(start + bytes(128, width), 0);
+        packing::pack(&residuals, width, Layout::Horizontal, &mut wire[start..]).unwrap();
+        for value in residuals {
+            previous = previous.wrapping_add(value);
+            expected.push(previous);
+        }
+    }
+    // A short final bitmap block uses fused low/exception/Delta decoding.
+    // Construct its representation explicitly rather than relying on selection.
+    wire.extend_from_slice(&[0x8a, 3]);
+    wire.extend_from_slice(&[0xff; 7]);
+    wire.push(0x7f);
+    for (width, values) in [(3, vec![1u64; 63]), (10, vec![511u64; 63])] {
+        let start = wire.len();
+        wire.resize(start + bytes(63, width), 0);
+        packing::pack(&values, width, Layout::Horizontal, &mut wire[start..]).unwrap();
+    }
+    for _ in 0..63 {
+        previous = previous.wrapping_add(1024 | 511);
+        expected.push(previous);
+    }
+    check(&wire, &expected, Layout::Horizontal, true);
+}
+
+#[test]
+fn sse2_stream_exception_modes_share_validation() {
+    for mode in 0..4 {
+        let residuals: Vec<u64> = (0..128)
+            .map(|i| match mode {
+                0 => (i * 7 % 511) as u64,
+                1 => {
+                    if i == 63 {
+                        1 << 40
+                    } else {
+                        1
+                    }
+                }
+                2 => {
+                    if i % 2 == 0 {
+                        1024
+                    } else {
+                        1
+                    }
+                }
+                _ => 123,
+            })
+            .collect();
+        let mut wire = vec![0; 2048];
+        let initial = u64::MAX - 23;
+        let n = integer::encode_initial(initial, &mut wire).unwrap();
+        let len = encode_block(&residuals, Layout::Horizontal, &mut wire[n..]).unwrap();
+        assert_eq!(wire[n] >> 6, mode);
+        wire.truncate(n + len);
+        let mut expected = vec![initial];
+        let mut previous = initial;
+        for value in residuals {
+            previous = previous.wrapping_add(value);
+            expected.push(previous);
+        }
+        check(&wire, &expected, Layout::Horizontal, true);
+        // Header corruption must produce the same error through each backend.
+        wire[n] = 0x80;
+        wire[n + 1] = 0;
+        let mut a = [0u64; 129];
+        let mut b = a;
+        assert_eq!(
+            delta(&wire, Layout::Horizontal, &mut a, packing::unpack_sse2),
+            decode(&wire, Layout::Horizontal, Transform::Delta, &mut b)
+        );
+    }
+}
+
+#[test]
+fn zigzag_encoders_match_at_every_tail_and_short_capacity() {
+    check_zigzag_encoders::<u16>();
+    check_zigzag_encoders::<u32>();
+}
+
+#[allow(unsafe_code)]
+fn check_zigzag_encoders<T: Word>() {
+    for layout in [Layout::Horizontal, Layout::Vertical128] {
+        for tail in 0..128 {
+            // Narrow, sparse and wrapping differences across block boundaries.
+            let input: Vec<_> = (0..385 + tail)
+                .map(|i| {
+                    T::from_u64(match i {
+                        0..=128 => i / 7,
+                        129..=256 if i % 11 != 0 => 0,
+                        _ => i * 0x9e37_9e37,
+                    })
+                })
+                .collect();
+            let mut expected = vec![0xa5; max_encoded_len::<T>(input.len()).unwrap()];
+            let len = encode_stream(&input, layout, Transform::Zigzag, &mut expected).unwrap();
+            for cap in [0, 1, len / 2, len - 1, len] {
+                let mut reference = vec![0xa5; len + 1];
+                let result =
+                    encode_stream(&input, layout, Transform::Zigzag, &mut reference[..cap]);
+                let mut actual = vec![0xa5; len + 1];
+                if crate::codec::backend::Avx2::detect().is_some() {
+                    // SAFETY: the AVX2 feature is present.
+                    assert_eq!(
+                        unsafe { encode_zigzag256(&input, layout, &mut actual[..cap]) },
+                        result
+                    );
+                    assert_eq!(actual, reference);
+                    actual.fill(0xa5);
+                }
+                if std::is_x86_feature_detected!("avx512f")
+                    && std::is_x86_feature_detected!("avx512bw")
+                {
+                    // SAFETY: both required AVX-512 features are present.
+                    assert_eq!(
+                        unsafe { encode_zigzag512(&input, layout, &mut actual[..cap]) },
+                        result
+                    );
+                    assert_eq!(actual, reference);
+                }
+            }
+        }
+    }
+}
+
+// Compare the selected x86 stream path with fusion explicitly disabled.
+// Public bitmap tests cannot select that reference path on the same CPU.
+#[test]
+fn u16_bitmap_matches_portable_including_partial_errors() {
+    use crate::codec::{packing, vp4, Layout};
+    for e in 2..=4usize {
+        for mask in 0..=255u8 {
+            if cfg!(miri) && mask != 0xa5 {
+                continue;
+            }
+            for prefix in 0..8 {
+                let mut wire = vec![0xff, 0x80, e as u8];
+                wire.extend_from_slice(&[0xff; 16]);
+                wire[3] = ((1u16 << prefix) - 1) as u8;
+                wire[4] = mask;
+                let count = 112 + prefix + mask.count_ones() as usize;
+                wire.resize(19 + (count * e).div_ceil(8), 0);
+                for i in 0..count {
+                    let value = 1 + i % ((1 << e) - 1);
+                    for bit in 0..e {
+                        let j = i * e + bit;
+                        wire[19 + j / 8] |= (((value >> bit) & 1) as u8) << (j % 8);
+                    }
+                }
+                let check = |input: &[u8]| {
+                    let mut expected = [0xcafeu16; 130];
+                    let mut actual = expected;
+                    let result = vp4::decode_block_using::<u16, false>(
+                        input,
+                        Layout::Vertical128,
+                        &mut expected[1..129],
+                        packing::unpack_portable,
+                    );
+                    assert_eq!(
+                        vp4::decode_block(input, Layout::Vertical128, &mut actual[1..129]),
+                        result
+                    );
+                    assert_eq!(actual, expected);
+
+                    // Decode the same block in a stream with a following
+                    // zero block to check the carry. Include sign planes
+                    // and compare every output word even on failure.
+                    for signs in [false, true] {
+                        let mut stream = vec![0xa5, 1];
+                        stream.extend_from_slice(input);
+                        if signs {
+                            stream[2] = 0x81;
+                            stream.extend((0..16).map(|i| mask.wrapping_add(i * 13)));
+                        }
+                        // Avoid supplying the missing byte of a truncated block.
+                        if result.is_ok() {
+                            stream.push(0);
+                        }
+                        let mut scalar = [0xcafeu16; 132];
+                        let mut selected = scalar;
+                        let reference = vp4::decode_stream_using::<u16, { vp4::ZIGZAG }, false>(
+                            &stream[1..],
+                            Layout::Vertical128,
+                            &mut scalar[1..131],
+                            packing::unpack_portable,
+                            vp4::reconstruct_scalar::<u16, { vp4::ZIGZAG }>,
+                            None::<vp4::FusedDecoder<u16>>,
+                        );
+                        let decoded = vp4::decode(
+                            &stream[1..],
+                            Layout::Vertical128,
+                            vp4::Transform::Zigzag,
+                            &mut selected[1..131],
+                        );
+                        assert_eq!(decoded, reference);
+                        assert_eq!(selected, scalar);
+                    }
+                };
+                check(&wire[1..]);
+                check(&wire[1..wire.len() - 1]);
+                let bad = mask as usize % count;
+                for j in bad * e..(bad + 1) * e {
+                    wire[19 + j / 8] &= !(1 << (j % 8));
+                }
+                check(&wire[1..]);
+            }
+        }
+    }
+}
