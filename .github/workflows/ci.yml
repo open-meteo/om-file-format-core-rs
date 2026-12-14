@@ -67,34 +67,22 @@ jobs:
   wasm:
     runs-on: ubuntu-24.04
     env:
-      EMSDK: emscripten/emsdk@sha256:744fb6a68941970951bacf9d6632041a0398260492232691ef22bbf54b0585c6
+      CARGO_INCREMENTAL: 1
+      RUSTFLAGS: -C target-feature=+simd128
+      CARGO_TARGET_WASM32_WASIP1_RUNNER: node ci/wasi.mjs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: rust
-        run: echo "prefix=wasm-$(rustc -V)-${EMSDK##*:}-" >> "$GITHUB_OUTPUT"
-      - name: Cache linked WASM tests and incremental Rust builds
+        shell: bash
+        run: echo "prefix=wasm-simd128-$(rustc -V)-" >> "$GITHUB_OUTPUT"
+      - name: Cache incremental Rust builds
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: wasm
         with:
-          path: |
-            target/wasm-tests
-            target/wasm-incremental
-          key: ${{ steps.rust.outputs.prefix }}${{ hashFiles('Cargo.*', 'src/**', 'tests/**', 'ci/wasm.sh') }}
+          path: target/wasm32-*/release/incremental
+          key: ${{ steps.rust.outputs.prefix }}${{ hashFiles('Cargo.*', 'src/**', 'tests/**') }}
           restore-keys: ${{ steps.rust.outputs.prefix }}
-      - if: steps.wasm.outputs.cache-hit != 'true'
-        run: rustup target add wasm32-unknown-emscripten
-      - name: Compile and link Emscripten SIMD128 tests
-        if: steps.wasm.outputs.cache-hit != 'true'
-        run: |
-          # A prefix hit may include tests removed since the last build.
-          rm -rf target/wasm-tests
-          mkdir -p target/wasm-tests target/wasm-incremental
-          docker run --rm --network none -v "$PWD:/core:ro" -v "$(rustc --print sysroot):/rust:ro" \
-            -v "$PWD/target/wasm-incremental:/tmp/target/wasm32-unknown-emscripten/release/incremental" \
-            -w /core -v "$PWD/target/wasm-tests:/tests" -e CARGO_TARGET_DIR=/tmp/target -e CARGO_BUILD_JOBS=2 \
-            "$EMSDK" bash -c 'export PATH=/rust/bin:$PATH; bash ci/wasm.sh'
-      - name: Run WASM tests
-        run: |
-          for test in target/wasm-tests/*.js; do
-            node "$test"
-          done
+      - run: rustup target add wasm32-unknown-unknown wasm32-wasip1
+      - name: Build the SIMD128 library for the TypeScript reader
+        run: cargo build --frozen --release --target wasm32-unknown-unknown --lib
+      - name: Run SIMD128 tests with Node.js
+        run: cargo test --frozen --release --target wasm32-wasip1 --lib --tests

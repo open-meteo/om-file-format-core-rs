@@ -91,7 +91,7 @@ SIMD. LLVM auto-vectorization and OM filter and conversion kernels remain
 enabled. Default builds use SSE2 on x86-64 with optional kernels selected
 outside stream loops. Use `RUSTFLAGS='-C target-cpu=native'` for local
 measurements and `-C target-cpu=x86-64` for portable x86-64 binaries.
-Emscripten SIMD builds use `-C target-feature=+simd128`.
+WebAssembly SIMD128 builds use `-C target-feature=+simd128`.
 
 `benchmark-no-export` suppresses unmangled OM symbols for same-process
 comparisons with other implementations.
@@ -107,6 +107,16 @@ cargo test --frozen stream_backend_tests
 cargo clippy --frozen --all-targets
 cargo fmt --check
 cargo tree --frozen --edges normal
+```
+
+Build the TypeScript reader’s core and run the same SIMD128 kernels in
+the Rust test suite using Node.js and WASI.
+
+```sh
+rustup target add wasm32-unknown-unknown wasm32-wasip1
+RUSTFLAGS="-C target-feature=+simd128" cargo build --frozen --release --target wasm32-unknown-unknown --lib
+CARGO_TARGET_WASM32_WASIP1_RUNNER="node ci/wasi.mjs" RUSTFLAGS="-C target-feature=+simd128" \
+  cargo test --frozen --release --target wasm32-wasip1 --lib --tests
 ```
 
 With nightly, Miri and rust-src installed, check the array and metadata

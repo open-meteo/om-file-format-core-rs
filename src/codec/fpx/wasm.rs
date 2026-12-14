@@ -1,4 +1,4 @@
-//! FPX u32 and u64 reconstruction for the required Emscripten SIMD128 baseline.
+//! FPX u32 and u64 reconstruction with WebAssembly SIMD128.
 use crate::codec::wasm::{load, store};
 use crate::codec::{Result, Word};
 use core::arch::wasm32::*;

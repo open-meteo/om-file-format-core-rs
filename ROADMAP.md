@@ -9,5 +9,5 @@
 - Profile complete production reads and writes before tuning kernels.
   Verify each specialization on its target hardware and keep the scalar
   fallback covered.
-- Before release, run native macOS and Windows checks and execute the
-  linked Emscripten SIMD128 tests.
+- Before release, run native macOS and Windows checks and verify the
+  WebAssembly SIMD128 build and WASI tests.

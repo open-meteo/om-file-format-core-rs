@@ -188,7 +188,10 @@ fn encoder_capacity_and_size_arithmetic() {
 }
 
 #[test]
-#[cfg_attr(target_os = "emscripten", ignore = "no thread support")]
+#[cfg_attr(
+    all(target_family = "wasm", not(target_feature = "atomics")),
+    ignore = "no thread support"
+)]
 fn independent_concurrent_state() {
     std::thread::scope(|scope| {
         for thread in 0..8u64 {
