@@ -83,7 +83,7 @@ fn reconstruct<T: Word>(words: &[T], shift: u8, start: T, output: &mut [T]) -> R
 
 #[cfg(all(
     target_arch = "wasm32",
-    target_os = "emscripten",
+    target_feature = "simd128",
     not(feature = "force-scalar")
 ))]
 mod wasm;
@@ -91,14 +91,14 @@ mod wasm;
     not(all(target_arch = "x86_64", not(feature = "force-scalar"))),
     not(all(
         target_arch = "wasm32",
-        target_os = "emscripten",
+        target_feature = "simd128",
         not(feature = "force-scalar")
     ))
 ))]
 use reconstruct_bytes_scalar as reconstruct_bytes_baseline;
 #[cfg(not(all(
     target_arch = "wasm32",
-    target_os = "emscripten",
+    target_feature = "simd128",
     not(feature = "force-scalar")
 )))]
 fn reconstruct_baseline<T: Word>(words: &[T], shift: u8, start: T, output: &mut [T]) -> Result<T> {
@@ -116,7 +116,7 @@ fn reconstruct_baseline<T: Word>(words: &[T], shift: u8, start: T, output: &mut 
 
 #[cfg(all(
     target_arch = "wasm32",
-    target_os = "emscripten",
+    target_feature = "simd128",
     not(feature = "force-scalar")
 ))]
 use wasm::{reconstruct as reconstruct_baseline, reconstruct_bytes as reconstruct_bytes_baseline};
@@ -141,7 +141,7 @@ fn reconstruct_bytes_scalar<T: Word>(input: &[u8], shift: u8, start: T, output: 
     not(feature = "force-scalar"),
     any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_os = "emscripten")
+        all(target_arch = "wasm32", target_feature = "simd128")
     )
 ))]
 #[inline]
@@ -429,7 +429,11 @@ fn decode_using<T: Word, const AVX2: bool>(
             consumed = end;
             continue;
         }
-        if (AVX2 || cfg!(all(target_os = "emscripten", not(feature = "force-scalar"))))
+        if (AVX2
+            || cfg!(all(
+                target_feature = "simd128",
+                not(feature = "force-scalar")
+            )))
             && T::BITS == 32
             && block.len() == 128
             && input.get(consumed) == Some(&0x80)

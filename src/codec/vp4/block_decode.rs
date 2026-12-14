@@ -50,7 +50,7 @@ pub(in crate::codec) fn decode_block_using<T: Word, const AVX2: bool>(
             let block = parse_bitmap::<T>(input, b, output.len())?;
             #[cfg(all(
                 target_arch = "wasm32",
-                target_os = "emscripten",
+                target_feature = "simd128",
                 not(feature = "force-scalar")
             ))]
             if T::BITS == 16
@@ -216,7 +216,7 @@ impl<U, R, F> Kernels<U, R, F> {
         let fused = TRANSFORM == ZIGZAG && T::BITS == 16 && layout == Layout::Vertical128;
         #[cfg(all(
             target_arch = "wasm32",
-            target_os = "emscripten",
+            target_feature = "simd128",
             not(feature = "force-scalar")
         ))]
         if T::BITS == 32
@@ -238,7 +238,7 @@ impl<U, R, F> Kernels<U, R, F> {
         }
         #[cfg(all(
             target_arch = "wasm32",
-            target_os = "emscripten",
+            target_feature = "simd128",
             not(feature = "force-scalar")
         ))]
         if T::BITS == 16 && TRANSFORM == ZIGZAG && output.len() == 128 {
@@ -392,7 +392,7 @@ fn fill_run<T: Word>(output: &mut [T], start: usize, end: usize, value: T) {
     if cfg!(all(
         any(
             target_arch = "aarch64",
-            all(target_arch = "wasm32", target_os = "emscripten")
+            all(target_arch = "wasm32", target_feature = "simd128")
         ),
         not(feature = "force-scalar")
     )) && start + 16 <= output.len()

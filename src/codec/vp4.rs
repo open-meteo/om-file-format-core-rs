@@ -20,7 +20,7 @@ pub(crate) mod delta_cursor;
 
 #[cfg(all(
     target_arch = "wasm32",
-    target_os = "emscripten",
+    target_feature = "simd128",
     not(feature = "force-scalar")
 ))]
 mod wasm;
@@ -437,7 +437,7 @@ fn select_zigzag<T: Word>() -> fn(&mut [T], u64) -> u64 {
     }
     #[cfg(all(
         target_arch = "wasm32",
-        target_os = "emscripten",
+        target_feature = "simd128",
         not(feature = "force-scalar")
     ))]
     if T::BITS == 16 {

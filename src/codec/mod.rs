@@ -82,7 +82,7 @@ pub mod packing;
 pub mod vp4;
 #[cfg(all(
     target_arch = "wasm32",
-    target_os = "emscripten",
+    target_feature = "simd128",
     not(feature = "force-scalar")
 ))]
 #[allow(unsafe_code)]

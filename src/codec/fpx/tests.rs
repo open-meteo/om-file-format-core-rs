@@ -170,7 +170,7 @@ fn byte_backends_match_scalar_at_every_tail_and_shift() {
 
 #[cfg(all(
     target_arch = "wasm32",
-    target_os = "emscripten",
+    target_feature = "simd128",
     not(feature = "force-scalar")
 ))]
 #[test]

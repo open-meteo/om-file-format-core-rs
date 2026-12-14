@@ -119,8 +119,8 @@ fn merge_small_word<T: Word, const E: usize, const FULL: bool>(
     while marked != 0 {
         let bit = *ordinal * E;
         let shift = bit % 8;
-        // AArch64 can load a fixed byte pair with one LDRH.
-        let value = if cfg!(target_arch = "aarch64") {
+        // Use a single halfword load for fields that may straddle bytes.
+        let value = if cfg!(any(target_arch = "aarch64", target_arch = "wasm32")) {
             // Only widths that straddle bytes need a pair. At the exact
             // end, the parser guarantees the field fits in the last byte.
             let byte = bit / 8;
@@ -152,7 +152,7 @@ fn merge_small_word<T: Word, const E: usize, const FULL: bool>(
     not(feature = "force-scalar"),
     any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_os = "emscripten"),
+        all(target_arch = "wasm32", target_feature = "simd128"),
         all(target_arch = "aarch64", target_feature = "neon")
     )
 ))]
@@ -162,7 +162,7 @@ pub(super) static EXPAND: [[u8; 16]; 256] = shuffle_table(false, 2).0;
     not(feature = "force-scalar"),
     any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_os = "emscripten"),
+        all(target_arch = "wasm32", target_feature = "simd128"),
         all(target_arch = "aarch64", target_feature = "neon")
     )
 ))]

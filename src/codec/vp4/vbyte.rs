@@ -26,7 +26,7 @@ pub(super) fn parse_vbyte<'wire, 'scratch, T: Word>(
     }
     #[cfg(all(
         target_arch = "wasm32",
-        target_os = "emscripten",
+        target_feature = "simd128",
         not(feature = "force-scalar")
     ))]
     if T::BITS == 16 && b == 0 {
