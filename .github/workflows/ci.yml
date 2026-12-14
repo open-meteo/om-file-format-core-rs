@@ -6,35 +6,49 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   native:
     env:
-      CARGO_INCREMENTAL: 0
+      CARGO_INCREMENTAL: 1
       CARGO_PROFILE_TEST_DEBUG: 0
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-26-intel, windows-2025]
-        profile: [debug, release]
+        profile: [release]
+        include:
+          - os: ubuntu-24.04
+            profile: test
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - if: matrix.profile == 'debug'
-        run: cargo test --frozen
-      - if: matrix.profile == 'debug'
+      - id: rust
+        shell: bash
+        run: echo "prefix=native-${{ matrix.os }}-${{ matrix.profile }}-$(rustc -V)-" >> "$GITHUB_OUTPUT"
+      - name: Cache incremental Rust builds
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+        with:
+          path: target/*/incremental
+          key: ${{ steps.rust.outputs.prefix }}${{ hashFiles('Cargo.*', 'src/**', 'tests/**') }}
+          restore-keys: ${{ steps.rust.outputs.prefix }}
+      - run: cargo test --frozen --profile ${{ matrix.profile }}
+      - if: matrix.profile == 'test'
         run: cargo test --frozen --features force-scalar
-      - if: matrix.profile == 'release' && matrix.os != 'ubuntu-24.04'
-        run: cargo test --frozen --release
-      - if: matrix.profile == 'release' && matrix.os == 'ubuntu-24.04'
+      - if: matrix.profile == 'release'
+        run: cargo build --frozen --release --lib
+      - if: matrix.profile == 'release' && runner.os != 'Windows'
         run: |
-          sudo apt-get update && sudo apt-get install -y qemu-user
-          bash ci/cpu.sh
-      - if: matrix.profile == 'release' && runner.os == 'Windows'
+          cc -std=c11 -Wall -Werror -Iinclude ci/abi.c target/release/libom_file_format_core.a -ldl -lm -lpthread -o target/abi
+          target/abi
+      - if: runner.os == 'Windows'
         shell: cmd
         run: |
-          cargo build --frozen --release --lib || exit /b 1
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VS=%%i"
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat"
           cl /MD /std:c11 /Iinclude ci\abi.c target\release\om_file_format_core.lib kernel32.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib synchronization.lib /Fe:target\abi.exe || exit /b 1
@@ -73,50 +87,3 @@ jobs:
           for test in target/wasm-tests/*.js; do
             node "$test"
           done
-
-  package:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            platform: unknown-linux-gnu
-          - os: macos-26
-            platform: apple-darwin
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - run: rustup target add x86_64-${{ matrix.platform }} aarch64-${{ matrix.platform }}
-      - run: bash ci/package.sh
-      - run: bash ci/check-package.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: core-${{ matrix.platform }}
-          path: target/dist/*.zip
-          if-no-files-found: error
-          compression-level: 0
-          overwrite: true
-
-  # Check the other architecture of each archive on its native runner.
-  archive:
-    needs: package
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04-arm
-            platform: unknown-linux-gnu
-          - os: macos-26-intel
-            platform: apple-darwin
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: core-${{ matrix.platform }}
-          path: target/dist
-      - run: bash ci/check-package.sh

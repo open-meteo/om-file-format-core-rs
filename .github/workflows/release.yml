@@ -11,21 +11,6 @@ jobs:
   verify:
     uses: ./.github/workflows/ci.yml
 
-  rehearse:
-    if: github.event_name == 'workflow_dispatch'
-    needs: verify
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: core-*
-          merge-multiple: true
-          path: target/dist
-      - run: bash ci/assets.sh
-
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: verify
@@ -42,8 +27,75 @@ jobs:
       - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
         id: release
 
+  package:
+    needs: [verify, release]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (needs.release.result == 'success' && needs.release.outputs.tag != ''))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: unknown-linux-gnu
+          - os: macos-26
+            platform: apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup target add x86_64-${{ matrix.platform }} aarch64-${{ matrix.platform }}
+      - run: bash ci/package.sh
+      - run: bash ci/check-package.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: core-${{ matrix.platform }}
+          path: target/dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  # Check the other architecture of each archive on its native runner.
+  archive:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            platform: unknown-linux-gnu
+          - os: macos-26-intel
+            platform: apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: core-${{ matrix.platform }}
+          path: target/dist
+      - run: bash ci/check-package.sh
+
+  rehearse:
+    if: github.event_name == 'workflow_dispatch'
+    needs: archive
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: core-*
+          merge-multiple: true
+          path: target/dist
+      - run: bash ci/assets.sh
+
   publish:
-    needs: release
+    needs: [release, archive]
     if: needs.release.outputs.tag != ''
     runs-on: ubuntu-24.04
     permissions:
