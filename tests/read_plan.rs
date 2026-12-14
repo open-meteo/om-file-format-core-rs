@@ -80,7 +80,6 @@ fn exact_spans_and_partial_output() {
     let read = plan.index_reads().next().unwrap();
     let mut scratch = Scratch::new(2).unwrap();
     for (middle, payload, expected) in [
-        (3, [7, 0x81, 44], [99, 99]),
         (5, [7, 0x81, 44], [99, 99]),
         (6, [7, 0x81, 44], [99, 99]),
         (4, [7, 8, 9], [7, 99]),
@@ -114,14 +113,80 @@ fn gaps_are_consumed_without_writing_outside_the_selection() {
     let plan = plan([2, 3], [0..2, 1..2], 128, IoLimits::default());
     let read = plan.index_reads().next().unwrap();
     let mut scratch = Scratch::new(2).unwrap();
-    for boundary in [5, 6, 7] {
-        let index = slots(&[3, 4, 5, boundary, 7, 8, 9]);
-        let batch = read.batches(&index).unwrap().next().unwrap().unwrap();
-        assert_eq!(batch.bytes(), 4..8);
-        let mut output = [0u16; 2];
-        let result = batch.decode(&[1, 2, 3, 4], &mut output, &mut scratch);
-        assert_eq!(result.is_ok(), boundary == 6);
-        assert_eq!(output, [1, if boundary == 6 { 4 } else { 0 }]);
+    let index = slots(&[3, 4, 5, 6, 7, 8, 9]);
+    let batch = read.batches(&index).unwrap().next().unwrap().unwrap();
+    assert_eq!(batch.bytes(), 4..8);
+    let mut output = [0u16; 2];
+    // Even a skipped nonempty chunk must decode within its own span.
+    assert_eq!(
+        batch.decode(&[1, 0x81, 3, 4], &mut output, &mut scratch),
+        Err(ERROR_DEFLATED_SIZE_MISMATCH)
+    );
+    assert_eq!(output, [1, 0]);
+    batch
+        .decode(&[1, 2, 3, 4], &mut output, &mut scratch)
+        .unwrap();
+    assert_eq!(output, [1, 4]);
+}
+
+#[test]
+fn skipped_empty_integer_chunks_split_reads_regardless_of_budget() {
+    for (width, empty) in [(2, 1), (3, 1), (3, 2), (65, 63), (65, 64)] {
+        let entries: Vec<_> = (0..=2 * width)
+            .map(|i| 3 + i - u64::from(i > empty))
+            .collect();
+        let index = slots(&entries);
+        for merge in [0, 512] {
+            let plan = plan(
+                [2, width],
+                [0..2, 0..1],
+                index.len() as u64,
+                IoLimits {
+                    merge,
+                    ..IoLimits::default()
+                },
+            );
+            let mut output = [99u16; 2];
+            let mut scratch = Scratch::new(plan.buffer_size()).unwrap();
+            let mut ranges = Vec::new();
+            for read in plan.index_reads() {
+                let r = read.bytes();
+                let bytes = &index[r.start as usize - 1024..r.end as usize - 1024];
+                for batch in read.batches(bytes).unwrap() {
+                    let batch = batch.unwrap();
+                    ranges.push(batch.bytes());
+                    batch
+                        .decode(&[6 + ranges.len() as u8], &mut output, &mut scratch)
+                        .unwrap();
+                }
+            }
+            assert_eq!(ranges, [3..4, width + 2..width + 3]);
+            assert_eq!(output, [7, 8]);
+        }
+    }
+}
+
+#[test]
+fn selected_empty_integer_chunk_stops_after_valid_prefix() {
+    let plan = plan([1, 2], [0..1, 0..2], 128, IoLimits::default());
+    let read = plan.index_reads().next().unwrap();
+    for (entries, expected) in [([3, 3, 6], [99, 99]), ([3, 4, 4], [7, 99])] {
+        let index = slots(&entries);
+        let mut batches = read.batches(&index).unwrap();
+        let mut output = [99u16; 2];
+        if entries[1] != entries[0] {
+            let batch = batches.next().unwrap().unwrap();
+            assert_eq!(batch.bytes(), 3..4);
+            batch
+                .decode(&[7], &mut output, &mut Scratch::new(2).unwrap())
+                .unwrap();
+        }
+        assert!(matches!(
+            batches.next(),
+            Some(Err(ERROR_DEFLATED_SIZE_MISMATCH))
+        ));
+        assert!(batches.next().is_none());
+        assert_eq!(output, expected);
     }
 }
 

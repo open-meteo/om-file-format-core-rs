@@ -46,10 +46,14 @@ impl<'a> Offsets<'a> {
             .ok_or(ERROR_OUT_OF_BOUND_READ)
     }
 
+    pub(super) fn is_v3(&self) -> bool {
+        self.lut.slot_len != 0
+    }
+
     // Legacy entries are relative to the end of the LUT. Keep them
     // relative until after applying merge budgets to a candidate batch.
     pub(super) fn base(&self) -> u64 {
-        if self.lut.slot_len == 0 {
+        if !self.is_v3() {
             self.lut.start + self.lut.chunks * 8
         } else {
             0
@@ -61,7 +65,7 @@ impl<'a> Offsets<'a> {
     #[inline]
     pub(super) fn offset(&mut self, entry: u64) -> Result<u64, OmError_t> {
         debug_assert!(entry <= self.lut.chunks);
-        if self.lut.slot_len == 0 {
+        if !self.is_v3() {
             // The initial zero is implicit. Subsequent windows start
             // at the previous chunk's end.
             if entry == 0 {

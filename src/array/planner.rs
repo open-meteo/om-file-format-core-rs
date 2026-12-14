@@ -233,9 +233,11 @@ pub(crate) fn next_batch(
     offsets: &mut Offsets<'_>,
     limits: IoLimits,
     index_end: u64,
-    split_empty: bool,
     next: &mut Range<u64>,
 ) -> Result<(Request, usize), Error> {
+    // V3 empty spans split requests regardless of element type. Decoders
+    // decide whether a selected empty chunk can represent missing values.
+    let split_empty = offsets.is_v3();
     let base = offsets.base();
     let max_bytes = limits.max.min(isize::MAX as u64);
     let first = next.start;

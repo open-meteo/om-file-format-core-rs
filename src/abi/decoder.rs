@@ -424,9 +424,6 @@ pub unsafe extern "C" fn om_decoder_next_data_read(
         &mut array::Offsets::new(dec.lut(), index, dr.indexRange.lowerBound),
         dec.limits(),
         dr.indexRange.upperBound,
-        // Raw V3 request planning is independent of element type. Only
-        // decoding decides whether an empty span can represent NaNs.
-        dec.lut_chunk_length != 0,
         &mut next,
     );
     dr.nextChunk = next.into();

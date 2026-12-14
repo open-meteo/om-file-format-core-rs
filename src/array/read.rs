@@ -209,7 +209,6 @@ impl<'a> IndexRead<'a> {
                 &mut offsets,
                 plan.limits,
                 range.end,
-                allow_nan,
                 &mut next,
             )
             .and_then(|(request, first_len)| {
