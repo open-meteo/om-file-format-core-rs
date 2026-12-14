@@ -524,3 +524,52 @@ fn copy_compressed_chunks_and_replace_runs_with_nan() {
         }
     }
 }
+
+#[test]
+fn uninitialized_partial_fpx_output_preserves_padding() {
+    use array::{IoLimits, ReadPlan, Scratch};
+    let input = fpx_input(7);
+    let file = write_file(&input);
+    let plan = ReadPlan::new(
+        format::VariableView::parse(root(&file)).unwrap(),
+        &[2..4, 3..6],
+        &[0, 1],
+        &[2, 5],
+        IoLimits { max: 1, merge: 0 },
+    )
+    .unwrap();
+    let mut scratch = Scratch::new(plan.buffer_size()).unwrap();
+    let mut output = [MaybeUninit::<f32>::uninit(); 10];
+    for i in [0, 4, 5, 9] {
+        output[i].write(42.0);
+    }
+    for read in plan.index_reads() {
+        let r = read.bytes();
+        for batch in read
+            .batches(&file[r.start as usize..r.end as usize])
+            .unwrap()
+        {
+            let batch = batch.unwrap();
+            let r = batch.bytes();
+            batch
+                .decode_uninit(
+                    &file[r.start as usize..r.end as usize],
+                    &mut output,
+                    &mut scratch,
+                )
+                .unwrap();
+        }
+    }
+    for (i, sample) in output.into_iter().enumerate() {
+        let expected = if i % 5 == 0 || i % 5 == 4 {
+            42.0
+        } else {
+            input[(2 + i / 5) * 35 + 2 + i % 5]
+        };
+        // SAFETY: padding was initialized above and every selected batch succeeded.
+        assert_eq!(
+            unsafe { sample.assume_init() }.to_bits(),
+            expected.to_bits()
+        );
+    }
+}

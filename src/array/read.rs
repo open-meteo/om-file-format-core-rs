@@ -2,14 +2,17 @@
 #![forbid(unsafe_code)]
 
 use super::{
-    element::Samples, first_run, next_batch, next_index, planner::Request, slots::Offsets, Axis,
-    Boundary, Element, Extents, IoLimits, Lut, Region, Scratch,
+    element::{Destination, Samples},
+    first_run, next_batch, next_index,
+    planner::Request,
+    slots::Offsets,
+    Axis, Boundary, Element, Extents, IoLimits, Lut, Region, Scratch,
 };
 use crate::{
     format::VariableView,
     OmError_t::{self as Error, *},
 };
-use core::ops::Range;
+use core::{mem::MaybeUninit, ops::Range};
 
 /// Owned description of an array selection and its destination cube.
 ///
@@ -144,8 +147,12 @@ impl ReadPlan {
     }
     /// Check the typed destination before scheduling any I/O.
     pub fn check_output<T: Element>(&self, output: &[T]) -> Result<(), Error> {
+        self.check_len::<T>(output.len())
+    }
+
+    fn check_len<T: Element>(&self, len: usize) -> Result<(), Error> {
         self.samples.check::<T>()?;
-        if output.len() < self.output {
+        if len < self.output {
             return Err(ERROR_INVALID_CUBE_OFFSET);
         }
         Ok(())
@@ -265,8 +272,30 @@ impl ReadBatch<'_> {
         output: &mut [T],
         buffer: &mut [u8],
     ) -> Result<(), Error> {
+        self.decode_into(bytes, Destination::Initialized(output), buffer)
+    }
+
+    /// Decode into storage that need not be initialized, such as Vec::spare_capacity_mut.
+    /// Only selected elements of successful chunks are written. Padding, other batches
+    /// and the remainder after an error may still be uninitialized. A single successful
+    /// batch does not imply that the whole output can be read.
+    pub fn decode_uninit<T: Element>(
+        &self,
+        bytes: &[u8],
+        output: &mut [MaybeUninit<T>],
+        scratch: &mut Scratch,
+    ) -> Result<(), Error> {
+        self.decode_into(bytes, Destination::Uninit(output), scratch.as_mut_slice())
+    }
+
+    fn decode_into<T: Element>(
+        &self,
+        bytes: &[u8],
+        mut output: Destination<'_, T>,
+        buffer: &mut [u8],
+    ) -> Result<(), Error> {
         let plan = self.plan;
-        plan.check_output(output)?;
+        plan.check_len::<T>(output.len())?;
         let buffer = buffer
             .get_mut(..plan.scratch)
             .ok_or(ERROR_INVALID_PARAMETER)?;
@@ -302,7 +331,7 @@ impl ReadBatch<'_> {
                 data,
                 buffer,
                 Boundary::Exact,
-                |runs, src| plan.samples.restore(runs, src, output),
+                |runs, src| plan.samples.restore(runs, src, &mut output),
             )?;
             start = end;
         }

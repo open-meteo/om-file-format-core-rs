@@ -370,3 +370,33 @@ fn empty_v3_batches_restore_nan_for_every_floating_encoding() {
         }
     }
 }
+
+#[test]
+fn uninitialized_destination_checks_type_and_extent() {
+    use std::mem::MaybeUninit;
+    let plan = plan([1, 2], [0..1, 0..2], 128, IoLimits::default());
+    let index = slots(&[3, 4, 6]);
+    let batch = plan
+        .index_reads()
+        .next()
+        .unwrap()
+        .batches(&index)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let mut scratch = Scratch::new(plan.buffer_size()).unwrap();
+    let data = [7, 0x81, 44];
+    let mut output = [MaybeUninit::<u16>::uninit(); 2];
+    assert_eq!(
+        batch.decode_uninit(&data, &mut output[..1], &mut scratch),
+        Err(ERROR_INVALID_CUBE_OFFSET)
+    );
+    assert_eq!(
+        batch.decode_uninit(&data, &mut [MaybeUninit::<i16>::uninit(); 2], &mut scratch),
+        Err(ERROR_INVALID_DATA_TYPE)
+    );
+    batch
+        .decode_uninit(&data, &mut output, &mut scratch)
+        .unwrap();
+}
