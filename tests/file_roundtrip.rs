@@ -191,6 +191,7 @@ fn fpx_input(period: u32) -> Vec<f32> {
 }
 
 #[test]
+#[cfg_attr(target_os = "emscripten", ignore = "no thread support")]
 fn concurrent_full_and_partial_fpx_reads() {
     let input = fpx_input(11);
     let file = write_file(&input);
@@ -215,6 +216,7 @@ fn concurrent_full_and_partial_fpx_reads() {
 }
 
 #[test]
+#[cfg_attr(target_os = "emscripten", ignore = "no thread support")]
 fn independent_traversals_share_a_plan_and_preserve_fpx_bits() {
     use array::{IoLimits, ReadPlan, Scratch};
     let input = fpx_input(7);

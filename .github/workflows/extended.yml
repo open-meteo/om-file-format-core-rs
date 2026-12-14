@@ -18,10 +18,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: rustup toolchain install nightly --profile minimal --component rust-src
+      - run: rustup toolchain install nightly --profile minimal
       - if: matrix.check == 'miri'
         run: |
-          rustup component add miri --toolchain nightly
+          rustup component add miri rust-src --toolchain nightly
           cargo +nightly miri test --frozen --features force-scalar --test read_plan --test file_roundtrip --test metadata --test array
       - if: matrix.check == 'asan'
         env:
