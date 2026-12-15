@@ -44,6 +44,7 @@ fn slot_boundaries_and_partial_last_slot() {
                     IoLimits { max, merge: max },
                 );
                 let mut output = vec![u16::MAX; plan.output_len()];
+                assert_eq!(plan.output_bytes(), output.len() * size_of::<u16>());
                 let mut scratch = Scratch::new(plan.buffer_size()).unwrap();
                 for read in plan.index_reads() {
                     let range = read.bytes();
@@ -369,4 +370,31 @@ fn empty_v3_batches_restore_nan_for_every_floating_encoding() {
             assert!(out.into_iter().all(f64::is_nan));
         }
     }
+}
+
+#[test]
+fn typed_destination_checks_type_and_extent() {
+    let plan = plan([1, 2], [0..1, 0..2], 128, IoLimits::default());
+    let index = slots(&[3, 4, 6]);
+    let batch = plan
+        .index_reads()
+        .next()
+        .unwrap()
+        .batches(&index)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let mut scratch = Scratch::new(plan.buffer_size()).unwrap();
+    let data = [7, 0x81, 44];
+    let mut output = [0u16; 2];
+    assert_eq!(
+        batch.decode(&data, &mut output[..1], &mut scratch),
+        Err(ERROR_INVALID_CUBE_OFFSET)
+    );
+    assert_eq!(
+        batch.decode(&data, &mut [0i16; 2], &mut scratch),
+        Err(ERROR_INVALID_DATA_TYPE)
+    );
+    batch.decode(&data, &mut output, &mut scratch).unwrap();
 }

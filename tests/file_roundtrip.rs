@@ -524,3 +524,63 @@ fn copy_compressed_chunks_and_replace_runs_with_nan() {
         }
     }
 }
+
+#[test]
+fn uninitialized_partial_fpx_output_preserves_padding() {
+    use array::{IoLimits, ReadPlan, Scratch};
+    let input = fpx_input(7);
+    let file = write_file(&input);
+    let plan = ReadPlan::new(
+        format::VariableView::parse(root(&file)).unwrap(),
+        &[2..4, 3..6],
+        &[0, 1],
+        &[2, 5],
+        IoLimits { max: 1, merge: 0 },
+    )
+    .unwrap();
+    let mut scratch = Scratch::new(plan.buffer_size()).unwrap();
+    let mut output = [42.0f32; 10];
+    let mut words = [MaybeUninit::uninit(); 5];
+    // Words 0, 2 and 4 contain padding. The other words start uninitialized.
+    for i in [0, 2, 4] {
+        words[i].write(u64::MAX);
+    }
+    for read in plan.index_reads() {
+        let r = read.bytes();
+        for batch in read
+            .batches(&file[r.start as usize..r.end as usize])
+            .unwrap()
+        {
+            let batch = batch.unwrap();
+            let r = batch.bytes();
+            let payload = &file[r.start as usize..r.end as usize];
+            assert_eq!(
+                batch.decode_untyped(payload, &mut words[..4], &mut scratch),
+                Err(OmError_t::ERROR_INVALID_CUBE_OFFSET)
+            );
+            batch
+                .decode_untyped(payload, &mut words, &mut scratch)
+                .unwrap();
+            batch.decode(payload, &mut output, &mut scratch).unwrap();
+        }
+    }
+    // SAFETY: every batch succeeded and all padding was initialized above.
+    let raw = words
+        .map(|word| unsafe { word.assume_init() }.to_ne_bytes())
+        .concat();
+    for (i, sample) in output.into_iter().enumerate() {
+        let padding = i % 5 == 0 || i % 5 == 4;
+        let expected = if padding {
+            42.0
+        } else {
+            input[(2 + i / 5) * 35 + 2 + i % 5]
+        };
+        assert_eq!(sample.to_bits(), expected.to_bits());
+        let bits = if padding {
+            u32::MAX
+        } else {
+            expected.to_bits()
+        };
+        assert_eq!(&raw[i * 4..i * 4 + 4], &bits.to_ne_bytes());
+    }
+}

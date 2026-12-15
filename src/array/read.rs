@@ -2,14 +2,17 @@
 #![forbid(unsafe_code)]
 
 use super::{
-    element::Samples, first_run, next_batch, next_index, planner::Request, slots::Offsets, Axis,
-    Boundary, Element, Extents, IoLimits, Lut, Region, Scratch,
+    element::{Destination, Samples},
+    first_run, next_batch, next_index,
+    planner::Request,
+    slots::Offsets,
+    Axis, Boundary, Element, Extents, IoLimits, Lut, Region, Scratch,
 };
 use crate::{
     format::VariableView,
     OmError_t::{self as Error, *},
 };
-use core::ops::Range;
+use core::{mem::MaybeUninit, ops::Range};
 
 /// Owned description of an array selection and its destination cube.
 ///
@@ -142,6 +145,12 @@ impl ReadPlan {
     pub fn output_len(&self) -> usize {
         self.output
     }
+    /// Required destination storage in bytes, including cube padding.
+    pub fn output_bytes(&self) -> usize {
+        // Extents::check_bytes validated this product when creating the plan.
+        self.output * usize::from(self.samples.width())
+    }
+
     /// Check the typed destination before scheduling any I/O.
     pub fn check_output<T: Element>(&self, output: &[T]) -> Result<(), Error> {
         self.samples.check::<T>()?;
@@ -265,8 +274,37 @@ impl ReadBatch<'_> {
         output: &mut [T],
         buffer: &mut [u8],
     ) -> Result<(), Error> {
+        self.plan.check_output(output)?;
+        self.decode_into(bytes, Destination::initialized(output), buffer)
+    }
+
+    /// Decode runtime-selected numeric elements into aligned, native-endian storage.
+    /// Provide at least [ReadPlan::output_bytes] bytes, rounded up to whole words.
+    /// Only selected elements of successful chunks are initialized. Other batches,
+    /// cube padding and unused bytes in the last word may remain uninitialized.
+    pub fn decode_untyped(
+        &self,
+        bytes: &[u8],
+        storage: &mut [MaybeUninit<u64>],
+        scratch: &mut Scratch,
+    ) -> Result<(), Error> {
+        if size_of_val(storage) < self.plan.output_bytes() {
+            return Err(ERROR_INVALID_CUBE_OFFSET);
+        }
+        self.decode_into(
+            bytes,
+            self.plan.samples.destination(storage),
+            scratch.as_mut_slice(),
+        )
+    }
+
+    fn decode_into(
+        &self,
+        bytes: &[u8],
+        mut output: Destination<'_>,
+        buffer: &mut [u8],
+    ) -> Result<(), Error> {
         let plan = self.plan;
-        plan.check_output(output)?;
         let buffer = buffer
             .get_mut(..plan.scratch)
             .ok_or(ERROR_INVALID_PARAMETER)?;
@@ -302,7 +340,7 @@ impl ReadBatch<'_> {
                 data,
                 buffer,
                 Boundary::Exact,
-                |runs, src| plan.samples.restore(runs, src, output),
+                |runs, src| plan.samples.restore(runs, src, &mut output),
             )?;
             start = end;
         }
