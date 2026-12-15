@@ -34,7 +34,7 @@ unsafe fn convert_raw<S: Copy, D: Copy>(
 /// # Safety
 /// `src` contains `length` initialized f32 values and `dst` provides disjoint
 /// writable storage for `length` i16 values, with representable byte lengths.
-#[cfg_attr(export_c_abi, no_mangle)]
+#[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_common_copy_float_to_int16_log10(
     length: u64,
     scale_factor: f32,
@@ -52,7 +52,7 @@ pub unsafe extern "C" fn om_common_copy_float_to_int16_log10(
 /// # Safety
 /// `src` contains `length` initialized i16 values and `dst` provides disjoint
 /// writable storage for `length` f32 values, with representable byte lengths.
-#[cfg_attr(export_c_abi, no_mangle)]
+#[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_common_copy_int16_to_float_log10(
     length: u64,
     scale_factor: f32,

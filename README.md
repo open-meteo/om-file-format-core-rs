@@ -96,7 +96,8 @@ WebAssembly SIMD128 builds use `-C target-feature=+simd128`.
 The default `c-abi` feature exports the OM symbols declared in the C header.
 Rust-only consumers can set `default-features = false` to omit these exports,
 including when building a WebAssembly module with its own entry points.
-`benchmark-no-export` overrides `c-abi` for same-process comparisons.
+When linking another provider of these symbols, disable default features on
+every dependency path to the core. Cargo combines features across dependencies.
 
 ## Standalone development
 

@@ -13,7 +13,5 @@ crate-type = ["staticlib", "lib"]
 default = ["c-abi"]
 # Export stable OM symbols for C and Swift consumers.
 c-abi = []
-# Suppress unmangled OM symbols only for same-process C/Rust comparisons.
-benchmark-no-export = []
 # Exclude handwritten codec SIMD; LLVM auto-vectorization is still permitted.
 force-scalar = []
