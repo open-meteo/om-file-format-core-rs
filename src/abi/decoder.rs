@@ -55,7 +55,7 @@ pub struct OmDecoder_indexRead_t {
 pub type OmDecoder_dataRead_t = OmDecoder_indexRead_t;
 
 /// Size of caller-owned decoder storage for this target's C ABI.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub extern "C" fn om_decoder_size() -> usize {
     size_of::<OmDecoder_t>()
 }
@@ -178,7 +178,7 @@ impl From<Range<u64>> for OmRange_t {
 /// Provide aligned, writable decoder storage disjoint from a complete validated variable
 /// record and the selection arrays. Each non-null array must contain dimension_count
 /// aligned u64s. Keep all inputs alive and unchanged throughout traversal.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_decoder_init(
     decoder: *mut OmDecoder_t,
     variable: *const c_void,
@@ -297,7 +297,7 @@ pub unsafe extern "C" fn om_decoder_init(
 /// # Safety
 /// Use a successfully initialized decoder with live inputs and separate aligned, writable
 /// index state.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_decoder_init_index_read(
     decoder: *const OmDecoder_t,
     index_read: *mut OmDecoder_indexRead_t,
@@ -326,7 +326,7 @@ pub unsafe extern "C" fn om_decoder_init_index_read(
 /// # Safety
 /// Use the decoder and exclusive index state from om_decoder_init_index_read. Retained
 /// arrays and metadata must still be live.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_decoder_next_index_read(
     decoder: *const OmDecoder_t,
     index_read: *mut OmDecoder_indexRead_t,
@@ -356,7 +356,7 @@ pub unsafe extern "C" fn om_decoder_next_index_read(
 
 /// # Safety
 /// Use the current successful index result and separate aligned, writable data state.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_decoder_init_data_read(
     data_read: *mut OmDecoder_dataRead_t,
     index_read: *const OmDecoder_indexRead_t,
@@ -384,7 +384,7 @@ pub unsafe extern "C" fn om_decoder_init_data_read(
 /// Use exclusive data state initialized for this decoder and a readable index_data_size
 /// byte span from its current index result. A non-null error output must be aligned,
 /// writable and disjoint. Check it after iteration stops.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_decoder_next_data_read(
     decoder: *const OmDecoder_t,
     data_read: *mut OmDecoder_dataRead_t,
@@ -440,7 +440,7 @@ pub unsafe extern "C" fn om_decoder_next_data_read(
 
 /// # Safety
 /// Use a successfully initialized decoder whose metadata is still live.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_decoder_read_buffer_size(decoder: *const OmDecoder_t) -> u64 {
     // SAFETY: a non-null decoder is initialized and live.
     let Some(dec) = (unsafe { decoder.as_ref() }) else {
@@ -458,7 +458,7 @@ pub unsafe extern "C" fn om_decoder_read_buffer_size(decoder: *const OmDecoder_t
 /// and initialized 8-byte-aligned scratch of om_decoder_read_buffer_size() bytes. A
 /// non-null error pointer must refer to an initialized, writable error. All mutable
 /// buffers must be exclusive and disjoint from inputs. Failure can leave partial output.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_decoder_decode_chunks(
     decoder: *const OmDecoder_t,
     chunk: OmRange_t,

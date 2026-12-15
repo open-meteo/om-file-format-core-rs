@@ -29,28 +29,28 @@ pub enum OmHeaderType_t {
 
 /// # Safety
 /// No pointer inputs or additional caller requirements.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_header_size() -> usize {
     size_of::<OmHeaderV1_t>()
 }
 
 /// # Safety
 /// No pointer inputs or additional caller requirements.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_header_write_size() -> usize {
     size_of::<OmHeaderV3_t>()
 }
 
 /// # Safety
 /// No pointer inputs or additional caller requirements.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_trailer_size() -> usize {
     size_of::<OmTrailer_t>()
 }
 
 /// # Safety
 /// A non-null source must contain at least three readable bytes.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_header_type(src: *const c_void) -> OmHeaderType_t {
     if src.is_null() {
         return OmHeaderType_t::OM_HEADER_INVALID;
@@ -61,7 +61,7 @@ pub unsafe extern "C" fn om_header_type(src: *const c_void) -> OmHeaderType_t {
 
 /// # Safety
 /// Supply a complete readable trailer and two disjoint, aligned, writable u64 outputs.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_trailer_read(
     src: *const c_void,
     offset: *mut u64,
@@ -84,7 +84,7 @@ pub unsafe extern "C" fn om_trailer_read(
 
 /// # Safety
 /// A non-null destination must have space for om_header_write_size() bytes.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_header_write(dest: *mut c_void) {
     if dest.is_null() {
         return;
@@ -97,7 +97,7 @@ pub unsafe extern "C" fn om_header_write(dest: *mut c_void) {
 
 /// # Safety
 /// A non-null destination must have space for om_trailer_size() bytes.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_trailer_write(
     dest: *mut c_void,
     trailer_offset: u64,

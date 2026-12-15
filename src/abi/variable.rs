@@ -155,7 +155,7 @@ impl OmVariableV3_t {
 /// # Safety
 /// The pointer is passed through unchanged. Keep its allocation live for subsequent
 /// access.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_init(src: *const c_void) -> *const c_void {
     src
 }
@@ -176,7 +176,7 @@ pub unsafe fn _om_variable_memory_layout(variable: *const c_void) -> OmMemoryLay
 /// Supply a complete, readable variable record validated for its declared lengths. Supply
 /// an aligned writable length. The returned name borrows the record and has no required
 /// terminator.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_get_name(
     variable: *const c_void,
     length: *mut u16,
@@ -210,7 +210,7 @@ pub unsafe extern "C" fn om_variable_get_name(
 
 /// # Safety
 /// Supply a complete, readable variable record validated for its declared lengths.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_get_type(variable: *const c_void) -> OmDataType_t {
     // SAFETY: a non-null input is a complete validated record.
     let tag = match unsafe { Header::read(variable) } {
@@ -224,7 +224,7 @@ pub unsafe extern "C" fn om_variable_get_type(variable: *const c_void) -> OmData
 
 /// # Safety
 /// Supply a complete, readable variable record validated for its declared lengths.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_get_compression(variable: *const c_void) -> OmCompression_t {
     // SAFETY: a non-null input is a complete validated record.
     let tag = match unsafe { Header::read(variable) } {
@@ -238,7 +238,7 @@ pub unsafe extern "C" fn om_variable_get_compression(variable: *const c_void) ->
 
 /// # Safety
 /// Supply a complete, readable variable record validated for its declared lengths.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_get_scale_factor(variable: *const c_void) -> f32 {
     // SAFETY: a non-null input is a complete validated record.
     match unsafe { Header::read(variable) } {
@@ -250,7 +250,7 @@ pub unsafe extern "C" fn om_variable_get_scale_factor(variable: *const c_void) -
 
 /// # Safety
 /// Supply a complete, readable variable record validated for its declared lengths.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_get_add_offset(variable: *const c_void) -> f32 {
     // SAFETY: a non-null input is a complete validated record.
     match unsafe { Header::read(variable) } {
@@ -261,7 +261,7 @@ pub unsafe extern "C" fn om_variable_get_add_offset(variable: *const c_void) -> 
 
 /// # Safety
 /// Supply a complete, readable variable record validated for its declared lengths.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_get_dimensions_count(variable: *const c_void) -> u64 {
     // SAFETY: a non-null input is a complete validated record.
     match unsafe { Header::read(variable) } {
@@ -274,7 +274,7 @@ pub unsafe extern "C" fn om_variable_get_dimensions_count(variable: *const c_voi
 /// # Safety
 /// Supply a complete, readable variable record validated for its declared lengths.
 /// Returned words borrow the record and may require unaligned reads.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_get_dimensions(variable: *const c_void) -> *const u64 {
     // SAFETY: the caller keeps the validated record alive for the returned pointer.
     unsafe { Header::read(variable) }.map_or(ptr::null(), |h| h.axes(variable).0)
@@ -283,7 +283,7 @@ pub unsafe extern "C" fn om_variable_get_dimensions(variable: *const c_void) -> 
 /// # Safety
 /// Supply a complete, readable variable record validated for its declared lengths.
 /// Returned words borrow the record and may require unaligned reads.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_get_chunks(variable: *const c_void) -> *const u64 {
     // SAFETY: the caller keeps the validated record alive for the returned pointer.
     unsafe { Header::read(variable) }.map_or(ptr::null(), |h| h.axes(variable).1)
@@ -291,7 +291,7 @@ pub unsafe extern "C" fn om_variable_get_chunks(variable: *const c_void) -> *con
 
 /// # Safety
 /// Supply a complete, readable variable record validated for its declared lengths.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_get_children_count(variable: *const c_void) -> u32 {
     // SAFETY: a non-null input is a complete validated record.
     unsafe { Header::read(variable) }
@@ -302,7 +302,7 @@ pub unsafe extern "C" fn om_variable_get_children_count(variable: *const c_void)
 /// # Safety
 /// Supply a complete, readable variable record validated for its declared lengths.
 /// Provide disjoint aligned outputs for child_count u64s each.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_get_children(
     variable: *const c_void,
     child_offset: u32,
@@ -338,7 +338,7 @@ pub unsafe extern "C" fn om_variable_get_children(
 /// Supply a complete, readable variable record validated for its declared lengths.
 /// Provide disjoint aligned outputs for the pointer and length. The returned bytes borrow
 /// the record and may be unaligned.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_get_scalar(
     variable: *const c_void,
     value: *mut *mut c_void,
@@ -391,7 +391,7 @@ unsafe fn field<'a, T>(ptr: *const T, len: usize) -> &'a [u8] {
 /// # Safety
 /// Pass a valid type discriminant. A zero return indicates an unsupported type or
 /// unaddressable record.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_write_scalar_size(
     name_size: u16,
     children_count: u32,
@@ -405,7 +405,7 @@ pub unsafe extern "C" fn om_variable_write_scalar_size(
 /// Supply disjoint output sized by the matching nonzero size query. All nonempty inputs
 /// must be readable for their declared lengths, including both child arrays. The value
 /// must match the scalar type or contain string_size bytes for a string.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_write_scalar(
     dst: *mut c_void,
     name_size: u16,
@@ -441,7 +441,7 @@ pub unsafe extern "C" fn om_variable_write_scalar(
 
 /// # Safety
 /// No pointer inputs. A zero return indicates an unaddressable record.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_write_numeric_array_size(
     name_size: u16,
     children_count: u32,
@@ -454,7 +454,7 @@ pub unsafe extern "C" fn om_variable_write_numeric_array_size(
 /// Supply disjoint output sized by the matching nonzero size query. All nonempty inputs
 /// must be readable for their declared lengths, including both child arrays. Dimensions
 /// and chunks must each cover dimension_count u64s.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_write_numeric_array(
     dst: *mut c_void,
     name_size: u16,
@@ -502,7 +502,7 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
 /// Unless null, `src` must point to `buffer_size` initialized, readable bytes in
 /// one allocation, unchanged for this call. No alignment beyond one byte is
 /// required. Native callers should use [`crate::format::VariableView::parse`].
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_validate(src: *const c_void, buffer_size: u64) -> OmError_t {
     if src.is_null() {
         return OmError_t::ERROR_NOT_AN_OM_FILE;
@@ -547,7 +547,7 @@ unsafe fn chunk_index(
 ///
 /// # Safety
 /// Supply a complete validated variable and four independent writable words.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_chunk_index_read(
     variable: *const OmVariable_t,
     offset: *mut u64,
@@ -582,7 +582,7 @@ pub unsafe extern "C" fn om_variable_chunk_index_read(
 /// # Safety
 /// Supply a validated variable, readable input_size bytes and disjoint
 /// writable output_count words. Only a prefix may be written on failure.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_variable_decode_chunk_index(
     variable: *const OmVariable_t,
     input: *const c_void,

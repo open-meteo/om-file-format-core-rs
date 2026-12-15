@@ -8,7 +8,7 @@ use core::{ffi::c_void, slice};
 /// Provide disjoint readable input_size bytes and writable count * bits / 8
 /// output bytes. Neither buffer needs padding or alignment. Output is
 /// unspecified on failure.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_pfor_decode(
     input: *const c_void,
     input_size: usize,
@@ -37,7 +37,7 @@ pub unsafe extern "C" fn om_pfor_decode(
 ///
 /// # Safety
 /// The buffer requirements are identical to [om_pfor_decode].
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(export_c_abi, no_mangle)]
 pub unsafe extern "C" fn om_fpx_decode(
     input: *const c_void,
     input_size: usize,

@@ -93,8 +93,10 @@ outside stream loops. Use `RUSTFLAGS='-C target-cpu=native'` for local
 measurements and `-C target-cpu=x86-64` for portable x86-64 binaries.
 WebAssembly SIMD128 builds use `-C target-feature=+simd128`.
 
-`benchmark-no-export` suppresses unmangled OM symbols for same-process
-comparisons with other implementations.
+The default `c-abi` feature exports the OM symbols declared in the C header.
+Rust-only consumers can set `default-features = false` to omit these exports,
+including when building a WebAssembly module with its own entry points.
+`benchmark-no-export` overrides `c-abi` for same-process comparisons.
 
 ## Standalone development
 
