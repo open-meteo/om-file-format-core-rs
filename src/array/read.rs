@@ -151,17 +151,53 @@ impl ReadPlan {
         Ok(())
     }
 
+    /// Transfer the plan into a cursor that can be held across I/O operations.
+    pub fn into_traversal(self) -> ReadTraversal {
+        let mut traversal = ReadTraversal {
+            next: self.first.clone(),
+            plan: self,
+            state: None,
+        };
+        traversal.next_window();
+        traversal
+    }
+
+    fn payload(
+        &self,
+        offsets: &mut Offsets<'_>,
+        end: u64,
+        run: &mut Range<u64>,
+    ) -> Result<(Request, usize), Error> {
+        let (request, first_len) = next_batch(&self.axes[..], offsets, self.limits, end, run)?;
+        if request.bytes.is_empty() && !(self.lut.slot_len != 0 && self.samples.is_float()) {
+            return Err(ERROR_DEFLATED_SIZE_MISMATCH);
+        }
+        Ok((request, first_len))
+    }
+
     pub fn index_reads(&self) -> impl Iterator<Item = IndexRead<'_>> {
         let mut next = self.first.clone();
-        core::iter::from_fn(move || {
-            let run = next.clone();
-            let request = next_index(&self.axes[..], self.lut, self.limits, &mut next)?;
-            Some(IndexRead {
-                plan: self,
-                run,
-                request,
-            })
+        core::iter::from_fn(move || self.next_index_read(&mut next))
+    }
+
+    #[inline]
+    fn next_index_read(&self, next: &mut Range<u64>) -> Option<IndexRead<'_>> {
+        let run = next.clone();
+        let request = next_index(&self.axes[..], self.lut, self.limits, next)?;
+        Some(IndexRead {
+            plan: self,
+            run,
+            request,
         })
+    }
+}
+
+impl Request {
+    fn check_index(&self, index: &[u8]) -> Result<(), Error> {
+        if index.len() as u64 != self.bytes.end - self.bytes.start {
+            return Err(ERROR_OUT_OF_BOUND_READ);
+        }
+        Ok(())
     }
 }
 
@@ -187,12 +223,9 @@ impl<'a> IndexRead<'a> {
     where
         'a: 'b,
     {
-        if index.len() as u64 != self.request.bytes.end - self.request.bytes.start {
-            return Err(ERROR_OUT_OF_BOUND_READ);
-        }
+        self.request.check_index(index)?;
         let plan = self.plan;
         let range = self.request.chunks.clone();
-        let allow_nan = plan.lut.slot_len != 0 && plan.samples.is_float();
         let mut next = self.run.clone();
         // Keep the current decoded slot across batches of this index read.
         #[cfg(not(target_arch = "wasm32"))]
@@ -204,25 +237,15 @@ impl<'a> IndexRead<'a> {
             // Budget lookahead can rewind one entry. The WASM cursor is forward-only.
             #[cfg(target_arch = "wasm32")]
             let mut offsets = Offsets::new(plan.lut, index, range.start);
-            let result = next_batch(
-                &plan.axes[..],
-                &mut offsets,
-                plan.limits,
-                range.end,
-                &mut next,
-            )
-            .and_then(|(request, first_len)| {
-                if request.bytes.is_empty() && !allow_nan {
-                    return Err(ERROR_DEFLATED_SIZE_MISMATCH);
-                }
-                Ok(ReadBatch {
-                    plan,
-                    first: range.start,
-                    first_len,
-                    index,
-                    request,
-                })
-            });
+            let result =
+                plan.payload(&mut offsets, range.end, &mut next)
+                    .map(|(request, first_len)| ReadBatch {
+                        plan,
+                        first: range.start,
+                        first_len,
+                        index,
+                        request,
+                    });
             if result.is_err() {
                 next = 0..0;
             }
@@ -305,6 +328,93 @@ impl ReadBatch<'_> {
                 |runs, src| plan.samples.restore(runs, src, output),
             )?;
             start = end;
+        }
+        Ok(())
+    }
+}
+
+/// A pending file range. Drop this temporary view before awaiting I/O, then
+/// call [ReadTraversal::current] again to decode the returned payload.
+pub enum ReadStep<'a> {
+    Index(Range<u64>),
+    Data(ReadBatch<'a>),
+}
+
+/// Owned counterpart of [ReadPlan::index_reads]. Only the current window
+/// of index bytes is retained. Dropping the traversal cancels the operation.
+pub struct ReadTraversal {
+    plan: ReadPlan,
+    next: Range<u64>,
+    state: Option<Window>,
+}
+
+struct Window {
+    request: Request,
+    run: Range<u64>,
+    index: Vec<u8>,
+    batch: Option<(Request, usize)>,
+}
+
+impl ReadTraversal {
+    fn next_window(&mut self) {
+        self.state = self
+            .plan
+            .next_index_read(&mut self.next)
+            .map(|read| Window {
+                request: read.request,
+                run: read.run,
+                index: Vec::new(),
+                batch: None,
+            });
+    }
+
+    /// Repeated calls return the same request until it is advanced.
+    pub fn current(&self) -> Option<ReadStep<'_>> {
+        let window = self.state.as_ref()?;
+        Some(match &window.batch {
+            None => ReadStep::Index(window.request.bytes.clone()),
+            Some((request, first_len)) => ReadStep::Data(ReadBatch {
+                plan: &self.plan,
+                first: window.request.chunks.start,
+                first_len: *first_len,
+                index: &window.index,
+                request: request.clone(),
+            }),
+        })
+    }
+
+    /// A wrong length can be retried. Invalid offsets end the traversal.
+    pub fn supply_index(&mut self, bytes: Vec<u8>) -> Result<(), Error> {
+        let window = self
+            .state
+            .as_mut()
+            .filter(|w| w.batch.is_none())
+            .ok_or(ERROR_INVALID_PARAMETER)?;
+        window.request.check_index(&bytes)?;
+        window.index = bytes;
+        self.next_payload()
+    }
+
+    /// Move past the current payload after decoding or scheduling a prefetch.
+    pub fn advance(&mut self) -> Result<(), Error> {
+        if !self.state.as_ref().is_some_and(|w| w.batch.is_some()) {
+            return Err(ERROR_INVALID_PARAMETER);
+        }
+        self.next_payload()
+    }
+
+    fn next_payload(&mut self) -> Result<(), Error> {
+        let mut window = self.state.take().ok_or(ERROR_INVALID_PARAMETER)?;
+        if window.run.is_empty() {
+            self.next_window();
+        } else {
+            let chunks = &window.request.chunks;
+            let mut offsets = Offsets::new(self.plan.lut, &window.index, chunks.start);
+            window.batch = Some(
+                self.plan
+                    .payload(&mut offsets, chunks.end, &mut window.run)?,
+            );
+            self.state = Some(window);
         }
         Ok(())
     }
