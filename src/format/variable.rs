@@ -46,6 +46,18 @@ pub struct OwnedVariable {
     fields: Fields,
 }
 
+impl TryFrom<Vec<u8>> for OwnedVariable {
+    type Error = Error;
+
+    /// Validate a record in place and keep its allocation, excluding any trailing bytes.
+    fn try_from(mut bytes: Vec<u8>) -> Result<Self, Error> {
+        let view = VariableView::parse(&bytes)?;
+        let fields = view.fields;
+        bytes.truncate(view.bytes.len());
+        Ok(Self { bytes, fields })
+    }
+}
+
 impl OwnedVariable {
     pub fn view(&self) -> VariableView<'_> {
         VariableView {
@@ -293,4 +305,12 @@ fn owned_record_excludes_trailing_bytes() {
     bytes[91..].fill(0xff);
     let record = VariableView::parse(&bytes).unwrap().try_to_owned().unwrap();
     assert_eq!(record.view().bytes, &bytes[..91]);
+
+    let input = bytes.to_vec();
+    let address = input.as_ptr();
+    let owned = OwnedVariable::try_from(input).unwrap();
+    assert_eq!(owned.view().bytes.as_ptr(), address);
+    assert_eq!(owned.view().bytes, record.view().bytes);
+    assert_eq!(owned.view().name(), record.view().name());
+    assert!(OwnedVariable::try_from(bytes[..90].to_vec()).is_err());
 }
