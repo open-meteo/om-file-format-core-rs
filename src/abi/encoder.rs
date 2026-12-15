@@ -38,7 +38,7 @@ const _: () = assert!(size_of::<OmEncoder_t>() == 32);
 /// Provide aligned, writable encoder storage separate from two arrays of
 /// dimension_count initialized u64s. The arrays must stay live and immutable until the
 /// last encoder call.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_encoder_init(
     encoder: *mut OmEncoder_t,
     scale_factor: f32,
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn om_encoder_init(
 /// # Safety
 /// The dimension and chunk pointers must reference dimension_count initialized,
 /// aligned u64 values with nonzero chunk lengths for the duration of the call.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_encoder_count_chunks(encoder: *const OmEncoder_t) -> u64 {
     // SAFETY: a non-null encoder is initialized and live.
     let Some(encoder) = (unsafe { encoder.as_ref() }) else {
@@ -120,7 +120,7 @@ pub unsafe extern "C" fn om_encoder_count_chunks(encoder: *const OmEncoder_t) ->
 /// # Safety
 /// Use an initialized encoder with live shape arrays. Supply one aligned, readable u64
 /// count per dimension.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_encoder_count_chunks_in_array(
     encoder: *const OmEncoder_t,
     array_count: *const u64,
@@ -156,7 +156,7 @@ pub unsafe extern "C" fn om_encoder_count_chunks_in_array(
 /// # Safety
 /// Supply a live initialized encoder, a readable aligned shape of the
 /// declared rank and a separate writable result word.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_encoder_count_nan_chunks(
     encoder: *const OmEncoder_t,
     array_dimensions: *const u64,
@@ -206,7 +206,7 @@ pub unsafe extern "C" fn om_encoder_count_nan_chunks(
 
 /// # Safety
 /// The chunk pointer must reference dimension_count initialized, aligned u64s.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_encoder_chunk_buffer_size(encoder: *const OmEncoder_t) -> u64 {
     // SAFETY: a non-null encoder is initialized and live.
     let Some(encoder) = (unsafe { encoder.as_ref() }) else {
@@ -224,7 +224,7 @@ pub unsafe extern "C" fn om_encoder_chunk_buffer_size(encoder: *const OmEncoder_
 
 /// # Safety
 /// The chunk pointer must reference dimension_count initialized, aligned u64s.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_encoder_compressed_chunk_buffer_size(
     encoder: *const OmEncoder_t,
 ) -> u64 {
@@ -248,7 +248,7 @@ pub unsafe extern "C" fn om_encoder_compressed_chunk_buffer_size(
 /// must cover the declared source dimensions. Supply disjoint writable output and
 /// initialized 8-byte-aligned scratch of the sizes reported by the compressed and
 /// uncompressed buffer queries respectively. Neither may overlap any input.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_encoder_compress_chunk(
     encoder: *const OmEncoder_t,
     array: *const c_void,
@@ -352,7 +352,7 @@ unsafe fn lut_values<'a>(ptr: *const u64, count: u64) -> Option<&'a [u64]> {
 
 /// # Safety
 /// The LUT pointer references `look_up_table_count` initialized aligned u64s.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_encoder_lut_buffer_size(
     look_up_table: *const u64,
     look_up_table_count: u64,
@@ -370,7 +370,7 @@ pub unsafe extern "C" fn om_encoder_lut_buffer_size(
 /// # Safety
 /// Input is initialized/aligned and disjoint from the writable output allocation
 /// of `compressed_lut_buffer_size` bytes advertised by the selected backend.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_encoder_compress_lut(
     look_up_table: *const u64,
     look_up_table_count: u64,

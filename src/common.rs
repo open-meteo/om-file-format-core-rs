@@ -96,7 +96,7 @@ pub const LUT_CHUNK_COUNT: u64 = 64;
 /// # Safety
 /// Pass a valid error discriminant. The returned static string must never be modified or
 /// freed.
-#[cfg_attr(not(feature = "benchmark-no-export"), no_mangle)]
+#[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_error_string(error: OmError_t) -> *const core::ffi::c_char {
     error.message().as_ptr()
 }
