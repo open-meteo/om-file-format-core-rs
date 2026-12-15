@@ -346,7 +346,7 @@ pub unsafe extern "C" fn om_decoder_next_index_read(
     let Some(request) = array::next_index(&axes, dec.lut(), dec.limits(), &mut next) else {
         return false;
     };
-    ir.chunkIndex = ir.nextChunk;
+    ir.chunkIndex = request.run.into();
     ir.nextChunk = next.into();
     ir.indexRange = request.chunks.into();
     ir.offset = request.bytes.start;
@@ -428,7 +428,7 @@ pub unsafe extern "C" fn om_decoder_next_data_read(
     );
     dr.nextChunk = next.into();
     match result {
-        Ok((request, _)) => {
+        Ok(request) => {
             dr.offset = request.bytes.start;
             dr.count = request.bytes.end - request.bytes.start;
             dr.chunkIndex = request.chunks.into();

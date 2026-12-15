@@ -73,8 +73,15 @@ impl Lut {
     }
 }
 
+pub(crate) struct IndexWindow {
+    pub bytes: Range<u64>,
+    pub chunks: Range<u64>,
+    pub run: Range<u64>,
+}
+
 #[derive(Clone)]
-pub(crate) struct Request {
+pub(crate) struct Payload {
+    pub first_len: usize,
     pub bytes: Range<u64>,
     pub chunks: Range<u64>,
 }
@@ -154,11 +161,12 @@ pub(crate) fn next_index(
     lut: Lut,
     limits: IoLimits,
     next: &mut Range<u64>,
-) -> Option<Request> {
+) -> Option<IndexWindow> {
     if next.is_empty() {
         return None;
     }
-    let start = next.start;
+    let run = next.clone();
+    let start = run.start;
     let mut chunk_idx = next.start;
 
     let is_v3_lut = lut.slot_len != 0;
@@ -220,7 +228,8 @@ pub(crate) fn next_index(
     }
 
     let read_end = ((chunk_idx + end_align_offset) / lut_chunk_elem_count + 1) * lut_chunk_len;
-    Some(Request {
+    Some(IndexWindow {
+        run,
         bytes: lut.start + read_start..lut.start + read_end,
         chunks: start..chunk_idx + 1,
     })
@@ -235,7 +244,7 @@ pub(crate) fn next_batch(
     limits: IoLimits,
     index_end: u64,
     next: &mut Range<u64>,
-) -> Result<(Request, usize), Error> {
+) -> Result<Payload, Error> {
     // V3 empty spans split requests regardless of element type. Decoders
     // decide whether a selected empty chunk can represent missing values.
     let split_empty = offsets.is_v3();
@@ -290,11 +299,9 @@ pub(crate) fn next_batch(
     crate::codec_adapter::span(end_pos - start_pos, 1)
         .map_err(|_| Error::ERROR_OUT_OF_BOUND_READ)?;
     // The first chunk is bounded by the addressable batch checked above.
-    Ok((
-        Request {
-            bytes: base + start_pos..end,
-            chunks: first..last + 1,
-        },
-        (first_end - start_pos) as usize,
-    ))
+    Ok(Payload {
+        bytes: base + start_pos..end,
+        chunks: first..last + 1,
+        first_len: (first_end - start_pos) as usize,
+    })
 }
