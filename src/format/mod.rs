@@ -3,17 +3,13 @@
 
 mod envelope;
 pub(crate) mod record;
-pub(crate) mod types;
+mod types;
 mod variable;
 
 pub use envelope::{header_type, FileRange, LEGACY_HEADER_SIZE, TRAILER_SIZE, V3_HEADER};
 pub use record::{Value, VariableRecord};
+pub use types::{Compression, DataType, Error, HeaderType, LUT_CHUNK_COUNT};
 pub use variable::{OwnedVariable, U64Values, VariableView};
-
-use types::{
-    OmCompression_t as Compression, OmDataType_t as DataType, OmError_t as Error,
-    OmHeaderType_t as Header,
-};
 
 pub(crate) fn check_axis(dimension: u64, chunk: u64) -> Result<(), Error> {
     if dimension == 0 {

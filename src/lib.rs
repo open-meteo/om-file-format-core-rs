@@ -14,7 +14,6 @@
 //! expose the raw ABI for foreign callers.
 
 #![deny(unsafe_op_in_unsafe_fn)]
-#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 
 mod abi;
 pub mod array;
@@ -47,8 +46,9 @@ pub use file::{
     om_header_size, om_header_type, om_header_write, om_header_write_size, om_trailer_read,
     om_trailer_size, om_trailer_write, OmTrailer_t,
 };
-pub use format::types::{
-    OmCompression_t, OmDataType_t, OmError_t, OmHeaderType_t, LUT_CHUNK_COUNT,
+pub use format::{
+    Compression as OmCompression_t, DataType as OmDataType_t, Error as OmError_t,
+    HeaderType as OmHeaderType_t, LUT_CHUNK_COUNT,
 };
 pub use variable::{
     om_variable_chunk_index_read, om_variable_decode_chunk_index, om_variable_get_add_offset,

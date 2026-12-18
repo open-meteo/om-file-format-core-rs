@@ -12,7 +12,7 @@ use crate::format::{record, FileRange};
 // or copy them into an aligned local first.
 
 /// Opaque type matching C's `typedef void* OmVariable_t`.
-pub type OmVariable_t = c_void;
+pub use core::ffi::c_void as OmVariable_t;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -86,7 +86,8 @@ impl Header {
             Some(
                 if crate::format::header_type(&magic) == crate::OmHeaderType_t::OM_HEADER_LEGACY {
                     Self::Legacy(src.cast::<OmHeaderV1_t>().read_unaligned())
-                } else if record::is_array(prefix.data_type) {
+                } else if OmDataType_t::try_from(prefix.data_type).is_ok_and(OmDataType_t::is_array)
+                {
                     Self::Array(src.cast::<OmVariableArrayV3_t>().read_unaligned())
                 } else {
                     Self::Scalar(prefix)

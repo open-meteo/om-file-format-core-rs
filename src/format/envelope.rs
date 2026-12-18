@@ -1,17 +1,17 @@
 //! Fixed portions of an OM file. File offsets are independent of host pointer width.
 #![forbid(unsafe_code)]
-use super::{Error, Header};
+use super::{Error, HeaderType};
 
 pub const V3_HEADER: [u8; 3] = *b"OM\x03";
 pub const LEGACY_HEADER_SIZE: usize = 40;
 pub const TRAILER_SIZE: usize = 24;
 
 /// Identify a file from its first three bytes.
-pub fn header_type(bytes: &[u8]) -> Header {
+pub fn header_type(bytes: &[u8]) -> HeaderType {
     match bytes {
-        [b'O', b'M', 1 | 2, ..] => Header::OM_HEADER_LEGACY,
-        [b'O', b'M', 3, ..] => Header::OM_HEADER_READ_TRAILER,
-        _ => Header::OM_HEADER_INVALID,
+        [b'O', b'M', 1 | 2, ..] => HeaderType::OM_HEADER_LEGACY,
+        [b'O', b'M', 3, ..] => HeaderType::OM_HEADER_READ_TRAILER,
+        _ => HeaderType::OM_HEADER_INVALID,
     }
 }
 

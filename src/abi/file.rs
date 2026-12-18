@@ -10,9 +10,9 @@ pub struct OmTrailer_t {
     pub root_size: u64,
 }
 
-pub use crate::format::types::OmHeaderType_t;
 use crate::format::{self, FileRange};
 use crate::variable::{OmHeaderV1_t, OmHeaderV3_t};
+pub use crate::OmHeaderType_t;
 use core::ffi::c_void;
 use core::mem::size_of;
 

@@ -9,10 +9,6 @@ use super::{
 pub(crate) const PREFIX: usize = 8;
 pub(crate) const ARRAY_HEADER: usize = 40;
 
-pub(crate) fn is_array(tag: u8) -> bool {
-    (DataType::DATA_TYPE_INT8_ARRAY as u8..=DataType::DATA_TYPE_DOUBLE_ARRAY as u8).contains(&tag)
-}
-
 pub(crate) fn payload_offset(header: usize, children: u32) -> u64 {
     header as u64 + u64::from(children) * 16
 }
@@ -86,7 +82,7 @@ impl VariableRecord<'_> {
                 chunks,
                 ..
             } => {
-                if !is_array(*data_type as u8) {
+                if !data_type.is_array() {
                     return Err(ERROR_INVALID_DATA_TYPE);
                 }
                 if dimensions.is_empty() || dimensions.len() != chunks.len() {

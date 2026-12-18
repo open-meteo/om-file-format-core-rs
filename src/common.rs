@@ -1,4 +1,4 @@
-pub use crate::format::types::{OmCompression_t, OmDataType_t, OmError_t, LUT_CHUNK_COUNT};
+pub use crate::{OmCompression_t, OmDataType_t, OmError_t, LUT_CHUNK_COUNT};
 
 /// # Safety
 /// Pass a valid error discriminant. The returned static string must never be modified or
