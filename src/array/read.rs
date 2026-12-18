@@ -187,15 +187,11 @@ impl<'a> IndexRead<'a> {
         let allow_nan = plan.lut.slot_len != 0 && plan.samples.is_float();
         let mut next = self.run.clone();
         // Keep the current decoded slot across batches of this index read.
-        #[cfg(not(target_arch = "wasm32"))]
         let mut offsets = Offsets::new(plan.lut, index, range.start);
         Ok(core::iter::from_fn(move || {
             if next.is_empty() {
                 return None;
             }
-            // Budget lookahead can rewind one entry. The WASM cursor is forward-only.
-            #[cfg(target_arch = "wasm32")]
-            let mut offsets = Offsets::new(plan.lut, index, range.start);
             let result = next_batch(
                 &plan.axes[..],
                 &mut offsets,

@@ -112,6 +112,7 @@ fn mixed_fused_and_fallback_blocks_preserve_delta_carry() {
     }
     // A short final bitmap block uses fused low/exception/Delta decoding.
     // Construct its representation explicitly rather than relying on selection.
+    let bitmap_start = wire.len();
     wire.extend_from_slice(&[0x8a, 3]);
     wire.extend_from_slice(&[0xff; 7]);
     wire.push(0x7f);
@@ -125,6 +126,21 @@ fn mixed_fused_and_fallback_blocks_preserve_delta_carry() {
         expected.push(previous);
     }
     check(&wire, &expected, Layout::Horizontal, true);
+
+    // Compare the selected decoder with the portable path on damaged and padded tails.
+    let end = wire.len();
+    wire.extend([0xff; 8]);
+    let mut actual = vec![0; expected.len()];
+    let layout = Layout::Horizontal;
+    for bit in bitmap_start * 8..end * 8 {
+        wire[bit / 8] ^= 1 << (bit % 8);
+        let result = delta(&wire, layout, &mut expected, packing::unpack_portable);
+        assert_eq!(decode(&wire, layout, Transform::Delta, &mut actual), result);
+        if result.is_ok() {
+            assert_eq!(actual, expected);
+        }
+        wire[bit / 8] ^= 1 << (bit % 8);
+    }
 }
 
 #[test]

@@ -295,3 +295,11 @@ fn fpx64_filter_matches_public_xor_for_odd_and_even_shapes() {
         assert_eq!(bits, original);
     }
 }
+
+#[test]
+fn lut_slot_capacity_covers_a_full_block() {
+    assert_eq!(
+        codec::vp4::max_encoded_len::<u64>(LUT_CHUNK_COUNT as usize),
+        Ok(LUT_SLOT_CAPACITY)
+    );
+}

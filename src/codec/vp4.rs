@@ -15,9 +15,6 @@ mod reconstruction_x86;
 #[allow(unsafe_code)]
 mod delta_x86;
 
-#[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) mod delta_cursor;
-
 #[cfg(all(
     target_arch = "wasm32",
     target_feature = "simd128",

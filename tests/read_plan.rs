@@ -96,6 +96,27 @@ fn boundary_chunk_rejects_corrupt_end_offset_slot() {
 }
 
 #[test]
+fn validates_exceptions_beyond_the_selected_chunk() {
+    // Only the last delta has an upper bit. The first chunk uses neither
+    // that delta nor its exception, but the whole slot must be valid.
+    let mut index = [0, 0x88, 1, 0b100, 1, 1, 1, 1];
+    let plan = plan(
+        [1, 3],
+        [0..1, 0..1],
+        index.len() as u64,
+        IoLimits::default(),
+    );
+    let read = plan.index_reads().next().unwrap();
+    let batch = read.batches(&index).unwrap().next().unwrap().unwrap();
+    assert_eq!(batch.bytes(), 0..1);
+    index[4] = 0;
+    assert!(matches!(
+        read.batches(&index).unwrap().next(),
+        Some(Err(ERROR_DEFLATED_SIZE_MISMATCH))
+    ));
+}
+
+#[test]
 fn exact_spans_and_partial_output() {
     let plan = plan([1, 2], [0..1, 0..2], 128, IoLimits::default());
     let read = plan.index_reads().next().unwrap();
