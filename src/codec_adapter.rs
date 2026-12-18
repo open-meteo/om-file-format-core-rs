@@ -2,7 +2,7 @@
 //! Callers establish initialized scratch and exact input and output spans.
 
 use crate::codec;
-use crate::common::{OmCompression_t, OmDataType_t, OmError_t, LUT_CHUNK_COUNT};
+use crate::format::types::{OmCompression_t, OmDataType_t, OmError_t, LUT_CHUNK_COUNT};
 use codec::{vp4::Transform, Layout};
 use core::mem::size_of;
 

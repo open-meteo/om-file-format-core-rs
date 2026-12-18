@@ -1,4 +1,4 @@
-use crate::common::{OmCompression_t as Compression, OmDataType_t as DataType, OmError_t as Error};
+use super::{Compression, DataType, Error, Header};
 
 /// A borrowed little-endian integer array. Wire bytes need not be aligned.
 #[derive(Clone, Copy, Debug)]
@@ -130,7 +130,7 @@ impl<'a> VariableView<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self, Error> {
         let prefix = bytes.get(..3).ok_or(Error::ERROR_NOT_AN_OM_FILE)?;
         let mut cursor = Cursor { bytes, pos: 0 };
-        if super::header_type(prefix) == crate::OmHeaderType_t::OM_HEADER_LEGACY {
+        if super::header_type(prefix) == Header::OM_HEADER_LEGACY {
             let header = cursor.take(super::record::PREFIX)?;
             let compression = if header[2] == 1 {
                 Compression::COMPRESSION_PFOR_DELTA2D_INT16

@@ -1,6 +1,6 @@
 //! Fixed portions of an OM file. File offsets are independent of host pointer width.
 #![forbid(unsafe_code)]
-use crate::{OmError_t as Error, OmHeaderType_t as Header};
+use super::{Error, Header};
 
 pub const V3_HEADER: [u8; 3] = *b"OM\x03";
 pub const LEGACY_HEADER_SIZE: usize = 40;
