@@ -60,12 +60,26 @@ fn every_start_and_exact_tail() {
 fn reject_late_zero_before_first_offset() {
     for e in 1..=4 {
         for i in 0..63 {
-            let mut input = vec![0, 0x89, e];
+            let mut input = vec![0, 0x88, e];
             let mut high = [1; 63];
             high[i] = 0;
             append(&mut input, &[1; 63], 1);
             append(&mut input, &high, e);
-            append(&mut input, &[0; 63], 9);
+            append(&mut input, &[0; 63], 8);
+            let mut output = [u64::MAX; 64];
+            assert_eq!(
+                vp4::decode(
+                    &input,
+                    Layout::Horizontal,
+                    vp4::Transform::Delta,
+                    &mut output
+                ),
+                Err(Error::InvalidEncoding)
+            );
+            assert!(output[1..=i].iter().all(|&x| x == 256));
+            assert!(output[i + 1..].iter().all(|&x| x == 0));
+            input[1] = 0x89;
+            input.resize(input.len() + 8, 0);
             assert!(matches!(
                 Cursor::parse(&input, 64, 0),
                 Err(Error::InvalidEncoding)

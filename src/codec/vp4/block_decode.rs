@@ -480,10 +480,18 @@ fn expand_runs<T: Word>(
     value
 }
 
-// Plain horizontal u64 deltas in the common LUT widths. Leave other block
+// Horizontal u64 deltas in the common LUT widths. Leave other block
 // types and truncated streams to the ordinary decoder.
 #[inline]
 pub(super) fn delta<T: Word>(input: &[u8], output: &mut [T], mut previous: u64) -> FusedResult {
+    #[cfg(all(
+        target_arch = "wasm32",
+        target_feature = "simd128",
+        not(feature = "force-scalar")
+    ))]
+    if input.first() == Some(&0x88) {
+        return wasm::delta8(input, output, previous);
+    }
     let &width @ 8..=12 = input.first()? else {
         return None;
     };

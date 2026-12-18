@@ -54,8 +54,8 @@ fn expand<T: Word, const E: usize, const B: u32, const SCAN: bool>(
 ) -> Option<u64> {
     let mut carry = u16x8_splat(previous as u16);
     assert_eq!(T::BITS, 16);
-    assert_eq!(output.len(), 128);
-    assert_eq!(bitmap.len(), 16);
+    assert_eq!(output.len(), bitmap.len() * 8);
+    assert!(bitmap.len().is_multiple_of(2));
     // Hide the powers of two once per block. Otherwise LLVM turns
     // i16x8.mul into eight scalar shifts with lane extracts and inserts.
     // For field i the exponent is 16 - (i + 1) * E plus the bit
@@ -126,27 +126,59 @@ pub(super) fn bitmap<T: Word, const SCAN: bool>(
     output: &mut [T],
     previous: u64,
 ) -> super::Result<Option<u64>> {
+    if b == 0 {
+        return Ok(expand_upper::<T, SCAN>(block, output, previous));
+    }
     let map = block.bitmap;
     let high = block.upper;
-    let e = block.e;
-    if high.len() < if e == 4 { 8 } else { 4 } {
+    if high.len() < 4 || !matches!((b, block.e), (1, 2..=3) | (2, 2)) {
         return Ok(None);
     }
-    if b != 0 {
-        if !matches!((b, e), (1, 2..=3) | (2, 2)) {
-            return Ok(None);
-        }
-        super::packing::unpack_portable(block.low, b, layout, output)?;
-    }
-    Ok(match (b, e) {
-        (0, 2) => expand::<T, 2, 0, SCAN>(map, high, output, previous),
-        (0, 3) => expand::<T, 3, 0, SCAN>(map, high, output, previous),
-        (0, 4) => expand::<T, 4, 0, SCAN>(map, high, output, previous),
+    super::packing::unpack_portable(block.low, b, layout, output)?;
+    Ok(match (b, block.e) {
         (1, 2) => expand::<T, 2, 1, SCAN>(map, high, output, previous),
         (1, 3) => expand::<T, 3, 1, SCAN>(map, high, output, previous),
         (2, 2) => expand::<T, 2, 2, SCAN>(map, high, output, previous),
         _ => None,
     })
+}
+
+#[inline]
+fn expand_upper<T: Word, const SCAN: bool>(
+    block: &super::bitmap::BitmapBlock<'_>,
+    output: &mut [T],
+    previous: u64,
+) -> Option<u64> {
+    let map = block.bitmap;
+    let high = block.upper;
+    match block.e {
+        2 if high.len() >= 4 => expand::<T, 2, 0, SCAN>(map, high, output, previous),
+        3 if high.len() >= 4 => expand::<T, 3, 0, SCAN>(map, high, output, previous),
+        4 if high.len() >= 8 => expand::<T, 4, 0, SCAN>(map, high, output, previous),
+        _ => None,
+    }
+}
+
+// A full LUT slot has one initial value and 63 deltas. Its eight bitmap
+// bytes expand to 64 lanes, with unused bits checked by parse_bitmap.
+pub(super) fn delta8<T: Word>(
+    input: &[u8],
+    output: &mut [T],
+    mut previous: u64,
+) -> super::FusedResult {
+    let block = super::bitmap::parse_bitmap::<u64>(input, 8, output.len()).ok()?;
+    if block.bitmap.len() != 8 {
+        return None;
+    }
+    // Expand just the upper bits. On an invalid patch, leave the output
+    // untouched for the ordinary decoder to report its exact partial result.
+    let mut high = [0u16; 64];
+    expand_upper::<_, false>(&block, &mut high, 0)?;
+    for ((dst, &lo), &hi) in output.iter_mut().zip(block.low).zip(&high) {
+        previous = previous.wrapping_add(u64::from(lo) | (u64::from(hi) << 8));
+        *dst = T::from_u64(previous);
+    }
+    Some(Ok((block.consumed, previous)))
 }
 
 // One vector of literals with at most one two-byte value. Any other
