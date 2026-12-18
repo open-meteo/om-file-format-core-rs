@@ -138,51 +138,10 @@ impl Chunk<'_> {
     }
 }
 
-#[cfg(any(test, target_arch = "wasm32"))]
-/// Per-batch state. Only initialize the full scratch array on fallback.
-#[derive(Default)]
-pub(crate) struct LutSlot<'a> {
-    values: Option<[u64; LUT_CHUNK_COUNT as usize]>,
-    cursor: Option<codec::vp4::delta_cursor::Cursor<'a>>,
-}
-
-#[cfg(any(test, target_arch = "wasm32"))]
-impl<'a> LutSlot<'a> {
-    // Keep the parser out of the per-entry lookup loop.
-    #[inline(never)]
-    pub(crate) fn load(
-        &mut self,
-        input: &'a [u8],
-        count: usize,
-        position: usize,
-    ) -> Result<u64, OmError_t> {
-        self.cursor =
-            codec::vp4::delta_cursor::Cursor::parse(input, count, position).map_err(error)?;
-        if let Some(cursor) = &self.cursor {
-            return Ok(cursor.value());
-        }
-        #[expect(
-            clippy::unnecessary_lazy_evaluations,
-            reason = "only zero 512 bytes once when multiple slots fall back in a batch"
-        )]
-        let values = self
-            .values
-            .get_or_insert_with(|| [0; LUT_CHUNK_COUNT as usize]);
-        decode_lut(input, &mut values[..count])?;
-        Ok(values[position])
-    }
-
-    #[inline]
-    pub(crate) fn advance(&mut self, position: usize) -> u64 {
-        if let Some(cursor) = &mut self.cursor {
-            return cursor.advance(position);
-        }
-        self.values.as_ref().unwrap()[position]
-    }
-}
-
 /// Decode a LUT slot without consuming its permitted trailing padding.
-#[inline]
+// Keep WASM from duplicating the decoder across inlined lookup paths.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub(crate) fn decode_lut(input: &[u8], output: &mut [u64]) -> Result<usize, OmError_t> {
     codec::vp4::decode(input, Layout::Horizontal, Transform::Delta, output).map_err(error)
 }
@@ -226,6 +185,3 @@ pub(crate) fn write_lut(values: &[u64], output: &mut [u8]) -> Result<(), OmError
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod lut_tests;

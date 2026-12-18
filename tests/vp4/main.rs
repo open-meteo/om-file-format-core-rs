@@ -1,3 +1,4 @@
+mod bitmap_delta;
 mod exceptions;
 mod mode_matrix;
 mod sparse;

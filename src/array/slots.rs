@@ -9,9 +9,6 @@ pub(crate) struct Offsets<'a> {
     first: u64,
     lut: Lut,
     loaded: u64,
-    #[cfg(target_arch = "wasm32")]
-    cursor: crate::codec_adapter::LutSlot<'a>,
-    #[cfg(not(target_arch = "wasm32"))]
     values: [u64; LUT_CHUNK_COUNT as usize],
 }
 
@@ -24,9 +21,6 @@ impl<'a> Offsets<'a> {
             lut,
             // A slot index is at most u64::MAX / LUT_CHUNK_COUNT.
             loaded: u64::MAX,
-            #[cfg(target_arch = "wasm32")]
-            cursor: Default::default(),
-            #[cfg(not(target_arch = "wasm32"))]
             values: [0; LUT_CHUNK_COUNT as usize],
         }
     }
@@ -60,7 +54,7 @@ impl<'a> Offsets<'a> {
         }
     }
 
-    // The planner requests increasing entries through the terminal offset.
+    // Budget lookahead may revisit the previous entry in the next batch.
     // Validate the entire slot before exposing even its first value.
     #[inline]
     pub(super) fn offset(&mut self, entry: u64) -> Result<u64, OmError_t> {
@@ -86,17 +80,9 @@ impl<'a> Offsets<'a> {
             // Initialization checked the extra terminal entry.
             let count =
                 (self.lut.chunks + 1 - slot * LUT_CHUNK_COUNT).min(LUT_CHUNK_COUNT) as usize;
-            #[cfg(not(target_arch = "wasm32"))]
             crate::codec_adapter::decode_lut(input, &mut self.values[..count])?;
-            #[cfg(target_arch = "wasm32")]
-            let value = self.cursor.load(input, count, position)?;
             self.loaded = slot;
-            #[cfg(target_arch = "wasm32")]
-            return Ok(value);
         }
-        #[cfg(target_arch = "wasm32")]
-        return Ok(self.cursor.advance(position));
-        #[cfg(not(target_arch = "wasm32"))]
         Ok(self.values[position])
     }
 }
