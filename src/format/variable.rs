@@ -2,11 +2,11 @@ use crate::common::{OmCompression_t as Compression, OmDataType_t as DataType, Om
 
 /// A borrowed little-endian integer array. Wire bytes need not be aligned.
 #[derive(Clone, Copy, Debug)]
-pub struct U64Values<'a>(&'a [u8]);
+pub struct U64Values<'a>(&'a [[u8; 8]]);
 
 impl<'a> U64Values<'a> {
     pub fn len(self) -> usize {
-        self.0.len() / 8
+        self.0.len()
     }
 
     pub fn is_empty(self) -> bool {
@@ -14,18 +14,11 @@ impl<'a> U64Values<'a> {
     }
 
     pub fn get(self, index: usize) -> Option<u64> {
-        let offset = index.checked_mul(8)?;
-        let bytes = self.0.get(offset..offset.checked_add(8)?)?;
-        Some(u64::from_le_bytes(bytes.try_into().ok()?))
+        self.0.get(index).copied().map(u64::from_le_bytes)
     }
 
     pub fn iter(self) -> impl ExactSizeIterator<Item = u64> + 'a {
-        self.0
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .copied()
-            .map(u64::from_le_bytes)
+        self.0.iter().copied().map(u64::from_le_bytes)
     }
 }
 
@@ -90,6 +83,12 @@ struct Span(usize, usize);
 impl Span {
     fn get(self, bytes: &[u8]) -> &[u8] {
         &bytes[self.0..self.1]
+    }
+
+    fn values(self, bytes: &[u8]) -> U64Values<'_> {
+        let (values, remainder) = self.get(bytes).as_chunks::<8>();
+        debug_assert!(remainder.is_empty());
+        U64Values(values)
     }
 }
 
@@ -186,9 +185,10 @@ impl<'a> VariableView<'a> {
         };
         let child_sizes = cursor.integers(children)?;
         let child_offsets = cursor.integers(children)?;
-        for (size, offset) in U64Values(child_sizes.get(bytes))
+        for (size, offset) in child_sizes
+            .values(bytes)
             .iter()
-            .zip(U64Values(child_offsets.get(bytes)).iter())
+            .zip(child_offsets.values(bytes).iter())
         {
             offset
                 .checked_add(size)
@@ -229,9 +229,10 @@ impl<'a> VariableView<'a> {
     }
 
     fn validate_dimensions(bytes: &[u8], dimensions: Span, chunks: Span) -> Result<(), Error> {
-        for (dimension, chunk) in U64Values(dimensions.get(bytes))
+        for (dimension, chunk) in dimensions
+            .values(bytes)
             .iter()
-            .zip(U64Values(chunks.get(bytes)).iter())
+            .zip(chunks.values(bytes).iter())
         {
             super::check_axis(dimension, chunk)?;
         }
@@ -267,16 +268,16 @@ impl<'a> VariableView<'a> {
         self.fields.name.get(self.bytes)
     }
     pub fn dimensions(self) -> U64Values<'a> {
-        U64Values(self.fields.dimensions.get(self.bytes))
+        self.fields.dimensions.values(self.bytes)
     }
     pub fn chunks(self) -> U64Values<'a> {
-        U64Values(self.fields.chunks.get(self.bytes))
+        self.fields.chunks.values(self.bytes)
     }
     pub fn child_sizes(self) -> U64Values<'a> {
-        U64Values(self.fields.child_sizes.get(self.bytes))
+        self.fields.child_sizes.values(self.bytes)
     }
     pub fn child_offsets(self) -> U64Values<'a> {
-        U64Values(self.fields.child_offsets.get(self.bytes))
+        self.fields.child_offsets.values(self.bytes)
     }
     pub fn scalar(self) -> Option<&'a [u8]> {
         self.fields.scalar.map(|s| s.get(self.bytes))
