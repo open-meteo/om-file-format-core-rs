@@ -1,17 +1,13 @@
 //! V3 variable serialization. Sizes include every field and exclude file padding.
 #![forbid(unsafe_code)]
-use super::FileRange;
-use crate::{
-    OmCompression_t as Compression, OmDataType_t as DataType,
-    OmError_t::{self as Error, *},
+use super::{
+    Compression, DataType,
+    Error::{self, *},
+    FileRange,
 };
 
 pub(crate) const PREFIX: usize = 8;
 pub(crate) const ARRAY_HEADER: usize = 40;
-
-pub(crate) fn is_array(tag: u8) -> bool {
-    (DataType::DATA_TYPE_INT8_ARRAY as u8..=DataType::DATA_TYPE_DOUBLE_ARRAY as u8).contains(&tag)
-}
 
 pub(crate) fn payload_offset(header: usize, children: u32) -> u64 {
     header as u64 + u64::from(children) * 16
@@ -86,7 +82,9 @@ impl VariableRecord<'_> {
                 chunks,
                 ..
             } => {
-                data_type.array_width()?;
+                if !data_type.is_array() {
+                    return Err(ERROR_INVALID_DATA_TYPE);
+                }
                 if dimensions.is_empty() || dimensions.len() != chunks.len() {
                     return Err(ERROR_INVALID_DIMENSIONS);
                 }

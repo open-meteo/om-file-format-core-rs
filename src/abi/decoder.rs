@@ -37,6 +37,7 @@ pub struct OmDecoder_t {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[expect(non_snake_case, reason = "public fields match the C header")]
 pub struct OmRange_t {
     pub lowerBound: u64,
     pub upperBound: u64,
@@ -44,6 +45,7 @@ pub struct OmRange_t {
 
 /// Index/data batching state, 64 bytes on supported targets.
 #[repr(C)]
+#[expect(non_snake_case, reason = "public fields match the C header")]
 pub struct OmDecoder_indexRead_t {
     pub offset: u64,
     pub count: u64,
@@ -52,7 +54,7 @@ pub struct OmDecoder_indexRead_t {
     pub nextChunk: OmRange_t,
 }
 
-pub type OmDecoder_dataRead_t = OmDecoder_indexRead_t;
+pub use OmDecoder_indexRead_t as OmDecoder_dataRead_t;
 
 /// Size of caller-owned decoder storage for this target's C ABI.
 #[cfg_attr(feature = "c-abi", no_mangle)]

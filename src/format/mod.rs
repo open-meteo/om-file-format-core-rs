@@ -3,18 +3,20 @@
 
 mod envelope;
 pub(crate) mod record;
+mod types;
 mod variable;
 
 pub use envelope::{header_type, FileRange, LEGACY_HEADER_SIZE, TRAILER_SIZE, V3_HEADER};
 pub use record::{Value, VariableRecord};
+pub use types::{Compression, DataType, Error, HeaderType, LUT_CHUNK_COUNT};
 pub use variable::{OwnedVariable, U64Values, VariableView};
 
-pub(crate) fn check_axis(dimension: u64, chunk: u64) -> Result<(), crate::OmError_t> {
+pub(crate) fn check_axis(dimension: u64, chunk: u64) -> Result<(), Error> {
     if dimension == 0 {
-        return Err(crate::OmError_t::ERROR_INVALID_DIMENSIONS);
+        return Err(Error::ERROR_INVALID_DIMENSIONS);
     }
     if chunk == 0 || chunk > dimension {
-        return Err(crate::OmError_t::ERROR_INVALID_CHUNK_DIMENSIONS);
+        return Err(Error::ERROR_INVALID_CHUNK_DIMENSIONS);
     }
     Ok(())
 }

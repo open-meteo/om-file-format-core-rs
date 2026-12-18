@@ -14,7 +14,6 @@
 //! expose the raw ABI for foreign callers.
 
 #![deny(unsafe_op_in_unsafe_fn)]
-#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 
 mod abi;
 pub mod array;
@@ -29,8 +28,7 @@ pub use common::{
     om_common_copy_float_to_int16_log10, om_common_copy_float_to_int32,
     om_common_copy_int16_to_float, om_common_copy_int16_to_float_log10,
     om_common_copy_int32_to_float, om_common_copy_int64_to_double, om_error_string,
-    om_get_bytes_per_element, om_get_bytes_per_element_compressed, OmCompression_t, OmDataType_t,
-    OmError_t, LUT_CHUNK_COUNT,
+    om_get_bytes_per_element, om_get_bytes_per_element_compressed,
 };
 pub use decoder::{
     om_decoder_decode_chunks, om_decoder_init, om_decoder_init_data_read,
@@ -46,7 +44,11 @@ pub use encoder::{
 };
 pub use file::{
     om_header_size, om_header_type, om_header_write, om_header_write_size, om_trailer_read,
-    om_trailer_size, om_trailer_write, OmHeaderType_t, OmTrailer_t,
+    om_trailer_size, om_trailer_write, OmTrailer_t,
+};
+pub use format::{
+    Compression as OmCompression_t, DataType as OmDataType_t, Error as OmError_t,
+    HeaderType as OmHeaderType_t, LUT_CHUNK_COUNT,
 };
 pub use variable::{
     om_variable_chunk_index_read, om_variable_decode_chunk_index, om_variable_get_add_offset,

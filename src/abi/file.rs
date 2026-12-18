@@ -12,20 +12,13 @@ pub struct OmTrailer_t {
 
 use crate::format::{self, FileRange};
 use crate::variable::{OmHeaderV1_t, OmHeaderV3_t};
+pub use crate::OmHeaderType_t;
 use core::ffi::c_void;
 use core::mem::size_of;
 
 const _: () = assert!(size_of::<OmHeaderV1_t>() == format::LEGACY_HEADER_SIZE);
 const _: () = assert!(size_of::<OmHeaderV3_t>() == format::V3_HEADER.len());
 const _: () = assert!(size_of::<OmTrailer_t>() == format::TRAILER_SIZE);
-
-#[repr(C)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum OmHeaderType_t {
-    OM_HEADER_INVALID = 0,
-    OM_HEADER_LEGACY = 1,
-    OM_HEADER_READ_TRAILER = 2,
-}
 
 #[cfg_attr(feature = "c-abi", no_mangle)]
 pub extern "C" fn om_header_size() -> usize {

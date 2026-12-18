@@ -1,4 +1,4 @@
-use crate::common::{OmCompression_t as Compression, OmDataType_t as DataType, OmError_t as Error};
+use super::{Compression, DataType, Error, HeaderType};
 
 /// A borrowed little-endian integer array. Wire bytes need not be aligned.
 #[derive(Clone, Copy, Debug)]
@@ -130,7 +130,7 @@ impl<'a> VariableView<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self, Error> {
         let prefix = bytes.get(..3).ok_or(Error::ERROR_NOT_AN_OM_FILE)?;
         let mut cursor = Cursor { bytes, pos: 0 };
-        if super::header_type(prefix) == crate::OmHeaderType_t::OM_HEADER_LEGACY {
+        if super::header_type(prefix) == HeaderType::OM_HEADER_LEGACY {
             let header = cursor.take(super::record::PREFIX)?;
             let compression = if header[2] == 1 {
                 Compression::COMPRESSION_PFOR_DELTA2D_INT16
@@ -166,7 +166,7 @@ impl<'a> VariableView<'a> {
             Compression::try_from(header[1]).map_err(|_| Error::ERROR_INVALID_COMPRESSION_TYPE)?;
         let name_length = u16::from_le_bytes(header[2..4].try_into().expect("two bytes")) as usize;
         let children = u32::from_le_bytes(header[4..8].try_into().expect("four bytes")) as u64;
-        let is_array = super::record::is_array(header[0]);
+        let is_array = data_type.is_array();
         let (dimension_count, scale_factor, add_offset, lut) = if is_array {
             let lut_size = cursor.u64()?;
             let lut_offset = cursor.u64()?;
