@@ -479,3 +479,27 @@ fn expand_runs<T: Word>(
     fill_short_run(&mut output[start..], T::from_u64(value.into()));
     value
 }
+
+// Plain horizontal u64 deltas in the common LUT widths. Leave other block
+// types and truncated streams to the ordinary decoder.
+#[inline]
+pub(super) fn delta<T: Word>(input: &[u8], output: &mut [T], mut previous: u64) -> FusedResult {
+    let &width @ 8..=12 = input.first()? else {
+        return None;
+    };
+    let end = 1 + bytes(output.len(), width);
+    let wire = input.get(1..end)?;
+    let emit = |delta: u64| {
+        previous = previous.wrapping_add(delta);
+        T::from_u64(previous)
+    };
+    match width {
+        8 => packing::unpack_with::<T, 8>(wire, output, emit),
+        9 => packing::unpack_with::<T, 9>(wire, output, emit),
+        10 => packing::unpack_with::<T, 10>(wire, output, emit),
+        11 => packing::unpack_with::<T, 11>(wire, output, emit),
+        12 => packing::unpack_with::<T, 12>(wire, output, emit),
+        _ => unreachable!(),
+    }
+    Some(Ok((end, previous)))
+}

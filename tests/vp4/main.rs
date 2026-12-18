@@ -479,7 +479,7 @@ fn capacity_arithmetic_is_checked_at_its_actual_limits() {
 
 #[test]
 fn u64_plain_delta_narrow_widths_cover_exact_tails_and_truncation() {
-    for width in [9u8, 10] {
+    for width in 8u8..=12 {
         let mask = (1u64 << width) - 1;
         for count in (0..=130).chain([255, 256, 257]) {
             let initial = u64::MAX - 1000;

@@ -126,6 +126,17 @@ fn horizontal_general_pack<T: Word, const B: usize>(input: &[T], output: &mut [u
 }
 
 fn horizontal_general_unpack<T: Word, const B: usize>(input: &[u8], output: &mut [T]) {
+    unpack_with::<T, B>(input, output, T::from_u64)
+}
+
+// The caller supplies exactly the meaningful bytes. A predictor can consume
+// each field as it is unpacked without staging a block of residuals.
+#[inline]
+pub(super) fn unpack_with<T: Word, const B: usize>(
+    input: &[u8],
+    output: &mut [T],
+    mut emit: impl FnMut(u64) -> T,
+) {
     let count = output.len() / 8 * 8;
     let (full, tail) = output.split_at_mut(count);
     let (bytes, last) = input.split_at(count / 8 * B);
@@ -147,20 +158,20 @@ fn horizontal_general_unpack<T: Word, const B: usize>(input: &[u8], output: &mut
             if bit % 64 + B > 64 {
                 decoded |= words[bit / 64 + 1] << (64 - bit % 64);
             }
-            *value = T::from_u64(decoded & (u64::MAX >> (64 - B)));
+            *value = emit(decoded & (u64::MAX >> (64 - B)));
         }
     }
     // Read each remaining field from a full word inside the original
     // span. Clamp near the end so a short tail needs no input padding.
     if input.len() < 8 {
-        unpack_short_tail::<T, B>(last, tail);
+        unpack_short_tail::<T, B>(last, tail, emit);
         return;
     }
     for (i, value) in tail.iter_mut().enumerate() {
         let bit = (count + i) * B;
         let offset = (bit / 8).min(input.len() - 8);
         let word = u64::from_le_bytes(input[offset..offset + 8].try_into().unwrap());
-        *value = T::from_u64((word >> (bit - offset * 8)) & (u64::MAX >> (64 - B)));
+        *value = emit((word >> (bit - offset * 8)) & (u64::MAX >> (64 - B)));
     }
 }
 
@@ -443,10 +454,14 @@ pub(crate) fn unpack_portable<T: Word>(
 
 // Both the portable short-input path and AVX2 narrow tails fit in one word.
 #[inline]
-fn unpack_short_tail<T: Word, const B: usize>(input: &[u8], output: &mut [T]) {
+fn unpack_short_tail<T: Word, const B: usize>(
+    input: &[u8],
+    output: &mut [T],
+    mut emit: impl FnMut(u64) -> T,
+) {
     let word = wide64::load(input);
     for (i, value) in output.iter_mut().enumerate() {
-        *value = T::from_u64((word >> (i * B)) & (u64::MAX >> (64 - B)));
+        *value = emit((word >> (i * B)) & (u64::MAX >> (64 - B)));
     }
 }
 

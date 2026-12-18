@@ -623,7 +623,7 @@ fn unpack_narrow32<T: Word, const B: usize>(input: &[u8], output: &mut [T]) {
         };
         store256(values, _mm256_and_si256(decoded, mask));
     }
-    super::unpack_short_tail::<T, B>(last, tail);
+    super::unpack_short_tail::<T, B>(last, tail, T::from_u64);
 }
 
 /// Decode groups of eight narrow values using two four-lane shifts.
