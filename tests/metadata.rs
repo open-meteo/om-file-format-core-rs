@@ -389,7 +389,9 @@ fn owned_record_outlives_input() {
 #[test]
 fn full_chunk_index_matches_native_and_abi_at_slot_boundaries() {
     use OmError_t::*;
-    for n in [1u64, 63, 64, 65, 129] {
+    const SLOT_BYTES: usize = 128;
+    let per_slot = LUT_CHUNK_COUNT;
+    for n in [1, per_slot - 1, per_slot, per_slot + 1, 2 * per_slot + 1] {
         for legacy in [true, false] {
             let expected: Vec<_> = (0..=n)
                 .map(|i| i / 3 + if legacy { 0 } else { 100 })
@@ -401,8 +403,8 @@ fn full_chunk_index_matches_native_and_abi_at_slot_boundaries() {
                 record.extend(1f32.to_le_bytes());
                 input.extend(expected[1..].iter().flat_map(|x| x.to_le_bytes()));
             } else {
-                for group in expected.chunks(64) {
-                    let mut slot = [0; 128];
+                for group in expected.chunks(per_slot as usize) {
+                    let mut slot = [0; SLOT_BYTES];
                     codec::vp4::encode(
                         group,
                         codec::Layout::Horizontal,
@@ -427,6 +429,7 @@ fn full_chunk_index_matches_native_and_abi_at_slot_boundaries() {
             assert_eq!(out, expected);
             let (mut offset, mut size, mut base, mut count) = (0, 0, 0, 0);
             let var = record.as_ptr().cast();
+            let mut abi = Vec::<u64>::with_capacity(expected.len());
             // SAFETY: complete unaligned record, disjoint output and bounded spans.
             unsafe {
                 assert_eq!(
@@ -448,7 +451,6 @@ fn full_chunk_index_matches_native_and_abi_at_slot_boundaries() {
                         n + 1
                     )
                 );
-                out.fill(u64::MAX);
                 for (bytes, entries, status) in [
                     (size - 1, count, ERROR_OUT_OF_BOUND_READ),
                     (size, n, ERROR_OUT_OF_BOUND_READ),
@@ -459,21 +461,29 @@ fn full_chunk_index_matches_native_and_abi_at_slot_boundaries() {
                             var,
                             input.as_ptr().cast(),
                             bytes,
-                            out.as_mut_ptr(),
+                            abi.as_mut_ptr(),
                             entries
                         ),
                         status
                     );
                 }
+                // The successful call initializes every entry, including the terminal offset.
+                abi.set_len(expected.len());
             }
-            assert_eq!(out, expected);
+            assert_eq!(abi, expected);
             if legacy {
-                input[..8].fill(0xff);
-                assert_eq!(
-                    index.decode(&input, &mut out),
-                    Err(ERROR_DEFLATED_SIZE_MISMATCH)
-                );
+                // Still sorted, but the final relative offset overflows with the data base.
+                input.last_chunk_mut::<8>().unwrap().fill(0xff);
+            } else if n >= per_slot {
+                // The second slot starts below the last offset of the first.
+                input[SLOT_BYTES] = 0;
+            } else {
+                continue;
             }
+            assert_eq!(
+                index.decode(&input, &mut out),
+                Err(ERROR_DEFLATED_SIZE_MISMATCH)
+            );
         }
     }
 }
