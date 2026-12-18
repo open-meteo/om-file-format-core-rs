@@ -100,15 +100,7 @@ impl ReadPlan {
                 cube_dimension,
             });
         }
-        Self::from_axes(axes, samples, variable.lut(), limits)
-    }
-
-    pub(crate) fn from_axes(
-        axes: Vec<Axis>,
-        samples: Samples,
-        location: Option<(u64, u64)>,
-        limits: IoLimits,
-    ) -> Result<Self, Error> {
+        let location = variable.lut();
         let width = samples.width();
         let extents = Extents::check(&axes[..])?;
         extents.check_bytes(width)?;

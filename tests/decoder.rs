@@ -155,7 +155,7 @@ fn large_array_point_read() {
         dimensions: [1441, 2879, 253],
         chunks: [1, 12, 253],
     };
-    // Model one slot and one chunk of chunk_1972.om with synthetic values.
+    // Model one LUT slot and one chunk with synthetic values.
     let mut wire = [0u8; 8192];
     let size = vp4::encode(
         &[40u16; 12 * 253],
@@ -191,11 +191,6 @@ fn large_array_point_read() {
             om_decoder_read_buffer_size(&dec),
             size_of_val(&scratch) as u64
         );
-        let plan = dec.to_read_plan().unwrap();
-        assert_eq!(plan.buffer_size(), 12 * 253 * 2);
-        let request = plan.index_reads().next().unwrap();
-        let native_batch = request.batches(&slot).unwrap().next().unwrap().unwrap();
-        assert_eq!(native_batch.bytes(), offsets[56]..offsets[56] + size);
         let mut index = zeroed();
         om_decoder_init_index_read(&dec, &mut index);
         assert!(om_decoder_next_index_read(&dec, &mut index));

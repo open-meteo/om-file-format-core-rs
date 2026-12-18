@@ -118,32 +118,6 @@ impl OmDecoder_t {
         }
     }
 
-    /// Snapshot a caller-owned decoder for a native traversal.
-    ///
-    /// # Safety
-    /// Use a successfully initialized, unchanged decoder. All arrays retained
-    /// by the decoder must still be live for this call.
-    pub unsafe fn to_read_plan(&self) -> Result<array::ReadPlan, OmError_t> {
-        // SAFETY: validated shape and selection arrays are live until copied.
-        let borrowed = unsafe { self.axes() };
-        let mut axes = Vec::new();
-        axes.try_reserve_exact(borrowed.rank())
-            .map_err(|_| OmError_t::ERROR_INVALID_DIMENSIONS)?;
-        axes.extend((0..borrowed.rank()).map(|i| borrowed.axis(i)));
-        let (data_type, compression) =
-            crate::codec_adapter::array_tags(self.data_type, self.compression)?;
-        let samples =
-            array::Samples::new(data_type, compression, self.scale_factor, self.add_offset)?;
-        let location = if self.lut_chunk_length == 0 {
-            None
-        } else {
-            // Initialization checked the terminal entry and exact slot size.
-            let slots = (self.number_of_chunks + 1).div_ceil(crate::LUT_CHUNK_COUNT);
-            Some((self.lut_start, self.lut_chunk_length * slots))
-        };
-        array::ReadPlan::from_axes(axes, samples, location, self.limits())
-    }
-
     fn lut(&self) -> Lut {
         Lut {
             start: self.lut_start,

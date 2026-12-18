@@ -6,7 +6,6 @@ mod read;
 mod slots;
 mod write;
 
-pub(crate) use element::Samples;
 pub use element::{Element, Scratch};
 pub(crate) use geometry::{Axes, Axis, Boundary, Extents, Region, Source};
 pub use planner::IoLimits;

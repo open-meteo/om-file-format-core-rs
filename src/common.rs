@@ -445,31 +445,6 @@ pub fn om_common_copy_int16_to_float_log10(src: &[i16], dst: &mut [f32], scale_f
     restore_log10(src, dst, scale_factor);
 }
 
-#[inline(always)]
-pub fn om_common_copy8(src: &[u8], dst: &mut [u8]) {
-    dst.copy_from_slice(src);
-}
-
-// These public compatibility names all receive byte slices.
-pub use om_common_copy8 as om_common_copy16;
-pub use om_common_copy8 as om_common_copy32;
-pub use om_common_copy8 as om_common_copy64;
-
-#[inline]
-pub fn divide_round_up(dividend: u64, divisor: u64) -> u64 {
-    dividend.div_ceil(divisor)
-}
-
-#[inline]
-pub fn om_min(a: u64, b: u64) -> u64 {
-    a.min(b)
-}
-
-#[inline]
-pub fn om_max(a: u64, b: u64) -> u64 {
-    a.max(b)
-}
-
 #[cfg(test)]
 mod tests;
 
