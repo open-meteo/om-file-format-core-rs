@@ -24,18 +24,6 @@ fn checked_enum_conversions_reject_invalid_discriminants() {
 }
 
 #[test]
-fn integer_helpers() {
-    for (n, expected) in [(0, 0), (1, 1), (4, 1), (5, 2)] {
-        assert_eq!(divide_round_up(n, 4), expected);
-    }
-    assert_eq!(divide_round_up(128, 32), 4);
-    assert_eq!(divide_round_up(129, 32), 5);
-    for (a, b) in [(3, 7), (7, 3), (5, 5)] {
-        assert_eq!((om_min(a, b), om_max(a, b)), (a.min(b), a.max(b)));
-    }
-}
-
-#[test]
 fn identity_conversion_preserves_zero_and_missing_bits() {
     let input: Vec<_> = (i16::MIN..=i16::MAX).collect();
     for offset in [0.0, -0.0] {
@@ -106,23 +94,6 @@ fn test_float_to_int_conversions_preserve_defined_edges() {
     let mut invalid_scale = [1; 1];
     om_common_copy_float_to_int32(&[1.0], &mut invalid_scale, f32::NAN, 0.0);
     assert_eq!(invalid_scale, [0]);
-}
-
-#[test]
-fn test_copy_primitives() {
-    let src = std::array::from_fn::<_, 64, _>(|i| i as u8);
-    let copies = [
-        om_common_copy8,
-        om_common_copy16,
-        om_common_copy32,
-        om_common_copy64,
-    ];
-    for (copy, n) in copies.into_iter().zip([8, 16, 32, 64]) {
-        let mut dst = [0xa5; 66];
-        copy(&src[..n], &mut dst[1..=n]);
-        assert_eq!(&dst[1..=n], &src[..n]);
-        assert_eq!([dst[0], dst[n + 1]], [0xa5; 2]);
-    }
 }
 
 #[test]

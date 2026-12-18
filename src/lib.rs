@@ -25,13 +25,12 @@ pub mod format;
 pub use abi::compression::{om_fpx_decode, om_pfor_decode};
 pub use abi::{decoder, encoder, file, variable};
 pub use common::{
-    divide_round_up, om_common_copy16, om_common_copy32, om_common_copy64, om_common_copy8,
     om_common_copy_double_to_int64, om_common_copy_float_to_int16,
     om_common_copy_float_to_int16_log10, om_common_copy_float_to_int32,
     om_common_copy_int16_to_float, om_common_copy_int16_to_float_log10,
     om_common_copy_int32_to_float, om_common_copy_int64_to_double, om_error_string,
-    om_get_bytes_per_element, om_get_bytes_per_element_compressed, om_max, om_min, OmCompression_t,
-    OmDataType_t, OmError_t, LUT_CHUNK_COUNT,
+    om_get_bytes_per_element, om_get_bytes_per_element_compressed, OmCompression_t, OmDataType_t,
+    OmError_t, LUT_CHUNK_COUNT,
 };
 pub use decoder::{
     om_decoder_decode_chunks, om_decoder_init, om_decoder_init_data_read,

@@ -59,14 +59,6 @@ pub struct OmHeaderV3_t {
     pub version: u8,
 }
 
-#[non_exhaustive]
-#[repr(C)]
-pub enum OmMemoryLayout_t {
-    OM_MEMORY_LAYOUT_LEGACY = 0,
-    OM_MEMORY_LAYOUT_ARRAY = 1,
-    OM_MEMORY_LAYOUT_SCALAR = 3,
-}
-
 const _: () = assert!(size_of::<OmVariableV3_t>() == record::PREFIX);
 const _: () = assert!(size_of::<OmVariableArrayV3_t>() == record::ARRAY_HEADER);
 
@@ -158,18 +150,6 @@ impl OmVariableV3_t {
 #[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_variable_init(src: *const c_void) -> *const c_void {
     src
-}
-
-/// # Safety
-/// Supply a complete, readable variable record validated for its declared lengths.
-#[inline(always)]
-pub unsafe fn _om_variable_memory_layout(variable: *const c_void) -> OmMemoryLayout_t {
-    // SAFETY: a non-null input is a complete validated record.
-    match unsafe { Header::read(variable) } {
-        Some(Header::Legacy(_)) => OmMemoryLayout_t::OM_MEMORY_LAYOUT_LEGACY,
-        Some(Header::Array(_)) => OmMemoryLayout_t::OM_MEMORY_LAYOUT_ARRAY,
-        _ => OmMemoryLayout_t::OM_MEMORY_LAYOUT_SCALAR,
-    }
 }
 
 /// # Safety

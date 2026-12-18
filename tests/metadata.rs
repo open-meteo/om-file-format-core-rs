@@ -268,10 +268,10 @@ fn invalid_native_records_leave_output_untouched() {
 fn header_sizes_magic_and_null() {
     use OmHeaderType_t::*;
     let mut header = [0u8; 3];
+    assert_eq!(om_header_size(), 40);
+    assert_eq!(om_header_write_size(), header.len());
     // SAFETY: the buffer covers the exact header. Null is rejected before access.
     unsafe {
-        assert_eq!(om_header_size(), 40);
-        assert_eq!(om_header_write_size(), header.len());
         assert!(om_header_type(null()) == OM_HEADER_INVALID);
         assert!(om_header_type(header.as_ptr().cast()) == OM_HEADER_INVALID);
         om_header_write(header.as_mut_ptr().cast());
@@ -285,9 +285,9 @@ fn trailer_roundtrip_and_errors() {
     let mut bytes = [0u8; 24];
     let (offset, size) = (0x1234_5678_9abc_def0, 0x4096);
     let (mut pos, mut len) = (1, 1);
+    assert_eq!(om_trailer_size(), bytes.len());
     // SAFETY: the trailer and outputs are complete and disjoint. Null is checked before access.
     unsafe {
-        assert_eq!(om_trailer_size(), bytes.len());
         assert!(!om_trailer_read(null(), &mut pos, &mut len));
         assert!(!om_trailer_read(bytes.as_ptr().cast(), &mut pos, &mut len));
         assert_eq!((pos, len), (0, 0));

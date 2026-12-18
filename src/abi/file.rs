@@ -27,24 +27,18 @@ pub enum OmHeaderType_t {
     OM_HEADER_READ_TRAILER = 2,
 }
 
-/// # Safety
-/// No pointer inputs or additional caller requirements.
 #[cfg_attr(feature = "c-abi", no_mangle)]
-pub unsafe extern "C" fn om_header_size() -> usize {
+pub extern "C" fn om_header_size() -> usize {
     size_of::<OmHeaderV1_t>()
 }
 
-/// # Safety
-/// No pointer inputs or additional caller requirements.
 #[cfg_attr(feature = "c-abi", no_mangle)]
-pub unsafe extern "C" fn om_header_write_size() -> usize {
+pub extern "C" fn om_header_write_size() -> usize {
     size_of::<OmHeaderV3_t>()
 }
 
-/// # Safety
-/// No pointer inputs or additional caller requirements.
 #[cfg_attr(feature = "c-abi", no_mangle)]
-pub unsafe extern "C" fn om_trailer_size() -> usize {
+pub extern "C" fn om_trailer_size() -> usize {
     size_of::<OmTrailer_t>()
 }
 
