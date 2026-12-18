@@ -390,7 +390,8 @@ fn owned_record_outlives_input() {
 fn full_chunk_index_matches_native_and_abi_at_slot_boundaries() {
     use OmError_t::*;
     const SLOT_BYTES: usize = 128;
-    for n in [1u64, 63, 64, 65, 129] {
+    let per_slot = LUT_CHUNK_COUNT;
+    for n in [1, per_slot - 1, per_slot, per_slot + 1, 2 * per_slot + 1] {
         for legacy in [true, false] {
             let expected: Vec<_> = (0..=n)
                 .map(|i| i / 3 + if legacy { 0 } else { 100 })
@@ -402,7 +403,7 @@ fn full_chunk_index_matches_native_and_abi_at_slot_boundaries() {
                 record.extend(1f32.to_le_bytes());
                 input.extend(expected[1..].iter().flat_map(|x| x.to_le_bytes()));
             } else {
-                for group in expected.chunks(LUT_CHUNK_COUNT as usize) {
+                for group in expected.chunks(per_slot as usize) {
                     let mut slot = [0; SLOT_BYTES];
                     codec::vp4::encode(
                         group,
@@ -473,7 +474,7 @@ fn full_chunk_index_matches_native_and_abi_at_slot_boundaries() {
             if legacy {
                 // Still sorted, but the final relative offset overflows with the data base.
                 input.last_chunk_mut::<8>().unwrap().fill(0xff);
-            } else if n >= LUT_CHUNK_COUNT {
+            } else if n >= per_slot {
                 // The second slot starts below the last offset of the first.
                 input[SLOT_BYTES] = 0;
             } else {

@@ -153,6 +153,13 @@ impl ChunkIndex {
             for (&bytes, value) in input.as_chunks::<8>().0.iter().zip(&mut output[1..]) {
                 *value = u64::from_le_bytes(bytes);
             }
+            // Only legacy offsets are relative. In a sorted index the last is the largest.
+            if output[output.len() - 1]
+                .checked_add(self.data_offset())
+                .is_none()
+            {
+                return Err(OmError_t::ERROR_DEFLATED_SIZE_MISMATCH);
+            }
         } else {
             for (slot, values) in input
                 .chunks_exact(self.lut.slot_len as usize)
@@ -163,7 +170,7 @@ impl ChunkIndex {
         }
         let mut previous = 0;
         for &value in output.iter() {
-            if value < previous || value.checked_add(self.data_offset()).is_none() {
+            if value < previous {
                 return Err(OmError_t::ERROR_DEFLATED_SIZE_MISMATCH);
             }
             previous = value;
