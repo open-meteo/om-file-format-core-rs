@@ -1,4 +1,4 @@
-use om_file_format_core::codec::{integer, vp4, Error, Layout};
+use om_file_format_core::codec::{integer, packing, vp4, Error, Layout};
 
 fn check_block_prefixes(wire: &[u8], expected: &[u32]) {
     let len = expected.len();
@@ -100,6 +100,32 @@ fn check_bitmap(len: usize, positions: &[usize], bad_positions: &[usize]) {
 }
 
 #[test]
+fn invalid_bitmap_delta_preserves_partial_output() {
+    // Initial zero, 63 marked deltas with eight zero low bits each.
+    for width in 1..=4 {
+        let mut wire = vec![0, 0x88, width];
+        wire.extend([0xff; 7]);
+        wire.push(0x7f);
+        let start = wire.len();
+        wire.resize(start + (63 * usize::from(width)).div_ceil(8) + 63, 0);
+        for bad in 0..63 {
+            let mut upper = [1u64; 63];
+            upper[bad] = 0;
+            packing::pack(&upper, width, Layout::Horizontal, &mut wire[start..]).unwrap();
+            let mut out = [u64::MAX; 64];
+            assert_eq!(
+                vp4::decode(&wire, Layout::Horizontal, vp4::Transform::Delta, &mut out),
+                Err(Error::InvalidEncoding)
+            );
+            // Patching stops at the zero upper, before prefix accumulation.
+            assert_eq!(out[0], 0);
+            assert!(out[1..=bad].iter().all(|&x| x == 256));
+            assert!(out[bad + 1..].iter().all(|&x| x == 0));
+        }
+    }
+}
+
+#[test]
 fn bitmap_word_boundaries_and_partial_maps_preserve_error_mutation_order() {
     for len in 1..=128 {
         let boundaries = [0, 63, 64, 65, len - 1];
@@ -182,7 +208,7 @@ fn sparse_encoder_preserves_position_order_and_raw_escape_threshold() {
 
 #[test]
 fn bitmap_predictors_validate_before_writing_output() {
-    use om_file_format_core::codec::{fpx, packing};
+    use om_file_format_core::codec::fpx;
     for count in [1, 16, 32, 33, 63, 127, 128] {
         for width in 1..=32 {
             let mut wire = vec![0u8; 19];
@@ -294,8 +320,6 @@ fn u32_bitmap_all_lane_masks_and_error_order() {
 }
 
 fn check_u32_bitmap(bitmap: [u8; 16], row: usize, width: u8, base: u8) {
-    use om_file_format_core::codec::packing;
-
     let positions: Vec<_> = (0..128)
         .filter(|i| bitmap[i / 8] & (1 << (i % 8)) != 0)
         .collect();
@@ -368,7 +392,6 @@ fn check_u32_bitmap(bitmap: [u8; 16], row: usize, width: u8, base: u8) {
 
 #[test]
 fn u16_bitmap_all_lane_masks_and_zero_upper_replay() {
-    use om_file_format_core::codec::packing;
     for (base, width) in [
         (0, 2u8),
         (0, 3),
