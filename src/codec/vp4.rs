@@ -242,40 +242,33 @@ fn decode_stream<T: Word, const TRANSFORM: u8>(
     // throughout the block loop.
     if T::BITS == 64 && TRANSFORM == DELTA {
         #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        {
-            if let Some(avx2) = crate::codec::backend::Avx2::detect() {
-                return decode_stream_using::<T, TRANSFORM, false>(
-                    input,
-                    layout,
-                    output,
-                    move |input, width, layout, output| avx2.unpack(input, width, layout, output),
-                    reconstruct_scalar::<T, TRANSFORM>,
-                    if layout == Layout::Horizontal {
-                        Some(move |input: &[u8], output: &mut [T], previous| {
-                            delta_x86::decode_block(avx2, input, output, previous)
-                        })
-                    } else {
-                        None
-                    },
-                );
-            }
+        if let Some(avx2) = crate::codec::backend::Avx2::detect() {
             return decode_stream_using::<T, TRANSFORM, false>(
                 input,
                 layout,
                 output,
-                packing::unpack_sse2::<T>,
+                move |input, width, layout, output| avx2.unpack(input, width, layout, output),
                 reconstruct_scalar::<T, TRANSFORM>,
-                None::<FusedDecoder<T>>,
+                if layout == Layout::Horizontal {
+                    Some(move |input: &[u8], output: &mut [T], previous| {
+                        delta_x86::decode_block(avx2, input, output, previous)
+                    })
+                } else {
+                    None
+                },
             );
         }
+        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
+        let unpack = packing::unpack_sse2::<T>;
         #[cfg(not(all(target_arch = "x86_64", not(feature = "force-scalar"))))]
+        let unpack = packing::unpack_portable::<T>;
         return decode_stream_using::<T, TRANSFORM, false>(
             input,
             layout,
             output,
-            packing::unpack_portable::<T>,
+            unpack,
             reconstruct_scalar::<T, TRANSFORM>,
-            None::<FusedDecoder<T>>,
+            (layout == Layout::Horizontal).then_some(block_decode::delta::<T>),
         );
     }
     let (unpack, avx2) = packing::select_unpacker::<T>();
