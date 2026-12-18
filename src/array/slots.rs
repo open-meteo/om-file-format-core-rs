@@ -143,30 +143,29 @@ impl ChunkIndex {
     }
 
     /// Decode all boundaries including the final end. Adjacent equal
-    /// entries represent an empty range. A failure may leave a prefix.
+    /// entries represent an empty range. Discard the output on error.
     pub fn decode(&self, input: &[u8], output: &mut [u64]) -> Result<(), OmError_t> {
-        if output.len() as u64 != self.entry_count() {
+        if input.len() as u64 != self.size || output.len() as u64 != self.entry_count() {
             return Err(ERROR_OUT_OF_BOUND_READ);
         }
-        self.visit(input, |i, value| output[i] = value)
-    }
-
-    pub(crate) fn visit(
-        &self,
-        input: &[u8],
-        mut store: impl FnMut(usize, u64),
-    ) -> Result<(), OmError_t> {
-        if input.len() as u64 != self.size {
-            return Err(ERROR_OUT_OF_BOUND_READ);
+        if self.lut.slot_len == 0 {
+            output[0] = 0;
+            for (&bytes, value) in input.as_chunks::<8>().0.iter().zip(&mut output[1..]) {
+                *value = u64::from_le_bytes(bytes);
+            }
+        } else {
+            for (slot, values) in input
+                .chunks_exact(self.lut.slot_len as usize)
+                .zip(output.chunks_mut(LUT_CHUNK_COUNT as usize))
+            {
+                crate::codec_adapter::decode_lut(slot, values)?;
+            }
         }
-        let mut offsets = Offsets::new(self.lut, input, 0);
         let mut previous = 0;
-        for i in 0..self.entry_count() {
-            let value = offsets.offset(i)?;
+        for &value in output.iter() {
             if value < previous || value.checked_add(self.data_offset()).is_none() {
                 return Err(OmError_t::ERROR_DEFLATED_SIZE_MISMATCH);
             }
-            store(i as usize, value);
             previous = value;
         }
         Ok(())

@@ -562,7 +562,7 @@ pub unsafe extern "C" fn om_variable_chunk_index_read(
 ///
 /// # Safety
 /// Supply a validated variable, readable input_size bytes and disjoint
-/// writable output_count words. Only a prefix may be written on failure.
+/// writable output_count words. Discard the output on failure.
 #[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_variable_decode_chunk_index(
     variable: *const OmVariable_t,
@@ -587,11 +587,15 @@ pub unsafe extern "C" fn om_variable_decode_chunk_index(
     {
         return OmError_t::ERROR_OUT_OF_BOUND_READ;
     }
-    // SAFETY: exact addressable sizes were checked above. Each entry
-    // initializes one word without borrowing uninitialized output.
+    // SAFETY: the caller provides disjoint, addressable spans of the checked sizes.
+    // The destination may be uninitialized, so initialize it before borrowing it.
     let input = unsafe { core::slice::from_raw_parts(input.cast(), input_size as usize) };
+    let output = unsafe {
+        output.write_bytes(0, output_count as usize);
+        core::slice::from_raw_parts_mut(output, output_count as usize)
+    };
     index
-        .visit(input, |i, value| unsafe { output.add(i).write(value) })
+        .decode(input, output)
         .err()
         .unwrap_or(OmError_t::ERROR_OK)
 }
