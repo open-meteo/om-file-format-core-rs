@@ -167,7 +167,7 @@ fn large_array_point_read() {
     let mut slot = [0u8; 92];
     let offsets: [u64; 64] = core::array::from_fn(|i| 1000 + i as u64 * size);
     encode_lut(&offsets, &mut slot);
-    let mut scratch = [0u64; 12 * 253 / 2];
+    let mut scratch = [0u64; 12 * 253 / 4];
     let mut output = [0f32; 253];
     // SAFETY: complete V3 record, static selection, disjoint buffers sized
     // for one full chunk of scratch and exactly one output row.
@@ -187,9 +187,11 @@ fn large_array_point_read() {
             ),
             OmError_t::ERROR_OK
         );
-        assert_eq!(om_decoder_read_buffer_size(&dec), 12 * 253 * 4);
+        assert_eq!(
+            om_decoder_read_buffer_size(&dec),
+            size_of_val(&scratch) as u64
+        );
         let plan = dec.to_read_plan().unwrap();
-        // The ABI reserves f32 output width. The native plan stores i16 deltas.
         assert_eq!(plan.buffer_size(), 12 * 253 * 2);
         let request = plan.index_reads().next().unwrap();
         let native_batch = request.batches(&slot).unwrap().next().unwrap().unwrap();
@@ -508,7 +510,7 @@ fn init_and_traversal_accept_unaligned_metadata_and_check_dimensions() {
             OmError_t::ERROR_OK
         );
         assert_eq!(decoder.number_of_chunks, 100);
-        assert_eq!(om_decoder_read_buffer_size(&decoder), 10 * 20 * 4);
+        assert_eq!(om_decoder_read_buffer_size(&decoder), 10 * 20 * 2);
         let mut index = zeroed::<OmDecoder_indexRead_t>();
         om_decoder_init_index_read(&decoder, &mut index);
         assert!(om_decoder_next_index_read(&decoder, &mut index));
