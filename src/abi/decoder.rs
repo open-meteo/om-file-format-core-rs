@@ -446,9 +446,14 @@ pub unsafe extern "C" fn om_decoder_read_buffer_size(decoder: *const OmDecoder_t
     let Some(dec) = (unsafe { decoder.as_ref() }) else {
         return 0;
     };
-    // The ABI advertises the original element width, even for quantized data.
     // SAFETY: the chunk column covers the rank checked during initialization.
-    unsafe { super::scratch_size(dec.chunks, dec.dimensions_count, dec.bytes_per_element) }
+    unsafe {
+        super::scratch_size(
+            dec.chunks,
+            dec.dimensions_count,
+            dec.bytes_per_element_compressed,
+        )
+    }
 }
 
 /// # Safety
