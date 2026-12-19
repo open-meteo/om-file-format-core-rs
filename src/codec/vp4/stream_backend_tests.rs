@@ -375,15 +375,22 @@ fn vertical_bitmap_zigzag_planes_match_scalar() {
                     assert_eq!(result, reference);
                     assert_eq!(actual, expected);
                 };
+                let block_end = wire.len();
                 check(&wire, 129);
-                check(&wire[..wire.len() - 1], 129);
+                check(&wire[..block_end - 1], 129);
                 wire.push(0);
                 wire.extend([0xaa; 16]);
+                // Nonzero widths already have at least 16 low bytes after the uppers.
+                if width == 0 {
+                    check(&wire[..end + 15], 129);
+                    check(&wire[..end + 16], 129);
+                }
                 check(&wire, 130);
                 let bad = usize::from(seed) * 41 % count;
                 for j in bad * e..(bad + 1) * e {
                     wire[19 + j / 8] &= !(1 << (j % 8));
                 }
+                check(&wire[..block_end], 129);
                 check(&wire, 130);
             }
         }
@@ -395,7 +402,7 @@ fn split_full_u16_matches_scalar_with_scratch_canaries() {
     let splitter = arch::Splitter::select::<u16>();
     if matches!(splitter, arch::Splitter::Standard) {
         return;
-    };
+    }
     for b in 0..16 {
         for density in 0..=128 {
             let mask = (1u16 << b) - 1;
