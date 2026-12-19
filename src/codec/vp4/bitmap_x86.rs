@@ -167,14 +167,13 @@ impl crate::codec::backend::Avx512Vbmi2 {
             expand_zigzag::<T, true>
         };
         // SAFETY: Avx512Vbmi2 proves the expansion kernel's target features.
-        let carry = unsafe { expand(self, &block, output.try_into().unwrap(), previous) }?;
+        let carry = unsafe { expand(&block, output.try_into().unwrap(), previous) }?;
         Some(Ok((block.consumed, carry)))
     }
 }
 
 #[target_feature(enable = "avx512vbmi2,avx512vl,avx512bw,popcnt")]
 fn expand_zigzag<T: Word, const SIGNS: bool>(
-    _cpu: crate::codec::backend::Avx512Vbmi2,
     block: &super::bitmap::BitmapBlock,
     output: &mut [T; 128],
     previous: u64,
