@@ -31,25 +31,31 @@ pub(super) fn select<T: Word>(values: &[T]) -> (Mode, u8) {
             }
         }
         if combined < 32 {
-            // Count suffixes directly for narrow residuals. Independent
-            // reductions avoid data-dependent histogram updates.
-            let mut counts = [0u16; 6];
-            for &v in values {
-                let x = v.to_u64() as u16;
-                counts[1] += u16::from(x >= 1);
-                counts[2] += u16::from(x >= 2);
-                counts[3] += u16::from(x >= 4);
-                counts[4] += u16::from(x >= 8);
-                counts[5] += u16::from(x >= 16);
-            }
-            let mut histogram = [0u8; 90];
-            for i in 1..6 {
-                histogram[i] = counts[i] as u8;
-            }
-            return score(values, bits(combined), &histogram);
+            return select_small::<T, 5>(values, bits(combined));
+        }
+        if T::BITS == 16 && combined < 256 {
+            return select_small::<T, 8>(values, bits(combined));
         }
     }
     select_general(values)
+}
+
+// Count suffixes directly so independent comparisons can be vectorized.
+// The caller has already established that each residual fits in B bits.
+#[inline(always)]
+fn select_small<T: Word, const B: usize>(values: &[T], largest: u8) -> (Mode, u8) {
+    let mut counts = [0u16; B];
+    for &value in values {
+        let x = value.to_u64() as u16;
+        for (bit, count) in counts.iter_mut().enumerate() {
+            *count += u16::from(x >= 1 << bit);
+        }
+    }
+    let mut histogram = [0u8; 90];
+    for (bin, count) in histogram[1..].iter_mut().zip(counts) {
+        *bin = count as u8;
+    }
+    score(values, largest, &histogram)
 }
 
 #[inline(always)]
