@@ -400,6 +400,33 @@ impl<U, R, F> block_decode::Kernels<U, R, F> {
         let _ = (input, layout, &output, previous, &sparse_high);
 
         #[cfg(all(
+            target_arch = "aarch64",
+            target_feature = "neon",
+            target_endian = "little",
+            not(feature = "force-scalar")
+        ))]
+        if T::BITS == 16
+            && TRANSFORM == ZIGZAG
+            && output.len() == 128
+            && matches!(input, [0x80..=0x86, 2..=8, ..])
+        {
+            let b = input[0] & 63;
+            let block = bitmap::parse_bitmap::<T>(input, b, 128)?;
+            if b != 0 {
+                (self.unpack)(block.low, b, layout, output)?;
+            }
+            // SAFETY: this build requires NEON.
+            #[allow(unsafe_code)]
+            let carry = unsafe { neon::bitmap_zigzag(&block, &input[18..], b, output, previous) };
+            if let Some(carry) = carry {
+                return Ok(Some((block.consumed, carry)));
+            }
+            // A zero upper requires replay to restore exact partial output.
+            let used = block.decode::<T, AVX2>(b, layout, output, &self.unpack)?;
+            return Ok(Some((used, (self.reconstruct)(output, previous))));
+        }
+
+        #[cfg(all(
             target_arch = "wasm32",
             target_feature = "simd128",
             not(feature = "force-scalar")

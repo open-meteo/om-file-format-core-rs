@@ -6,23 +6,88 @@ use core::arch::aarch64::*;
 pub(super) fn zigzag<T: Word>(values: &mut [T], previous: u64) -> u64 {
     assert_eq!(T::BITS, 16);
     let (groups, tail) = values.as_chunks_mut::<8>();
-    let zero = vdupq_n_u16(0);
     let mut carry = vdupq_n_u16(previous as u16);
     for group in groups {
         // SAFETY: sealed T is u16. Each group covers exactly eight initialized
         // words and the vector load and store allow unaligned addresses.
         let ptr = group.as_mut_ptr().cast();
         let x = unsafe { vld1q_u16(ptr) };
-        let sign = vsubq_u16(zero, vandq_u16(x, vdupq_n_u16(1)));
-        let d = veorq_u16(vshrq_n_u16::<1>(x), sign);
-        let pairs = vaddq_u16(d, vextq_u16::<7>(zero, d));
-        let fours = vaddq_u16(pairs, vextq_u16::<6>(zero, pairs));
-        let sums = vaddq_u16(fours, vextq_u16::<4>(zero, fours));
-        let result = vaddq_u16(sums, carry);
+        let result = scan(x, carry);
         unsafe { vst1q_u16(ptr, result) };
         carry = vdupq_laneq_u16::<7>(result);
     }
     super::zigzag_scalar(tail, vgetq_lane_u16::<7>(carry).into())
+}
+
+#[inline]
+#[target_feature(enable = "neon")]
+fn scan(x: uint16x8_t, carry: uint16x8_t) -> uint16x8_t {
+    let zero = vdupq_n_u16(0);
+    let sign = vsubq_u16(zero, vandq_u16(x, vdupq_n_u16(1)));
+    let d = veorq_u16(vshrq_n_u16::<1>(x), sign);
+    let pairs = vaddq_u16(d, vextq_u16::<7>(zero, d));
+    let fours = vaddq_u16(pairs, vextq_u16::<6>(zero, pairs));
+    let sums = vaddq_u16(fours, vextq_u16::<4>(zero, fours));
+    vaddq_u16(sums, carry)
+}
+
+// Gather eight successive upper fields, expand them to their marked
+// lanes, then reconstruct without writing intermediate residuals.
+#[cfg(target_endian = "little")]
+#[target_feature(enable = "neon")]
+pub(super) fn bitmap_zigzag<T: Word>(
+    block: &super::BitmapBlock<'_>,
+    wire: &[u8],
+    width: u8,
+    output: &mut [T],
+    previous: u64,
+) -> Option<u64> {
+    assert_eq!(T::BITS, 16);
+    let mut copy;
+    let padded = if let Some(bytes) = wire.get(..block.upper.len() + 8) {
+        bytes
+    } else {
+        copy = [0u8; 136];
+        copy[..block.upper.len()].copy_from_slice(block.upper);
+        &copy
+    };
+    let e = usize::from(block.e);
+    // SAFETY: the array has exactly eight initialized lanes.
+    let lanes = unsafe { vld1q_u16([0, 1, 2, 3, 4, 5, 6, 7].as_ptr()) };
+    let pos = vmulq_n_u16(lanes, e as u16);
+    let offsets = vshrq_n_u16::<3>(pos);
+    let fields = vreinterpretq_u8_u16(vaddq_u16(vmulq_n_u16(offsets, 257), vdupq_n_u16(256)));
+    let shifts = vnegq_s16(vreinterpretq_s16_u16(vandq_u16(pos, vdupq_n_u16(7))));
+    let mask = vdupq_n_u16((1 << e) - 1);
+    let base = vdupq_n_s16(width.into());
+    let mut carry = vdupq_n_u16(previous as u16);
+    let mut bad = vdupq_n_u16(0);
+    let mut bit = 0;
+    for (&byte, row) in block.bitmap.iter().zip(output.as_chunks_mut::<8>().0) {
+        // Eight fields use at most 63 bits unless e == 8, which is aligned.
+        let word = u64::from_le_bytes(padded[bit / 8..][..8].try_into().unwrap()) >> (bit % 8);
+        bit += byte.count_ones() as usize * e;
+        let pairs = vqtbl1q_u8(vreinterpretq_u8_u64(vdupq_n_u64(word)), fields);
+        let compact = vandq_u16(vshlq_u16(vreinterpretq_u16_u8(pairs), shifts), mask);
+        // SAFETY: all 256 shuffle rows hold 16 initialized bytes.
+        let indices = unsafe { vld1q_u8(super::bitmap::EXPAND[usize::from(byte)].as_ptr()) };
+        let high = vreinterpretq_u16_u8(vqtbl1q_u8(vreinterpretq_u8_u16(compact), indices));
+        bad = vorrq_u16(
+            bad,
+            vbicq_u16(vceqzq_u16(high), vreinterpretq_u16_u8(indices)),
+        );
+        // SAFETY: each exclusive row contains eight initialized u16 words.
+        let ptr = row.as_mut_ptr().cast();
+        let x = if width == 0 {
+            high
+        } else {
+            vorrq_u16(unsafe { vld1q_u16(ptr) }, vshlq_u16(high, base))
+        };
+        let result = scan(x, carry);
+        unsafe { vst1q_u16(ptr, result) };
+        carry = vdupq_laneq_u16::<7>(result);
+    }
+    (vmaxvq_u16(bad) == 0).then_some(vgetq_lane_u16::<7>(carry).into())
 }
 
 // Extract four compact fields per half, then scatter both halves in wire order.
