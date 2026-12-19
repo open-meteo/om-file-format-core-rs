@@ -157,56 +157,65 @@ impl crate::codec::backend::Avx512Vbmi2 {
         output: &mut [T],
         previous: u64,
     ) -> super::FusedResult {
-        if output.len() != 128 || !matches!(input, [0x80 | 0x81, 2..=4, ..]) {
+        if output.len() != 128 || !matches!(input, [0x80..=0x86, 2..=8, ..]) {
             return None;
         }
-        let block = super::bitmap::parse_bitmap::<T>(input, input[0] & 1, 128).ok()?;
-        let expand = if block.low.is_empty() {
-            expand_zigzag::<T, false>
-        } else {
-            expand_zigzag::<T, true>
-        };
+        // The 128-bit bitmap follows the two header bytes. Widths up to
+        // six cover common low planes in vertical temperature streams.
+        let width = input[0] & 63;
+        let block = super::bitmap::parse_bitmap::<T>(input, width, 128).ok()?;
+        if width > 0 {
+            crate::codec::packing::unpack_sse2(
+                block.low,
+                width,
+                super::Layout::Vertical128,
+                output,
+            )
+            .ok()?;
+        }
         // SAFETY: Avx512Vbmi2 proves the expansion kernel's target features.
-        let carry = unsafe { expand(&block, output.try_into().unwrap(), previous) }?;
+        let carry = unsafe {
+            expand_zigzag(
+                &block,
+                &input[18..],
+                output.try_into().unwrap(),
+                previous,
+                width,
+            )
+        }?;
         Some(Ok((block.consumed, carry)))
     }
 }
 
 #[target_feature(enable = "avx512vbmi2,avx512vl,avx512bw,popcnt")]
-fn expand_zigzag<T: Word, const SIGNS: bool>(
+fn expand_zigzag<T: Word>(
     block: &super::bitmap::BitmapBlock,
+    wire: &[u8],
     output: &mut [T; 128],
     previous: u64,
+    width: u8,
 ) -> Option<u64> {
-    // At most 64 exception bytes. A non-byte-aligned group of 16
-    // four-bit fields can cross nine bytes, including at the exact end.
     let e = block.e;
-    let mut padded = [0u8; 80];
-    padded[..block.upper.len()].copy_from_slice(block.upper);
-    // Each lane selects a little-endian pair [offset, offset+1] from
-    // the replicated word, then shifts its field to the low bits.
+    // Only lanes selected by the bitmap are consumed. Borrow a full
+    // window where available and pad exact-length tails locally.
+    let mut copy;
+    let padded = if let Some(window) = wire.get(..block.upper.len() + 16) {
+        window
+    } else {
+        copy = [0u8; 144];
+        copy[..block.upper.len()].copy_from_slice(block.upper);
+        &copy
+    };
+    // Each lane selects a little-endian byte pair from a replicated window.
     let positions = _mm256_mullo_epi16(
         _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
         _mm256_set1_epi16(e as i16),
     );
-    let offsets = _mm256_srli_epi16::<3>(positions);
-    let shuffle = _mm256_add_epi16(
-        _mm256_mullo_epi16(offsets, _mm256_set1_epi16(257)),
-        _mm256_set1_epi16(256),
-    );
-    let shifts = _mm256_and_si256(positions, _mm256_set1_epi16(7));
     let mask = _mm256_set1_epi16((1 << e) - 1);
     let mut bit = 0usize;
     let mut bad = 0;
     let mut carry = _mm256_set1_epi16(previous as i16);
-    let mut signs = if SIGNS {
-        // One vertical low bit per value holds the Zigzag sign. Two
-        // successive eight-lane rows use adjacent bits of the same words.
-        let data = _mm256_broadcastsi128_si256(load128(block.low));
-        _mm256_blend_epi32::<0xf0>(data, _mm256_srli_epi16::<1>(data))
-    } else {
-        _mm256_setzero_si256()
-    };
+    let shift = _mm_cvtsi32_si128(i32::from(width));
     for (dest, &pair) in output
         .as_chunks_mut::<16>()
         .0
@@ -214,23 +223,32 @@ fn expand_zigzag<T: Word, const SIGNS: bool>(
         .zip(block.bitmap.as_chunks::<2>().0)
     {
         let marked = u16::from_le_bytes(pair);
-        let packed = u128::from_le_bytes(padded[bit / 8..][..16].try_into().unwrap()) >> (bit % 8);
+        // Sixteen fields fit in 16 bytes even at a nonzero bit offset:
+        // e <= 7 needs at most 119 bits and e == 8 is byte-aligned.
+        // For e == 8 the last high byte wraps in PSHUFB but is masked off.
+        let packed = load128(&padded[bit / 8..]);
+        let positions = _mm256_add_epi16(positions, _mm256_set1_epi16((bit % 8) as i16));
+        let offsets = _mm256_srli_epi16::<3>(positions);
+        let shuffle = _mm256_add_epi16(
+            _mm256_mullo_epi16(offsets, _mm256_set1_epi16(257)),
+            _mm256_set1_epi16(256),
+        );
+        let shifts = _mm256_and_si256(positions, _mm256_set1_epi16(7));
         bit += marked.count_ones() as usize * usize::from(e);
-        let bytes = _mm256_shuffle_epi8(_mm256_set1_epi64x(packed as i64), shuffle);
+        let bytes = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(packed), shuffle);
         let compact = _mm256_and_si256(_mm256_srlv_epi16(bytes, shifts), mask);
         let row = _mm256_maskz_expand_epi16(marked, compact);
         bad |= marked & _mm256_cmpeq_epi16_mask(row, _mm256_setzero_si256());
-        let low_bits = if SIGNS { signs } else { row };
-        signs = _mm256_srli_epi16::<2>(signs);
-        let sign = _mm256_srai_epi16::<15>(_mm256_slli_epi16::<15>(low_bits));
-        let mut sum = _mm256_xor_si256(
-            if SIGNS {
-                row
-            } else {
-                _mm256_srli_epi16::<1>(row)
-            },
-            sign,
-        );
+        let residual = if width == 0 {
+            row
+        } else {
+            _mm256_or_si256(
+                crate::codec::x86::load256(dest),
+                _mm256_sll_epi16(row, shift),
+            )
+        };
+        let sign = _mm256_srai_epi16::<15>(_mm256_slli_epi16::<15>(residual));
+        let mut sum = _mm256_xor_si256(_mm256_srli_epi16::<1>(residual), sign);
         // Scan each half, add lane 7 to the upper half, then carry
         // the final wrapping sum into the next group.
         sum = _mm256_add_epi16(sum, _mm256_slli_si256::<2>(sum));
@@ -245,4 +263,46 @@ fn expand_zigzag<T: Word, const SIGNS: bool>(
         store256(dest, sum);
     }
     (bad == 0).then_some(_mm256_extract_epi16::<0>(carry) as u64)
+}
+
+impl crate::codec::backend::Avx512Vbmi2 {
+    #[inline]
+    pub(super) fn split_full<T: Word>(
+        self,
+        values: &[T; 128],
+        b: u8,
+        low: &mut [T; 128],
+        high: &mut [T; 128],
+        bitmap: &mut [u8; 16],
+    ) -> usize {
+        assert_eq!(T::BITS, 16);
+        // SAFETY: the receiver proves VBMI2 and its required features.
+        // All three word arrays hold exactly 128 16-bit lanes.
+        unsafe { split_full(values, b, low, high, bitmap) }
+    }
+}
+
+#[target_feature(enable = "avx512vbmi2,avx512vl,avx512bw,popcnt")]
+fn split_full<T: Word>(
+    values: &[T; 128],
+    b: u8,
+    low: &mut [T; 128],
+    high: &mut [T; 128],
+    bitmap: &mut [u8; 16],
+) -> usize {
+    let mask = _mm256_set1_epi16(((1u32 << b) - 1) as i16);
+    let shift = _mm_cvtsi32_si128(i32::from(b));
+    let mut k = 0;
+    for i in 0..8 {
+        let row = crate::codec::x86::load256(&values[i * 16..]);
+        let upper = _mm256_srl_epi16(row, shift);
+        let marked = _mm256_cmpneq_epi16_mask(upper, _mm256_setzero_si256());
+        bitmap[2 * i..2 * i + 2].copy_from_slice(&marked.to_le_bytes());
+        store256(&mut low[16 * i..], _mm256_and_si256(row, mask));
+        // SAFETY: T is a 16-bit word. k <= 16*i leaves room for every
+        // marked lane. Only the compact prefix is written, unaligned.
+        unsafe { _mm256_mask_compressstoreu_epi16(high[k..].as_mut_ptr().cast(), marked, upper) };
+        k += marked.count_ones() as usize;
+    }
+    k
 }

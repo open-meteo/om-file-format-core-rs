@@ -1,4 +1,5 @@
 //! Emit a single block of residuals using the stream's selected packer.
+use super::arch::{self, Splitter};
 use super::selector::{select, Mode};
 use super::{bytes, integer, layout_for, mask, packing, Error, Layout, Result, Word};
 
@@ -10,6 +11,17 @@ pub(in crate::codec) fn encode_block_using<T: Word>(
     layout: Layout,
     out: &mut [u8],
     pack: packing::Packer<T>,
+) -> Result<usize> {
+    encode_selected(values, layout, out, pack, Splitter::Standard)
+}
+
+#[inline(always)]
+pub(super) fn encode_selected<T: Word>(
+    values: &[T],
+    layout: Layout,
+    out: &mut [u8],
+    pack: packing::Packer<T>,
+    splitter: Splitter,
 ) -> Result<usize> {
     if values.len() > 128 {
         return Err(Error::InvalidParameter);
@@ -41,12 +53,7 @@ pub(in crate::codec) fn encode_block_using<T: Word>(
     let mut low = [T::default(); 128];
     let mut high = [T::default(); 128];
     let mut bitmap = [0u8; 16];
-    // Make the zero base constant so LLVM can discard unused u16 low words.
-    let k = if T::BITS == 16 && b == 0 {
-        split(values, 0, &mut low, &mut high, &mut bitmap)
-    } else {
-        split(values, b, &mut low, &mut high, &mut bitmap)
-    };
+    let k = splitter.split(values, b, &mut low, &mut high, &mut bitmap);
     let low_len = bytes(values.len(), b);
     if let Some(e) = bitmap_width {
         let bitmap_len = values.len().div_ceil(8);
@@ -123,7 +130,7 @@ pub(super) fn split<T: Word>(
     let low_mask = if b == 0 { 0 } else { mask(b) };
     // Form complete map bytes independently so building the lows has no
     // data-dependent stores. Compact the marked words in wire order.
-    if super::arch::grouped_bitmap::<T>(values.len() == 128) {
+    if arch::grouped_bitmap::<T>(values.len() == 128) {
         for ((group, dest), byte) in values
             .as_chunks::<8>()
             .0
@@ -144,7 +151,7 @@ pub(super) fn split<T: Word>(
             low[i] = T::from_u64(values[i].to_u64() & low_mask);
             bitmap[i / 8] |= u8::from(values[i] != low[i]) << (i % 8);
         }
-        return super::arch::compact(values, b, high, bitmap);
+        return arch::compact_highs(values, b, high, bitmap);
     }
     let mut k = 0;
     for (i, &value) in values.iter().enumerate() {

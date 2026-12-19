@@ -321,3 +321,102 @@ fn u16_bitmap_matches_portable_including_partial_errors() {
         }
     }
 }
+
+// Full vertical u16 blocks, including exact ends, following bytes,
+// carry propagation, truncated inputs and partial output on invalid uppers.
+#[test]
+#[cfg(not(miri))]
+fn vertical_bitmap_zigzag_planes_match_scalar() {
+    for width in 0..=6u8 {
+        for e in 2..=8usize {
+            for seed in 0..64u8 {
+                let mut wire = vec![1, 0x80 | width, e as u8];
+                for i in 0..16u8 {
+                    wire.push(match seed {
+                        0 => 255,
+                        1 => u8::from(i == 0),
+                        2 => u8::from(i == 15) << 7,
+                        _ => seed
+                            .wrapping_mul(37)
+                            .wrapping_add(i.wrapping_mul(59))
+                            .rotate_left(i.into()),
+                    });
+                }
+                let count = super::bitmap::bitmap_count(&wire[3..]);
+                let end = 19 + (count * e).div_ceil(8);
+                wire.resize(end, 0);
+                for i in 0..count {
+                    let value = 1 + (i * 43 + usize::from(seed)) % ((1 << e) - 1);
+                    for bit in 0..e {
+                        let j = i * e + bit;
+                        wire[19 + j / 8] |= (((value >> bit) & 1) as u8) << (j % 8);
+                    }
+                }
+                wire.extend(
+                    (0..usize::from(width) * 16).map(|i| seed.wrapping_add((i * 73) as u8)),
+                );
+                let check = |input: &[u8], n: usize| {
+                    let mut expected = [0xcafeu16; 132];
+                    let mut actual = expected;
+                    let reference = decode_stream_using::<u16, ZIGZAG, false>(
+                        input,
+                        Layout::Vertical128,
+                        &mut expected[1..=n],
+                        packing::unpack_portable,
+                        reconstruct_scalar::<u16, ZIGZAG>,
+                        None::<FusedDecoder<u16>>,
+                    );
+                    let result = decode(
+                        input,
+                        Layout::Vertical128,
+                        Transform::Zigzag,
+                        &mut actual[1..=n],
+                    );
+                    assert_eq!(result, reference);
+                    assert_eq!(actual, expected);
+                };
+                check(&wire, 129);
+                check(&wire[..wire.len() - 1], 129);
+                wire.push(0);
+                wire.extend([0xaa; 16]);
+                check(&wire, 130);
+                let bad = usize::from(seed) * 41 % count;
+                for j in bad * e..(bad + 1) * e {
+                    wire[19 + j / 8] &= !(1 << (j % 8));
+                }
+                check(&wire, 130);
+            }
+        }
+    }
+}
+
+#[test]
+fn split_full_u16_matches_scalar_with_scratch_canaries() {
+    let splitter = arch::Splitter::select::<u16>();
+    if matches!(splitter, arch::Splitter::Standard) {
+        return;
+    };
+    for b in 0..16 {
+        for density in 0..=128 {
+            let mask = (1u16 << b) - 1;
+            let input: [u16; 128] = core::array::from_fn(|i| {
+                let x = (i as u16).wrapping_mul(0x9e37);
+                if i * 37 % 128 < density {
+                    x | (1 << b)
+                } else {
+                    x & mask
+                }
+            });
+            let mut expected = ([0xabcd; 128], [0xbabe; 128], [0xff; 16]);
+            let mut actual = expected;
+            let count =
+                block_encode::split(&input, b, &mut expected.0, &mut expected.1, &mut expected.2);
+            assert_eq!(count, density);
+            assert_eq!(
+                splitter.split(&input, b, &mut actual.0, &mut actual.1, &mut actual.2),
+                count
+            );
+            assert_eq!(actual, expected);
+        }
+    }
+}
