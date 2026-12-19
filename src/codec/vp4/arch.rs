@@ -469,11 +469,12 @@ pub(super) enum Splitter {
 impl Splitter {
     #[inline]
     pub(super) fn select<T: Word>() -> Self {
+        if T::BITS != 16 {
+            return Self::Standard;
+        }
         #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        if T::BITS == 16 {
-            if let Some(cpu) = crate::codec::backend::Avx512Vbmi2::detect() {
-                return Self::Vbmi2(cpu);
-            }
+        if let Some(cpu) = crate::codec::backend::Avx512Vbmi2::detect() {
+            return Self::Vbmi2(cpu);
         }
         Self::Standard
     }
