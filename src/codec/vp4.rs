@@ -7,29 +7,7 @@
 
 use crate::codec::{integer, packing, Error, Layout, Result, Word};
 
-#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-#[allow(unsafe_code)]
-mod reconstruction_x86;
-
-#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-#[allow(unsafe_code)]
-mod delta_x86;
-
-#[cfg(all(
-    target_arch = "wasm32",
-    target_feature = "simd128",
-    not(feature = "force-scalar")
-))]
-mod wasm;
-
-#[cfg(all(
-    target_arch = "aarch64",
-    target_feature = "neon",
-    not(feature = "force-scalar")
-))]
-#[allow(unsafe_code)]
-mod neon;
-
+mod arch;
 mod bitmap;
 mod block_decode;
 mod block_encode;
@@ -38,10 +16,6 @@ mod vbyte;
 
 pub(super) use block_decode::{bitmap_runs, decode_block_using};
 pub(super) use block_encode::encode_block_using;
-
-#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-#[allow(unsafe_code)]
-mod bitmap_x86;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Transform {
@@ -133,58 +107,7 @@ pub fn encode<T: Word>(
     if values.is_empty() {
         return Ok(0);
     }
-    // Keep residuals, width selection and exception splitting in the same
-    // target-feature context.
-    #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-    if matches!(T::BITS, 16 | 32) && transform == Transform::Zigzag && values.len() > 128 {
-        if let Some(cpu) = crate::codec::backend::Avx512Bw::detect() {
-            return cpu.encode_zigzag(values, layout, out);
-        }
-        if let Some(cpu) = crate::codec::backend::Avx2::detect() {
-            return cpu.encode_zigzag(values, layout, out);
-        }
-    }
-    // A constant transform lets LLVM vectorize adjacent differences and
-    // zigzag with NEON. Keep the same predictor and block encoder.
-    #[cfg(target_arch = "aarch64")]
-    if T::BITS == 16 && transform == Transform::Zigzag {
-        return encode_stream(values, layout, Transform::Zigzag, out);
-    }
-    encode_stream(values, layout, transform, out)
-}
-
-#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-impl crate::codec::backend::Avx512Bw {
-    #[inline]
-    fn encode_zigzag<T: Word>(self, values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
-        #[target_feature(enable = "avx512f,avx512bw")]
-        fn kernel<T: Word>(values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
-            encode_stream(values, layout, Transform::Zigzag, out)
-        }
-
-        // SAFETY: Avx512Bw proves the kernel's target features.
-        #[allow(unsafe_code)]
-        unsafe {
-            kernel(values, layout, out)
-        }
-    }
-}
-
-#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-impl crate::codec::backend::Avx2 {
-    #[inline]
-    fn encode_zigzag<T: Word>(self, values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
-        #[target_feature(enable = "avx2")]
-        fn kernel<T: Word>(values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
-            encode_stream(values, layout, Transform::Zigzag, out)
-        }
-
-        // SAFETY: Avx2 proves the kernel's target features.
-        #[allow(unsafe_code)]
-        unsafe {
-            kernel(values, layout, out)
-        }
-    }
+    arch::encode(values, layout, transform, out)
 }
 
 #[inline(always)]
@@ -239,114 +162,15 @@ pub fn decode<T: Word>(
         return Ok(0);
     }
     match transform {
-        Transform::Plain => decode_stream::<T, PLAIN>(input, layout, output),
-        Transform::Delta => decode_stream::<T, DELTA>(input, layout, output),
-        Transform::Delta1 => decode_stream::<T, DELTA1>(input, layout, output),
-        Transform::Zigzag => decode_stream::<T, ZIGZAG>(input, layout, output),
-    }
-}
-
-// Specialize once per stream so the dependent prefix-sum loop has no transform
-// dispatch.
-fn decode_stream<T: Word, const TRANSFORM: u8>(
-    input: &[u8],
-    layout: Layout,
-    output: &mut [T],
-) -> Result<usize> {
-    // Concrete callables keep the u64 delta kernels visible to LLVM
-    // throughout the block loop.
-    if T::BITS == 64 && TRANSFORM == DELTA {
-        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        if let Some(avx2) = crate::codec::backend::Avx2::detect() {
-            return decode_stream_using::<T, TRANSFORM, false>(
-                input,
-                layout,
-                output,
-                move |input, width, layout, output| avx2.unpack(input, width, layout, output),
-                reconstruct_scalar::<T, TRANSFORM>,
-                if layout == Layout::Horizontal {
-                    Some(move |input: &[u8], output: &mut [T], previous| {
-                        delta_x86::decode_block(avx2, input, output, previous)
-                    })
-                } else {
-                    None
-                },
-            );
-        }
-        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        let unpack = packing::unpack_sse2::<T>;
-        #[cfg(not(all(target_arch = "x86_64", not(feature = "force-scalar"))))]
-        let unpack = packing::unpack_portable::<T>;
-        return decode_stream_using::<T, TRANSFORM, false>(
-            input,
-            layout,
-            output,
-            unpack,
-            reconstruct_scalar::<T, TRANSFORM>,
-            (layout == Layout::Horizontal).then_some(block_decode::delta::<T>),
-        );
-    }
-    let (unpack, avx2) = packing::select_unpacker::<T>();
-    let reconstruct = select_reconstruct::<T, TRANSFORM>();
-    if let Some(_avx2) = avx2 {
-        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        if TRANSFORM == ZIGZAG && T::BITS == 16 && layout == Layout::Vertical128 {
-            if let Some(popcnt) = crate::codec::backend::Popcnt::detect() {
-                return _avx2.decode_zigzag(popcnt, input, output);
-            }
-        }
-        decode_stream_using::<T, TRANSFORM, true>(
-            input,
-            layout,
-            output,
-            unpack,
-            reconstruct,
-            None::<FusedDecoder<T>>,
-        )
-    } else {
-        decode_stream_using::<T, TRANSFORM, false>(
-            input,
-            layout,
-            output,
-            unpack,
-            reconstruct,
-            None::<FusedDecoder<T>>,
-        )
+        Transform::Plain => arch::decode_stream::<T, PLAIN>(input, layout, output),
+        Transform::Delta => arch::decode_stream::<T, DELTA>(input, layout, output),
+        Transform::Delta1 => arch::decode_stream::<T, DELTA1>(input, layout, output),
+        Transform::Zigzag => arch::decode_stream::<T, ZIGZAG>(input, layout, output),
     }
 }
 
 type FusedResult = Option<Result<(usize, u64)>>;
 type FusedDecoder<T> = fn(&[u8], &mut [T], u64) -> FusedResult;
-
-#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-impl crate::codec::backend::Avx2 {
-    #[inline]
-    fn decode_zigzag<T: Word>(
-        self,
-        _popcnt: crate::codec::backend::Popcnt,
-        input: &[u8],
-        output: &mut [T],
-    ) -> Result<usize> {
-        // Keep the concrete unpacker, prefix scan and bitmap count visible
-        // throughout the stream. The parser and bounded tail stay shared.
-        #[target_feature(enable = "avx2,popcnt")]
-        fn kernel<T: Word>(input: &[u8], output: &mut [T]) -> Result<usize> {
-            decode_stream_using::<T, ZIGZAG, true>(
-                input,
-                Layout::Vertical128,
-                output,
-                packing::unpack_sse2::<T>,
-                reconstruction_x86::zigzag_u16::<T>,
-                bitmap_x86::select_zigzag::<T>(),
-            )
-        }
-        // SAFETY: the receiver proves AVX2 and the second token proves POPCNT.
-        #[allow(unsafe_code)]
-        unsafe {
-            kernel(input, output)
-        }
-    }
-}
 
 #[inline(always)]
 fn decode_stream_using<T: Word, const TRANSFORM: u8, const AVX2: bool>(
@@ -433,49 +257,12 @@ fn difference<const TRANSFORM: u8>(residual: u64) -> u64 {
     }
 }
 
-fn select_reconstruct<T: Word, const TRANSFORM: u8>() -> fn(&mut [T], u64) -> u64 {
-    #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-    if T::BITS == 32 && TRANSFORM != PLAIN {
-        return reconstruction_x86::reconstruct_u32::<T, TRANSFORM>;
-    }
-    if TRANSFORM == ZIGZAG {
-        return select_zigzag::<T>();
-    }
-    reconstruct_scalar::<T, TRANSFORM>
-}
-
 fn reconstruct_scalar<T: Word, const TRANSFORM: u8>(chunk: &mut [T], mut previous: u64) -> u64 {
     for value in chunk {
         *value = T::from_u64(previous.wrapping_add(difference::<TRANSFORM>(value.to_u64())));
         previous = value.to_u64();
     }
     previous
-}
-
-fn select_zigzag<T: Word>() -> fn(&mut [T], u64) -> u64 {
-    #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-    if T::BITS == 16 {
-        return reconstruction_x86::zigzag_u16::<T>;
-    }
-    #[cfg(all(
-        target_arch = "wasm32",
-        target_feature = "simd128",
-        not(feature = "force-scalar")
-    ))]
-    if T::BITS == 16 {
-        return wasm::zigzag::<T>;
-    }
-    #[cfg(all(
-        target_arch = "aarch64",
-        target_feature = "neon",
-        not(feature = "force-scalar")
-    ))]
-    if T::BITS == 16 {
-        // SAFETY: this build requires NEON.
-        #[allow(unsafe_code)]
-        return |values, previous| unsafe { neon::zigzag(values, previous) };
-    }
-    zigzag_scalar::<T>
 }
 
 fn zigzag_scalar<T: Word>(chunk: &mut [T], mut previous: u64) -> u64 {
