@@ -72,7 +72,7 @@ pub(super) fn expand<T: Word>(bitmap: &[u8], upper: &[u8], e: u8, b: u8, output:
 static COMPACT: [[u8; 16]; 256] = super::bitmap::shuffle_table(true, 2).0;
 
 #[target_feature(enable = "neon")]
-pub(super) fn compact<T: Word>(
+pub(super) fn compact_highs<T: Word>(
     values: &[T],
     b: u8,
     high: &mut [T; 128],

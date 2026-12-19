@@ -458,8 +458,52 @@ impl<U, R, F> block_decode::Kernels<U, R, F> {
     }
 }
 
+/// Selected once per stream. Only the VBMI2 kernel replaces the entire split.
+#[derive(Clone, Copy)]
+pub(super) enum Splitter {
+    Standard,
+    #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
+    Vbmi2(crate::codec::backend::Avx512Vbmi2),
+}
+
+impl Splitter {
+    #[inline]
+    pub(super) fn select<T: Word>() -> Self {
+        if T::BITS != 16 {
+            return Self::Standard;
+        }
+        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
+        if let Some(cpu) = crate::codec::backend::Avx512Vbmi2::detect() {
+            return Self::Vbmi2(cpu);
+        }
+        Self::Standard
+    }
+
+    #[inline(always)]
+    pub(super) fn split<T: Word>(
+        self,
+        values: &[T],
+        b: u8,
+        low: &mut [T; 128],
+        high: &mut [T; 128],
+        bitmap: &mut [u8; 16],
+    ) -> usize {
+        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
+        if let (Self::Vbmi2(cpu), 16, Ok(full)) = (self, T::BITS, values.try_into()) {
+            return cpu.split_full(full, b, low, high, bitmap);
+        }
+        // A constant zero base lets LLVM discard unused low words.
+        if T::BITS == 16 && b == 0 {
+            block_encode::split(values, 0, low, high, bitmap)
+        } else {
+            block_encode::split(values, b, low, high, bitmap)
+        }
+    }
+}
+
+/// Gather the highs after the standard split has built the lows and bitmap.
 #[inline]
-pub(super) fn compact<T: Word>(
+pub(super) fn compact_highs<T: Word>(
     values: &[T],
     b: u8,
     high: &mut [T; 128],
@@ -473,7 +517,7 @@ pub(super) fn compact<T: Word>(
     if T::BITS == 16 {
         // SAFETY: this build requires NEON.
         #[allow(unsafe_code)]
-        return unsafe { neon::compact(values, b, high, bitmap) };
+        return unsafe { neon::compact_highs(values, b, high, bitmap) };
     }
     block_encode::gather_highs(values, b, high, bitmap)
 }

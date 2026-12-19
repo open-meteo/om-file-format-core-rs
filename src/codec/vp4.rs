@@ -125,9 +125,11 @@ fn encode_stream<T: Word>(
     let mut previous = values[0];
     let word_mask = mask(T::BITS);
     let pack = packing::select_packer::<T>(layout);
+    let splitter = arch::Splitter::select::<T>();
     for chunk in remaining.chunks(128) {
         if transform == Transform::Plain {
-            offset += encode_block_using(chunk, layout, &mut out[offset..], pack)?;
+            offset +=
+                block_encode::encode_selected(chunk, layout, &mut out[offset..], pack, splitter)?;
         } else {
             let mut residuals = [T::default(); 128];
             for (&value, residual) in chunk.iter().zip(&mut residuals) {
@@ -143,8 +145,13 @@ fn encode_stream<T: Word>(
                 *residual = T::from_u64(encoded);
                 previous = value;
             }
-            offset +=
-                encode_block_using(&residuals[..chunk.len()], layout, &mut out[offset..], pack)?;
+            offset += block_encode::encode_selected(
+                &residuals[..chunk.len()],
+                layout,
+                &mut out[offset..],
+                pack,
+                splitter,
+            )?;
         }
     }
     Ok(offset)
