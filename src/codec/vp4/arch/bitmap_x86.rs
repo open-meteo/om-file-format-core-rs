@@ -137,6 +137,108 @@ fn expand<T: Word>(bitmap: &[u8; 16], upper: &[u8], e: u8, output: &mut [T; 128]
     _mm_movemask_epi8(bad) == 0
 }
 
+// The AVX2 stream uses the same parser and partial-error replay as the
+// VBMI2 path. Eight exceptions fit in one u64 even when e == 8.
+impl crate::codec::backend::Avx2 {
+    #[inline]
+    pub(in crate::codec::vp4) fn bitmap_zigzag<T: Word>(
+        self,
+        _popcnt: crate::codec::backend::Popcnt,
+        input: &[u8],
+        output: &mut [T],
+        previous: u64,
+    ) -> super::FusedResult {
+        if T::BITS != 16 || output.len() != 128 || !matches!(input, [0x80..=0x86, 2..=8, ..]) {
+            return None;
+        }
+        let width = input[0] & 63;
+        let block = super::bitmap::parse_bitmap::<T>(input, width, 128).ok()?;
+        if width != 0 {
+            crate::codec::packing::unpack_sse2(
+                block.low,
+                width,
+                super::Layout::Vertical128,
+                output,
+            )
+            .ok()?;
+        }
+        // SAFETY: the receiver proves AVX2 and the stream supplies POPCNT.
+        let carry = unsafe {
+            expand_avx2(
+                &block,
+                &input[18..],
+                output.try_into().unwrap(),
+                previous,
+                width,
+            )
+        }?;
+        Some(Ok((block.consumed, carry)))
+    }
+}
+
+#[target_feature(enable = "avx2,popcnt")]
+fn expand_avx2<T: Word>(
+    block: &super::bitmap::BitmapBlock,
+    wire: &[u8],
+    output: &mut [T; 128],
+    previous: u64,
+    width: u8,
+) -> Option<u64> {
+    let e = usize::from(block.e);
+    let mut copy;
+    let padded = if let Some(bytes) = wire.get(..block.upper.len() + 8) {
+        bytes
+    } else {
+        copy = [0u8; 136];
+        copy[..block.upper.len()].copy_from_slice(block.upper);
+        &copy
+    };
+    let shifts = _mm256_mullo_epi32(
+        _mm256_setr_epi32(0, 1, 2, 3, 0, 1, 2, 3),
+        _mm256_set1_epi32(e as i32),
+    );
+    let mask = _mm256_set1_epi32((1 << e) - 1);
+    let shift = _mm_cvtsi32_si128(i32::from(width));
+    let mut bit = 0;
+    let mut carry = _mm_set1_epi16(previous as i16);
+    let mut bad = _mm_setzero_si128();
+    for (dest, &byte) in output.as_chunks_mut::<8>().0.iter_mut().zip(block.bitmap) {
+        // An unaligned group needs at most 7 + 8*7 bits. Eight-bit fields
+        // are always aligned, so an eight-byte window covers every case.
+        let word = u64::from_le_bytes(padded[bit / 8..][..8].try_into().unwrap()) >> (bit % 8);
+        bit += byte.count_ones() as usize * e;
+        let halves = _mm256_set_m128i(
+            _mm_set1_epi32((word >> (4 * e)) as i32),
+            _mm_set1_epi32(word as i32),
+        );
+        let fields = _mm256_and_si256(_mm256_srlv_epi32(halves, shifts), mask);
+        let compact = _mm_packus_epi32(
+            _mm256_castsi256_si128(fields),
+            _mm256_extracti128_si256::<1>(fields),
+        );
+        let shuffle = load128(&super::bitmap::EXPAND[usize::from(byte)]);
+        let row = _mm_shuffle_epi8(compact, shuffle);
+        bad = _mm_or_si128(
+            bad,
+            _mm_andnot_si128(shuffle, _mm_cmpeq_epi16(row, _mm_setzero_si128())),
+        );
+        let x = if width == 0 {
+            row
+        } else {
+            _mm_or_si128(load128(dest), _mm_sll_epi16(row, shift))
+        };
+        let sign = _mm_srai_epi16::<15>(_mm_slli_epi16::<15>(x));
+        let mut sum = _mm_xor_si128(_mm_srli_epi16::<1>(x), sign);
+        sum = _mm_add_epi16(sum, _mm_slli_si128::<2>(sum));
+        sum = _mm_add_epi16(sum, _mm_slli_si128::<4>(sum));
+        sum = _mm_add_epi16(sum, _mm_slli_si128::<8>(sum));
+        sum = _mm_add_epi16(sum, carry);
+        store128(dest, sum);
+        carry = _mm_shuffle_epi8(sum, _mm_set1_epi16(0x0f0e));
+    }
+    (_mm_movemask_epi8(bad) == 0).then_some(_mm_extract_epi16::<0>(carry) as u64)
+}
+
 // Select once per vertical Zigzag stream. Returning None on an invalid
 // upper value replays the ordinary block decoder, which rewrites the lows
 // and preserves partial output through the first bad exception.

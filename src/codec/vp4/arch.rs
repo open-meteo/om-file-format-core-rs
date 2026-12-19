@@ -177,27 +177,44 @@ impl crate::codec::backend::Avx2 {
     #[inline]
     fn decode_zigzag<T: Word>(
         self,
-        _popcnt: crate::codec::backend::Popcnt,
+        popcnt: crate::codec::backend::Popcnt,
         input: &[u8],
         output: &mut [T],
     ) -> Result<usize> {
         // Keep the concrete unpacker, prefix scan and bitmap count visible
         // throughout the stream. The parser and bounded tail stay shared.
         #[target_feature(enable = "avx2,popcnt")]
-        fn kernel<T: Word>(input: &[u8], output: &mut [T]) -> Result<usize> {
+        fn kernel<T: Word>(
+            avx2: crate::codec::backend::Avx2,
+            popcnt: crate::codec::backend::Popcnt,
+            input: &[u8],
+            output: &mut [T],
+        ) -> Result<usize> {
+            if let Some(fused) = bitmap_x86::select_zigzag::<T>() {
+                return decode_stream_using::<T, ZIGZAG, true>(
+                    input,
+                    Layout::Vertical128,
+                    output,
+                    packing::unpack_sse2::<T>,
+                    reconstruction_x86::zigzag_u16::<T>,
+                    Some(fused),
+                );
+            }
             decode_stream_using::<T, ZIGZAG, true>(
                 input,
                 Layout::Vertical128,
                 output,
                 packing::unpack_sse2::<T>,
                 reconstruction_x86::zigzag_u16::<T>,
-                bitmap_x86::select_zigzag::<T>(),
+                Some(move |wire: &[u8], dest: &mut [T], carry| {
+                    avx2.bitmap_zigzag(popcnt, wire, dest, carry)
+                }),
             )
         }
         // SAFETY: the receiver proves AVX2 and the second token proves POPCNT.
         #[allow(unsafe_code)]
         unsafe {
-            kernel(input, output)
+            kernel(self, popcnt, input, output)
         }
     }
 }

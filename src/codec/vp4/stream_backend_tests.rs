@@ -374,6 +374,25 @@ fn vertical_bitmap_zigzag_planes_match_scalar() {
                     );
                     assert_eq!(result, reference);
                     assert_eq!(actual, expected);
+                    // Exercise AVX2 even on hosts that normally choose VBMI2.
+                    if let (Some(cpu), Some(popcnt)) = (
+                        crate::codec::backend::Avx2::detect(),
+                        crate::codec::backend::Popcnt::detect(),
+                    ) {
+                        actual.fill(0xcafe);
+                        let result = decode_stream_using::<u16, ZIGZAG, true>(
+                            input,
+                            Layout::Vertical128,
+                            &mut actual[1..=n],
+                            packing::unpack_sse2,
+                            reconstruct_scalar::<u16, ZIGZAG>,
+                            Some(|wire: &[u8], dest: &mut [u16], carry| {
+                                cpu.bitmap_zigzag(popcnt, wire, dest, carry)
+                            }),
+                        );
+                        assert_eq!(result, reference);
+                        assert_eq!(actual, expected);
+                    }
                 };
                 let block_end = wire.len();
                 check(&wire, 129);
@@ -382,6 +401,10 @@ fn vertical_bitmap_zigzag_planes_match_scalar() {
                 wire.extend([0xaa; 32]);
                 // The low payload already contributes 16 bytes per base bit.
                 // Exercise both sides of the borrowed-window boundary.
+                if width == 0 {
+                    check(&wire[..end + 7], 129);
+                    check(&wire[..end + 8], 129);
+                }
                 if width <= 1 {
                     check(&wire[..end + 31], 129);
                     check(&wire[..end + 32], 129);
