@@ -75,7 +75,7 @@ fn bitmap_fusion(width: u8, count: usize) -> bool {
 // unpack kernel by every upper width; materialize validated patches once.
 #[inline(always)]
 fn bitmap_delta<T: Word, const N: usize>(
-    _avx2: crate::codec::backend::Avx2,
+    avx2: crate::codec::backend::Avx2,
     input: &[u8],
     width: u8,
     output: &mut [T],
@@ -86,14 +86,13 @@ fn bitmap_delta<T: Word, const N: usize>(
     let patches = &mut patches[..output.len()];
     block.merge(width, patches)?;
     assert_eq!(T::BITS, 64);
-    // SAFETY: the capability proves AVX2.
-    let carry = unsafe { dispatch::<T, true>(block.low, width, output, previous, patches) };
+    let carry = avx2.decode_delta::<T, true>(block.low, width, output, previous, patches);
     Ok((block.consumed, carry))
 }
 
 #[inline]
 fn plain_delta<T: Word>(
-    _avx2: crate::codec::backend::Avx2,
+    avx2: crate::codec::backend::Avx2,
     input: &[u8],
     width: u8,
     output: &mut [T],
@@ -102,8 +101,22 @@ fn plain_delta<T: Word>(
     assert_eq!(T::BITS, 64);
     assert!((1..=32).contains(&width));
     assert_eq!(input.len(), (output.len() * usize::from(width)).div_ceil(8));
-    // SAFETY: the capability proves AVX2.
-    unsafe { dispatch::<T, false>(input, width, output, previous, &[]) }
+    avx2.decode_delta::<T, false>(input, width, output, previous, &[])
+}
+
+impl crate::codec::backend::Avx2 {
+    #[inline]
+    fn decode_delta<T: Word, const PATCH: bool>(
+        self,
+        input: &[u8],
+        width: u8,
+        output: &mut [T],
+        previous: u64,
+        patches: &[u64],
+    ) -> u64 {
+        // SAFETY: the receiver proves AVX2 for both plain and patched blocks.
+        unsafe { dispatch::<T, PATCH>(input, width, output, previous, patches) }
+    }
 }
 
 #[target_feature(enable = "avx2")]

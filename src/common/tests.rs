@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn float_to_int32_arbitrary_bits_scaling_and_backend_boundaries() {
-    type Convert = fn(&[f32], &mut [i32], f32, f32);
+    type Convert = dyn Fn(&[f32], &mut [i32], f32, f32);
     let mut values = vec![
         0.0,
         -0.0,
@@ -45,20 +45,19 @@ fn float_to_int32_arbitrary_bits_scaling_and_backend_boundaries() {
                     })
                     .collect();
                 let mut actual = vec![0x12345678; count + 2];
-                let mut check = |convert: Convert| {
+                let mut check = |convert: &Convert| {
                     actual.fill(0x12345678);
                     convert(source, &mut actual[1..count + 1], scale, offset);
                     assert_eq!(&actual[1..count + 1], expected);
                     assert_eq!(actual[0], 0x12345678);
                     assert_eq!(actual[count + 1], 0x12345678);
                 };
-                check(copy_float_to_int32_impl);
-                check(om_common_copy_float_to_int32);
+                check(&copy_float_to_int32_impl);
+                check(&om_common_copy_float_to_int32);
                 #[cfg(target_arch = "x86_64")]
-                if crate::codec::backend::Avx2::detect().is_some() {
-                    // SAFETY: feature detected and both spans are exact.
-                    check(|s, d, scale, offset| unsafe {
-                        conversion_x86::avx2::om_common_copy_float_to_int32(s, d, scale, offset)
+                if let Some(cpu) = crate::codec::backend::Avx2::detect() {
+                    check(&move |s, d, scale, offset| {
+                        cpu.om_common_copy_float_to_int32(s, d, scale, offset)
                     });
                 }
             }
@@ -115,18 +114,12 @@ mod x86 {
                                 );
                             }
                         };
-                        if crate::codec::backend::Avx2::detect().is_some() {
-                            // SAFETY: feature detected; both buffers have length elements.
-                            unsafe {
-                                conversion_x86::avx2::$name(&input, &mut actual, scale, offset);
-                            }
+                        if let Some(cpu) = crate::codec::backend::Avx2::detect() {
+                            cpu.$name(&input, &mut actual, scale, offset);
                             check(&actual);
                         }
-                        if crate::codec::backend::Avx512Conversions::detect().is_some() {
-                            // SAFETY: all kernel features detected, with exact buffers.
-                            unsafe {
-                                conversion_x86::avx512::$name(&input, &mut actual, scale, offset);
-                            }
+                        if let Some(cpu) = crate::codec::backend::Avx512Conversions::detect() {
+                            cpu.$name(&input, &mut actual, scale, offset);
                             check(&actual);
                         }
                     }

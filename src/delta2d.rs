@@ -79,25 +79,34 @@ fn rows<T: Copy, const DECODE: bool>(data: &mut [T], width: usize, combine: impl
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-fn rows_avx2<T: Copy, const DECODE: bool>(
-    _cpu: crate::codec::backend::Avx2,
-    data: &mut [T],
-    width: usize,
-    combine: impl Fn(T, T) -> T,
-) {
-    rows::<T, DECODE>(data, width, combine);
-}
+mod x86 {
+    macro_rules! row_kernel {
+        ($cpu:ident, $features:literal) => {
+            impl crate::codec::backend::$cpu {
+                #[inline]
+                pub(super) fn delta_rows<T: Copy, const DECODE: bool>(
+                    self,
+                    data: &mut [T],
+                    width: usize,
+                    combine: impl Fn(T, T) -> T,
+                ) {
+                    #[target_feature(enable = $features)]
+                    fn kernel<T: Copy, const DECODE: bool>(
+                        data: &mut [T],
+                        width: usize,
+                        combine: impl Fn(T, T) -> T,
+                    ) {
+                        super::rows::<T, DECODE>(data, width, combine);
+                    }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f,avx512bw")]
-fn rows_avx512<T: Copy, const DECODE: bool>(
-    _cpu: crate::codec::backend::Avx512Bw,
-    data: &mut [T],
-    width: usize,
-    combine: impl Fn(T, T) -> T,
-) {
-    rows::<T, DECODE>(data, width, combine);
+                    // SAFETY: the receiver proves the target features for this row kernel.
+                    unsafe { kernel::<T, DECODE>(data, width, combine) }
+                }
+            }
+        };
+    }
+    row_kernel!(Avx2, "avx2");
+    row_kernel!(Avx512Bw, "avx512f,avx512bw");
 }
 
 #[inline]
@@ -112,15 +121,10 @@ pub(crate) fn transform<T: Copy, const DECODE: bool>(
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
         if let Some(cpu) = crate::codec::backend::Avx512Bw::detect() {
-            // SAFETY: both required ISA features were detected. The kernel
-            // itself only uses safe slices and wrapping/bitwise operations.
-            unsafe { rows_avx512::<T, DECODE>(cpu, data, width, combine) };
-            return;
+            return cpu.delta_rows::<T, DECODE>(data, width, combine);
         }
         if let Some(cpu) = crate::codec::backend::Avx2::detect() {
-            // SAFETY: AVX2 support was detected before entering this function.
-            unsafe { rows_avx2::<T, DECODE>(cpu, data, width, combine) };
-            return;
+            return cpu.delta_rows::<T, DECODE>(data, width, combine);
         }
     }
     rows::<T, DECODE>(data, width, combine);

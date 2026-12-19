@@ -248,23 +248,33 @@ macro_rules! conversions {
 
 #[cfg(target_arch = "x86_64")]
 mod conversion_x86 {
+    use super::Store;
+    use crate::codec::backend::{Avx2, Avx512Conversions};
+
     macro_rules! kernel {
         ($name:ident, $algorithm:ident, $src:ty, $dst:ty, $features:literal) => {
-            #[target_feature(enable = $features)]
-            pub(in crate::common) fn $name(
+            #[inline]
+            pub(super) fn $name(
+                self,
                 src: &[$src],
-                dst: &mut [impl crate::common::Store<$dst>],
+                dst: &mut [impl Store<$dst>],
                 scale: f32,
                 offset: f32,
             ) {
-                super::super::$algorithm(src, dst, scale, offset);
+                #[target_feature(enable = $features)]
+                fn convert(src: &[$src], dst: &mut [impl Store<$dst>], scale: f32, offset: f32) {
+                    super::$algorithm(src, dst, scale, offset);
+                }
+
+                // SAFETY: the receiver proves the features for this conversion tier.
+                unsafe { convert(src, dst, scale, offset) }
             }
         };
     }
-    pub(super) mod avx2 {
+    impl Avx2 {
         conversions!(kernel, "avx2");
     }
-    pub(super) mod avx512 {
+    impl Avx512Conversions {
         // BW and VL let LLVM narrow to i16 and select NaN sentinels
         // directly with masked 256-bit instructions.
         conversions!(kernel, "avx512f,avx512dq,avx512bw,avx512vl");
@@ -276,17 +286,15 @@ macro_rules! dispatch_conversion {
         #[inline]
         pub fn $name<D: Store<$dst>>(scale: f32, offset: f32) -> impl Fn(&[$src], &mut [D]) {
             #[cfg(target_arch = "x86_64")]
-            let avx512 = crate::codec::backend::Avx512Conversions::detect().is_some();
+            let avx512 = crate::codec::backend::Avx512Conversions::detect();
             #[cfg(target_arch = "x86_64")]
-            let avx2 = crate::codec::backend::Avx2::detect().is_some();
+            let avx2 = crate::codec::backend::Avx2::detect();
             move |src, dst| {
                 #[cfg(target_arch = "x86_64")]
-                if avx512 {
-                    // SAFETY: all required features were detected above.
-                    return unsafe { conversion_x86::avx512::$name(src, dst, scale, offset) };
-                } else if avx2 {
-                    // SAFETY: AVX2 was detected above.
-                    return unsafe { conversion_x86::avx2::$name(src, dst, scale, offset) };
+                if let Some(cpu) = avx512 {
+                    return cpu.$name(src, dst, scale, offset);
+                } else if let Some(cpu) = avx2 {
+                    return cpu.$name(src, dst, scale, offset);
                 }
                 $algorithm(src, dst, scale, offset)
             }

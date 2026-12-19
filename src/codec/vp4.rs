@@ -138,14 +138,10 @@ pub fn encode<T: Word>(
     #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
     if matches!(T::BITS, 16 | 32) && transform == Transform::Zigzag && values.len() > 128 {
         if let Some(cpu) = crate::codec::backend::Avx512Bw::detect() {
-            // SAFETY: both required features were detected above.
-            #[allow(unsafe_code)]
-            return unsafe { encode_zigzag512(cpu, values, layout, out) };
+            return cpu.encode_zigzag(values, layout, out);
         }
         if let Some(cpu) = crate::codec::backend::Avx2::detect() {
-            // SAFETY: AVX2 was detected above.
-            #[allow(unsafe_code)]
-            return unsafe { encode_zigzag256(cpu, values, layout, out) };
+            return cpu.encode_zigzag(values, layout, out);
         }
     }
     // A constant transform lets LLVM vectorize adjacent differences and
@@ -158,25 +154,37 @@ pub fn encode<T: Word>(
 }
 
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-#[target_feature(enable = "avx512f,avx512bw")]
-fn encode_zigzag512<T: Word>(
-    _cpu: crate::codec::backend::Avx512Bw,
-    values: &[T],
-    layout: Layout,
-    out: &mut [u8],
-) -> Result<usize> {
-    encode_stream(values, layout, Transform::Zigzag, out)
+impl crate::codec::backend::Avx512Bw {
+    #[inline]
+    fn encode_zigzag<T: Word>(self, values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
+        #[target_feature(enable = "avx512f,avx512bw")]
+        fn kernel<T: Word>(values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
+            encode_stream(values, layout, Transform::Zigzag, out)
+        }
+
+        // SAFETY: Avx512Bw proves the kernel's target features.
+        #[allow(unsafe_code)]
+        unsafe {
+            kernel(values, layout, out)
+        }
+    }
 }
 
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-#[target_feature(enable = "avx2")]
-fn encode_zigzag256<T: Word>(
-    _cpu: crate::codec::backend::Avx2,
-    values: &[T],
-    layout: Layout,
-    out: &mut [u8],
-) -> Result<usize> {
-    encode_stream(values, layout, Transform::Zigzag, out)
+impl crate::codec::backend::Avx2 {
+    #[inline]
+    fn encode_zigzag<T: Word>(self, values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
+        #[target_feature(enable = "avx2")]
+        fn kernel<T: Word>(values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
+            encode_stream(values, layout, Transform::Zigzag, out)
+        }
+
+        // SAFETY: Avx2 proves the kernel's target features.
+        #[allow(unsafe_code)]
+        unsafe {
+            kernel(values, layout, out)
+        }
+    }
 }
 
 #[inline(always)]
@@ -284,9 +292,7 @@ fn decode_stream<T: Word, const TRANSFORM: u8>(
         #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
         if TRANSFORM == ZIGZAG && T::BITS == 16 && layout == Layout::Vertical128 {
             if let Some(popcnt) = crate::codec::backend::Popcnt::detect() {
-                // SAFETY: the selector supplied AVX2 and we detected POPCNT above.
-                #[allow(unsafe_code)]
-                return unsafe { decode_zigzag_avx2(_avx2, popcnt, input, output) };
+                return _avx2.decode_zigzag(popcnt, input, output);
             }
         }
         decode_stream_using::<T, TRANSFORM, true>(
@@ -313,23 +319,33 @@ type FusedResult = Option<Result<(usize, u64)>>;
 type FusedDecoder<T> = fn(&[u8], &mut [T], u64) -> FusedResult;
 
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-// Keep the concrete unpacker, prefix scan and bitmap count visible
-// throughout the stream. The parser and bounded tail stay shared.
-#[target_feature(enable = "avx2,popcnt")]
-fn decode_zigzag_avx2<T: Word>(
-    _avx2: crate::codec::backend::Avx2,
-    _popcnt: crate::codec::backend::Popcnt,
-    input: &[u8],
-    output: &mut [T],
-) -> Result<usize> {
-    decode_stream_using::<T, ZIGZAG, true>(
-        input,
-        Layout::Vertical128,
-        output,
-        packing::unpack_sse2::<T>,
-        reconstruction_x86::zigzag_u16::<T>,
-        bitmap_x86::select_zigzag::<T>(),
-    )
+impl crate::codec::backend::Avx2 {
+    #[inline]
+    fn decode_zigzag<T: Word>(
+        self,
+        _popcnt: crate::codec::backend::Popcnt,
+        input: &[u8],
+        output: &mut [T],
+    ) -> Result<usize> {
+        // Keep the concrete unpacker, prefix scan and bitmap count visible
+        // throughout the stream. The parser and bounded tail stay shared.
+        #[target_feature(enable = "avx2,popcnt")]
+        fn kernel<T: Word>(input: &[u8], output: &mut [T]) -> Result<usize> {
+            decode_stream_using::<T, ZIGZAG, true>(
+                input,
+                Layout::Vertical128,
+                output,
+                packing::unpack_sse2::<T>,
+                reconstruction_x86::zigzag_u16::<T>,
+                bitmap_x86::select_zigzag::<T>(),
+            )
+        }
+        // SAFETY: the receiver proves AVX2 and the second token proves POPCNT.
+        #[allow(unsafe_code)]
+        unsafe {
+            kernel(input, output)
+        }
+    }
 }
 
 #[inline(always)]
