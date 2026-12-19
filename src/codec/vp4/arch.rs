@@ -287,14 +287,8 @@ pub(super) fn try_expand<T: Word, const AVX2: bool>(
 ) -> bool {
     let _ = (block, b, &output);
     #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-    if AVX2
-        && T::BITS == 16
-        && b == 0
-        && output.len() == 128
-        && (2..=4).contains(&block.e)
-        && bitmap_x86::expand_u16(block.bitmap, block.upper, block.e, output)
-    {
-        return true;
+    if AVX2 && T::BITS == 16 && b == 0 && output.len() == 128 && (2..=4).contains(&block.e) {
+        return bitmap_x86::expand_u16(block.bitmap, block.upper, block.e, output);
     }
 
     false
