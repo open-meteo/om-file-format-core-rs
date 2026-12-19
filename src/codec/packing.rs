@@ -418,14 +418,19 @@ fn pack_portable<T: Word, const CHECK_FIT: bool>(
 /// A bounded decoder selected once before a stream's block loop.
 pub(crate) type Unpacker<T> = fn(&[u8], u8, Layout, &mut [T]) -> Result<usize>;
 
+#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
+use super::backend::Avx2;
+#[cfg(not(all(target_arch = "x86_64", not(feature = "force-scalar"))))]
+type Avx2 = core::convert::Infallible;
+
 /// Select unpacking and AVX2 exception handling together before the block loop.
 #[inline]
-pub(crate) fn select_unpacker<T: Word>() -> (Unpacker<T>, bool) {
+pub(crate) fn select_unpacker<T: Word>() -> (Unpacker<T>, Option<Avx2>) {
     #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
     if T::BITS != 8 {
         return x86::select_unpacker::<T>();
     }
-    (unpack_portable::<T>, false)
+    (unpack_portable::<T>, None)
 }
 
 #[inline]

@@ -55,7 +55,7 @@ fn float_to_int32_arbitrary_bits_scaling_and_backend_boundaries() {
                 check(copy_float_to_int32_impl);
                 check(om_common_copy_float_to_int32);
                 #[cfg(target_arch = "x86_64")]
-                if is_x86_feature_detected!("avx2") {
+                if crate::codec::backend::Avx2::detect().is_some() {
                     // SAFETY: feature detected and both spans are exact.
                     check(|s, d, scale, offset| unsafe {
                         conversion_x86::avx2::om_common_copy_float_to_int32(s, d, scale, offset)

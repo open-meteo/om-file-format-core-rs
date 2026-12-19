@@ -115,7 +115,7 @@ pub fn encode_block<T: Word>(values: &[T], layout: Layout, out: &mut [u8]) -> Re
 /// Decode one externally sized block without reading padding beyond its end.
 pub fn decode_block<T: Word>(input: &[u8], layout: Layout, output: &mut [T]) -> Result<usize> {
     let (unpack, avx2) = packing::select_unpacker::<T>();
-    if avx2 {
+    if avx2.is_some() {
         decode_block_using::<T, true>(input, layout, output, unpack)
     } else {
         decode_block_using::<T, false>(input, layout, output, unpack)
@@ -280,17 +280,14 @@ fn decode_stream<T: Word, const TRANSFORM: u8>(
     }
     let (unpack, avx2) = packing::select_unpacker::<T>();
     let reconstruct = select_reconstruct::<T, TRANSFORM>();
-    if avx2 {
+    if let Some(_avx2) = avx2 {
         #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        if TRANSFORM == ZIGZAG
-            && T::BITS == 16
-            && layout == Layout::Vertical128
-            && crate::codec::backend::Popcnt::detect().is_some()
-        {
-            // SAFETY: the unpacker selector checked AVX2 and POPCNT was
-            // detected above. Optional bitmap fusion checks its own features.
-            #[allow(unsafe_code)]
-            return unsafe { decode_zigzag_avx2(input, output) };
+        if TRANSFORM == ZIGZAG && T::BITS == 16 && layout == Layout::Vertical128 {
+            if let Some(popcnt) = crate::codec::backend::Popcnt::detect() {
+                // SAFETY: the selector supplied AVX2 and we detected POPCNT above.
+                #[allow(unsafe_code)]
+                return unsafe { decode_zigzag_avx2(_avx2, popcnt, input, output) };
+            }
         }
         decode_stream_using::<T, TRANSFORM, true>(
             input,
@@ -319,7 +316,12 @@ type FusedDecoder<T> = fn(&[u8], &mut [T], u64) -> FusedResult;
 // Keep the concrete unpacker, prefix scan and bitmap count visible
 // throughout the stream. The parser and bounded tail stay shared.
 #[target_feature(enable = "avx2,popcnt")]
-fn decode_zigzag_avx2<T: Word>(input: &[u8], output: &mut [T]) -> Result<usize> {
+fn decode_zigzag_avx2<T: Word>(
+    _avx2: crate::codec::backend::Avx2,
+    _popcnt: crate::codec::backend::Popcnt,
+    input: &[u8],
+    output: &mut [T],
+) -> Result<usize> {
     decode_stream_using::<T, ZIGZAG, true>(
         input,
         Layout::Vertical128,
