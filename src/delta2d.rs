@@ -6,9 +6,30 @@
 fn decode_rows<T: Copy>(data: &mut [T], width: usize, combine: impl Fn(T, T) -> T) {
     let mut rows = data.chunks_exact_mut(width);
     let mut previous = rows.next().unwrap();
-    // Combine two clipped rows per pass on x86. The first result feeds
+    // Combine multiple clipped rows per pass on x86. The first result feeds
     // the second directly, avoiding a reload on the dependent row.
     if cfg!(target_arch = "x86_64") && size_of::<T>() == 2 {
+        // Keep four dependent rows together to amortize tail handling
+        // and reuse each reconstructed value before the next store.
+        while width >= 64 && rows.len() >= 4 {
+            let first = rows.next().unwrap();
+            let second = rows.next().unwrap();
+            let third = rows.next().unwrap();
+            let fourth = rows.next().unwrap();
+            for ((((a, b), c), d), &prior) in first
+                .iter_mut()
+                .zip(second.iter_mut())
+                .zip(third.iter_mut())
+                .zip(fourth.iter_mut())
+                .zip(previous.iter())
+            {
+                *a = combine(*a, prior);
+                *b = combine(*b, *a);
+                *c = combine(*c, *b);
+                *d = combine(*d, *c);
+            }
+            previous = fourth;
+        }
         while rows.len() >= 2 {
             let first = rows.next().unwrap();
             let second = rows.next().unwrap();

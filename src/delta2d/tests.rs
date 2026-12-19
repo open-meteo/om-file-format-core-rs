@@ -4,8 +4,10 @@ use super::*;
 fn portable_rows_match_public_filters() {
     macro_rules! check {
         ($ty:ty, $encode:ident) => {
-            for rows in [2, 3, 7] {
-                for width in [1, 2, 3, 7, 15, 16, 31, 32, 63, 64, 127, 128, 129, 511, 512] {
+            for rows in [2, 3, 4, 5, 6, 7, 9, 25] {
+                for width in [
+                    1, 2, 3, 7, 15, 16, 31, 32, 63, 64, 121, 127, 128, 129, 511, 512,
+                ] {
                     let len = rows * width;
                     let input: Vec<$ty> = (0..len)
                         .map(|i| (i as $ty).wrapping_mul(79).wrapping_add(<$ty>::MAX))
@@ -33,8 +35,8 @@ fn portable_rows_match_public_filters() {
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[test]
 fn optional_isa_rows_match_portable() {
-    for width in [17, 32, 128, 512] {
-        let input: Vec<i16> = (0..3 * width)
+    for width in [17, 32, 63, 64, 121, 128, 512] {
+        let input: Vec<i16> = (0..9 * width)
             .map(|i| (i as i16).wrapping_mul(977))
             .collect();
         let mut expected = input.clone();
