@@ -389,6 +389,10 @@ fn decode_stream_using<T: Word, const TRANSFORM: u8, const AVX2: bool>(
         }
         return Ok(offset);
     }
+    #[allow(
+        unknown_lints,
+        reason = "older Clippy versions lack chunks_exact_to_as_chunks"
+    )]
     #[expect(
         clippy::chunks_exact_to_as_chunks,
         reason = "keep the slice iterator for efficient u16 edge reads"

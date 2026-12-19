@@ -237,14 +237,10 @@ fn bounded_abi_decodes_exact_streams_and_rejects_truncation() {
     use om_file_format_core::{om_fpx_decode, om_pfor_decode};
     for c in cases() {
         let fp = c.operation == "fpx_encode";
-        if !fp
-            && !(c.operation == "vp4_encode"
-                && matches!(c.transform, vp4::Transform::Delta | vp4::Transform::Zigzag)
-                && (c.layout == Layout::Vertical128) == matches!(c.bits, 16 | 32))
-        {
-            continue;
-        }
-        if c.start != 0 {
+        let pfor = c.operation == "vp4_encode"
+            && matches!(c.transform, vp4::Transform::Delta | vp4::Transform::Zigzag)
+            && (c.layout == Layout::Vertical128) == matches!(c.bits, 16 | 32);
+        if !(fp || pfor) || c.start != 0 {
             continue;
         }
         let width = u32::from(c.bits);
