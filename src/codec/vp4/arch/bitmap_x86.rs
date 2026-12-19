@@ -275,34 +275,36 @@ impl crate::codec::backend::Avx512Vbmi2 {
         high: &mut [T; 128],
         bitmap: &mut [u8; 16],
     ) -> usize {
+        #[target_feature(enable = "avx512vbmi2,avx512vl,avx512bw,popcnt")]
+        fn kernel<T: Word>(
+            values: &[T; 128],
+            b: u8,
+            low: &mut [T; 128],
+            high: &mut [T; 128],
+            bitmap: &mut [u8; 16],
+        ) -> usize {
+            let mask = _mm256_set1_epi16(((1u32 << b) - 1) as i16);
+            let shift = _mm_cvtsi32_si128(i32::from(b));
+            let mut k = 0;
+            for i in 0..8 {
+                let row = crate::codec::x86::load256(&values[i * 16..]);
+                let upper = _mm256_srl_epi16(row, shift);
+                let marked = _mm256_cmpneq_epi16_mask(upper, _mm256_setzero_si256());
+                bitmap[2 * i..2 * i + 2].copy_from_slice(&marked.to_le_bytes());
+                store256(&mut low[16 * i..], _mm256_and_si256(row, mask));
+                // SAFETY: T is a 16-bit word. k <= 16*i leaves room for every
+                // marked lane. Only the compact prefix is written, unaligned.
+                unsafe {
+                    _mm256_mask_compressstoreu_epi16(high[k..].as_mut_ptr().cast(), marked, upper)
+                };
+                k += marked.count_ones() as usize;
+            }
+            k
+        }
+
         assert_eq!(T::BITS, 16);
         // SAFETY: the receiver proves VBMI2 and its required features.
         // All three word arrays hold exactly 128 16-bit lanes.
-        unsafe { split_full(values, b, low, high, bitmap) }
+        unsafe { kernel(values, b, low, high, bitmap) }
     }
-}
-
-#[target_feature(enable = "avx512vbmi2,avx512vl,avx512bw,popcnt")]
-fn split_full<T: Word>(
-    values: &[T; 128],
-    b: u8,
-    low: &mut [T; 128],
-    high: &mut [T; 128],
-    bitmap: &mut [u8; 16],
-) -> usize {
-    let mask = _mm256_set1_epi16(((1u32 << b) - 1) as i16);
-    let shift = _mm_cvtsi32_si128(i32::from(b));
-    let mut k = 0;
-    for i in 0..8 {
-        let row = crate::codec::x86::load256(&values[i * 16..]);
-        let upper = _mm256_srl_epi16(row, shift);
-        let marked = _mm256_cmpneq_epi16_mask(upper, _mm256_setzero_si256());
-        bitmap[2 * i..2 * i + 2].copy_from_slice(&marked.to_le_bytes());
-        store256(&mut low[16 * i..], _mm256_and_si256(row, mask));
-        // SAFETY: T is a 16-bit word. k <= 16*i leaves room for every
-        // marked lane. Only the compact prefix is written, unaligned.
-        unsafe { _mm256_mask_compressstoreu_epi16(high[k..].as_mut_ptr().cast(), marked, upper) };
-        k += marked.count_ones() as usize;
-    }
-    k
 }
