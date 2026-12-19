@@ -39,22 +39,18 @@ fn optional_isa_rows_match_portable() {
             .collect();
         let mut expected = input.clone();
         encode_rows(&mut expected, width, i16::wrapping_sub);
-        if is_x86_feature_detected!("avx2") {
+        if let Some(cpu) = crate::codec::backend::Avx2::detect() {
             let mut data = input.clone();
-            unsafe {
-                rows_avx2::<_, false>(&mut data, width, i16::wrapping_sub);
-                assert_eq!(data, expected);
-                rows_avx2::<_, true>(&mut data, width, i16::wrapping_add);
-            }
+            cpu.delta_rows::<_, false>(&mut data, width, i16::wrapping_sub);
+            assert_eq!(data, expected);
+            cpu.delta_rows::<_, true>(&mut data, width, i16::wrapping_add);
             assert_eq!(data, input);
         }
-        if is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512bw") {
+        if let Some(cpu) = crate::codec::backend::Avx512Bw::detect() {
             let mut data = input.clone();
-            unsafe {
-                rows_avx512::<_, false>(&mut data, width, i16::wrapping_sub);
-                assert_eq!(data, expected);
-                rows_avx512::<_, true>(&mut data, width, i16::wrapping_add);
-            }
+            cpu.delta_rows::<_, false>(&mut data, width, i16::wrapping_sub);
+            assert_eq!(data, expected);
+            cpu.delta_rows::<_, true>(&mut data, width, i16::wrapping_add);
             assert_eq!(data, input);
         }
     }

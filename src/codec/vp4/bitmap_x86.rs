@@ -142,15 +142,21 @@ fn expand<T: Word>(bitmap: &[u8; 16], upper: &[u8], e: u8, output: &mut [T; 128]
 // and preserves partial output through the first bad exception.
 pub(super) fn select_zigzag<T: Word>() -> Option<impl Fn(&[u8], &mut [T], u64) -> super::FusedResult>
 {
-    if T::BITS != 16
-        || !is_x86_feature_detected!("avx512vbmi2")
-        || !is_x86_feature_detected!("avx512vl")
-        || !is_x86_feature_detected!("avx512bw")
-        || !is_x86_feature_detected!("popcnt")
-    {
+    if T::BITS != 16 {
         return None;
     }
-    Some(|input: &[u8], output: &mut [T], previous| {
+    let cpu = crate::codec::backend::Avx512Vbmi2::detect()?;
+    Some(move |input: &[u8], output: &mut [T], previous| cpu.decode_bitmap(input, output, previous))
+}
+
+impl crate::codec::backend::Avx512Vbmi2 {
+    #[inline]
+    fn decode_bitmap<T: Word>(
+        self,
+        input: &[u8],
+        output: &mut [T],
+        previous: u64,
+    ) -> super::FusedResult {
         if output.len() != 128 || !matches!(input, [0x80 | 0x81, 2..=4, ..]) {
             return None;
         }
@@ -160,10 +166,10 @@ pub(super) fn select_zigzag<T: Word>() -> Option<impl Fn(&[u8], &mut [T], u64) -
         } else {
             expand_zigzag::<T, true>
         };
-        // SAFETY: the selector checked all required features.
+        // SAFETY: Avx512Vbmi2 proves the expansion kernel's target features.
         let carry = unsafe { expand(&block, output.try_into().unwrap(), previous) }?;
         Some(Ok((block.consumed, carry)))
-    })
+    }
 }
 
 #[target_feature(enable = "avx512vbmi2,avx512vl,avx512bw,popcnt")]

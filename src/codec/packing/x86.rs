@@ -441,16 +441,16 @@ impl Avx2 {
 }
 
 #[inline]
-pub(super) fn select_unpacker<T: Word>() -> (super::Unpacker<T>, bool) {
-    let avx2 = Avx2::detect().is_some();
+pub(super) fn select_unpacker<T: Word>() -> (super::Unpacker<T>, Option<Avx2>) {
+    let avx2 = Avx2::detect();
     // u16 uses SSE2 unpacking even when AVX2 handles its exceptions.
     // u64 uses AVX2 unpacking but has no AVX2 exception merger.
-    let unpack: super::Unpacker<T> = if avx2 && matches!(T::BITS, 32 | 64) {
+    let unpack: super::Unpacker<T> = if avx2.is_some() && matches!(T::BITS, 32 | 64) {
         unpack_selected::<T>
     } else {
         unpack_sse2::<T>
     };
-    (unpack, avx2 && matches!(T::BITS, 16 | 32))
+    (unpack, avx2.filter(|_| matches!(T::BITS, 16 | 32)))
 }
 
 // This private function is reachable through the checked selector or an Avx2

@@ -197,7 +197,6 @@ fn zigzag_encoders_match_at_every_tail_and_short_capacity() {
     check_zigzag_encoders::<u32>();
 }
 
-#[allow(unsafe_code)]
 fn check_zigzag_encoders<T: Word>() {
     for layout in [Layout::Horizontal, Layout::Vertical128] {
         for tail in 0..128 {
@@ -218,21 +217,17 @@ fn check_zigzag_encoders<T: Word>() {
                 let result =
                     encode_stream(&input, layout, Transform::Zigzag, &mut reference[..cap]);
                 let mut actual = vec![0xa5; len + 1];
-                if crate::codec::backend::Avx2::detect().is_some() {
-                    // SAFETY: the AVX2 feature is present.
+                if let Some(cpu) = crate::codec::backend::Avx2::detect() {
                     assert_eq!(
-                        unsafe { encode_zigzag256(&input, layout, &mut actual[..cap]) },
+                        cpu.encode_zigzag(&input, layout, &mut actual[..cap]),
                         result
                     );
                     assert_eq!(actual, reference);
                     actual.fill(0xa5);
                 }
-                if std::is_x86_feature_detected!("avx512f")
-                    && std::is_x86_feature_detected!("avx512bw")
-                {
-                    // SAFETY: both required AVX-512 features are present.
+                if let Some(cpu) = crate::codec::backend::Avx512Bw::detect() {
                     assert_eq!(
-                        unsafe { encode_zigzag512(&input, layout, &mut actual[..cap]) },
+                        cpu.encode_zigzag(&input, layout, &mut actual[..cap]),
                         result
                     );
                     assert_eq!(actual, reference);
