@@ -1,5 +1,5 @@
 //! Integer block decoding, optionally fusing unpacking, exception application
-//! and reconstruction. Stream traversal and ISA selection live in the parent.
+//! and reconstruction. The arch module selects target kernels.
 //!
 //! Specializations depend on wire shape, type and transform. Other blocks
 //! use the shared bounded parser and selected reconstruction kernel.
@@ -48,15 +48,7 @@ pub(in crate::codec) fn decode_block_using<T: Word, const AVX2: bool>(
         }
         2 => {
             let block = parse_bitmap::<T>(input, b, output.len())?;
-            #[cfg(all(
-                target_arch = "wasm32",
-                target_feature = "simd128",
-                not(feature = "force-scalar")
-            ))]
-            if T::BITS == 16
-                && output.len() == 128
-                && wasm::bitmap::<T, false>(&block, b, layout, output, 0)?.is_some()
-            {
+            if arch::try_bitmap(&block, b, layout, output)? {
                 return Ok(block.consumed);
             }
             block.decode::<T, AVX2>(b, layout, output, unpack)
@@ -96,44 +88,12 @@ impl BitmapBlock<'_> {
             consumed: len,
         } = self;
         if e <= 8 {
-            #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-            if AVX2
-                && T::BITS == 16
-                && b == 0
-                && output.len() == 128
-                && (2..=4).contains(&e)
-                && bitmap_x86::expand_u16(bitmap, upper, e, output)
-            {
+            if arch::try_expand::<T, AVX2>(&self, b, output) {
                 return Ok(len);
             }
             unpack(low, b, layout, output)?;
-            #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-            if AVX2 && T::BITS == 32 && output.len() == 128 && k >= 32 {
-                match e {
-                    2 => {
-                        bitmap_x86::merge_u32::<T, 2>(bitmap, upper, b, output)?;
-                        return Ok(len);
-                    }
-                    3 => {
-                        bitmap_x86::merge_u32::<T, 3>(bitmap, upper, b, output)?;
-                        return Ok(len);
-                    }
-                    _ => {}
-                }
-            }
-            #[cfg(all(
-                target_arch = "aarch64",
-                target_feature = "neon",
-                not(feature = "force-scalar")
-            ))]
-            if T::BITS == 16 && output.len() == 128 && (2..=4).contains(&e) && upper.len() >= 8 {
-                // SAFETY: this build requires NEON.
-                #[allow(unsafe_code)]
-                if unsafe { neon::expand(bitmap, upper, e, b, output) } {
-                    return Ok(len);
-                }
-                // Replay a zero upper through the scalar merger for exact partial output.
-                unpack(low, b, layout, output)?;
+            if arch::try_merge::<T, AVX2>(&self, b, output, layout, &unpack)? {
+                return Ok(len);
             }
             self.merge(b, output)?;
             return Ok(len);
@@ -156,17 +116,7 @@ impl BitmapBlock<'_> {
         if invalid {
             return Err(Error::InvalidEncoding);
         }
-        #[cfg(all(
-            target_arch = "aarch64",
-            target_feature = "neon",
-            not(feature = "force-scalar")
-        ))]
-        if T::BITS == 32 && b == 0 && output.len() == 128 {
-            // SAFETY: this build requires NEON.
-            #[allow(unsafe_code)]
-            unsafe {
-                neon::expand_u32(bitmap, &high, output)
-            };
+        if arch::try_expand_wide(bitmap, &high, b, output) {
             return Ok(len);
         }
         unpack(low, b, layout, output)?;
@@ -212,46 +162,6 @@ impl<U, R, F> Kernels<U, R, F> {
         R: Fn(&mut [T], u64) -> u64,
         F: Fn(&[u8], &mut [T], u64) -> FusedResult,
     {
-        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        let fused = TRANSFORM == ZIGZAG && T::BITS == 16 && layout == Layout::Vertical128;
-        #[cfg(all(
-            target_arch = "wasm32",
-            target_feature = "simd128",
-            not(feature = "force-scalar")
-        ))]
-        if T::BITS == 32
-            && TRANSFORM == DELTA
-            && output.len() == 128
-            && input.starts_with(&[0x80, 32])
-        {
-            let (used, carry) = bitmap_runs(
-                input,
-                output,
-                previous as u32,
-                u32::wrapping_add,
-                |block, output| {
-                    block.decode::<T, AVX2>(0, layout, output, &self.unpack)?;
-                    Ok((self.reconstruct)(output, previous) as u32)
-                },
-            )?;
-            return Ok((used, carry.into()));
-        }
-        #[cfg(all(
-            target_arch = "wasm32",
-            target_feature = "simd128",
-            not(feature = "force-scalar")
-        ))]
-        if T::BITS == 16 && TRANSFORM == ZIGZAG && output.len() == 128 {
-            if let Some(&header @ 0x80..=0x82) = input.first() {
-                let b = header & 63;
-                let block = parse_bitmap::<T>(input, b, 128)?;
-                if let Some(carry) = wasm::bitmap::<T, true>(&block, b, layout, output, previous)? {
-                    return Ok((block.consumed, carry));
-                }
-                let used = block.decode::<T, AVX2>(b, layout, output, &self.unpack)?;
-                return Ok((used, (self.reconstruct)(output, previous)));
-            }
-        }
         if T::BITS == 16 && TRANSFORM != PLAIN && input.first() == Some(&0x40) {
             let high = sparse_high.get_or_insert_with(|| [T::default(); 128]);
             let block = parse_vbyte(input, 0, output.len(), high)?;
@@ -276,36 +186,10 @@ impl<U, R, F> Kernels<U, R, F> {
             }
             return Ok((1, previous));
         }
-        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        if fused && output.len() == 128 && input.first() == Some(&2) {
-            let wire = input.get(1..33).ok_or(Error::Truncated)?;
-            previous = reconstruction_x86::plain2(wire, output, previous);
-            return Ok((33, previous));
-        }
-        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        if TRANSFORM == ZIGZAG
-            && T::BITS == 32
-            && layout == Layout::Vertical128
-            && output.len() == 128
+        if let Some(result) =
+            self.try_fused::<T, TRANSFORM, AVX2>(input, layout, output, previous, sparse_high)?
         {
-            if input.first() == Some(&0x42) {
-                let high = sparse_high.get_or_insert_with(|| [T::default(); 128]);
-                let block = parse_vbyte(input, 2, output.len(), high)?;
-                previous = reconstruction_x86::sparse_u32::<T, AVX2>(&block, output, previous);
-                return Ok((block.consumed, previous));
-            }
-            // Check the full wire span before the fused kernel can modify output.
-            if let Some(&width @ (2 | 5 | 32)) = input.first() {
-                let end = 1 + usize::from(width) * 16;
-                let wire = input.get(1..end).ok_or(Error::Truncated)?;
-                previous = match width {
-                    2 => reconstruction_x86::plain_u32::<T, 2, AVX2>(wire, output, previous),
-                    5 => reconstruction_x86::plain_u32::<T, 5, AVX2>(wire, output, previous),
-                    32 => reconstruction_x86::plain_u32::<T, 32, AVX2>(wire, output, previous),
-                    _ => unreachable!(),
-                };
-                return Ok((end, previous));
-            }
+            return Ok(result);
         }
         let consumed = decode_block_using::<T, AVX2>(input, layout, output, &self.unpack)?;
         if TRANSFORM != PLAIN {
@@ -389,14 +273,7 @@ pub(super) fn fill_short_run<T: Word>(run: &mut [T], value: T) {
 // the caller sees the block. Never store beyond the exact output slice.
 #[inline(always)]
 fn fill_run<T: Word>(output: &mut [T], start: usize, end: usize, value: T) {
-    if cfg!(all(
-        any(
-            target_arch = "aarch64",
-            all(target_arch = "wasm32", target_feature = "simd128")
-        ),
-        not(feature = "force-scalar")
-    )) && start + 16 <= output.len()
-    {
+    if arch::FILL_RUN_16 && start + 16 <= output.len() {
         output[start..start + 16].copy_from_slice(&[value; 16]);
         if start + 16 < end {
             output[start + 16..end].fill(value);

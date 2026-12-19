@@ -123,14 +123,7 @@ pub(super) fn split<T: Word>(
     let low_mask = if b == 0 { 0 } else { mask(b) };
     // Form complete map bytes independently so building the lows has no
     // data-dependent stores. Compact the marked words in wire order.
-    let full = values.len() == 128;
-    let grouped = match T::BITS {
-        16 => full,
-        32 => cfg!(target_arch = "x86_64") || (cfg!(target_arch = "aarch64") && full),
-        64 => cfg!(target_arch = "aarch64") && full,
-        _ => false,
-    };
-    if grouped {
+    if super::arch::grouped_bitmap::<T>(values.len() == 128) {
         for ((group, dest), byte) in values
             .as_chunks::<8>()
             .0
@@ -151,17 +144,7 @@ pub(super) fn split<T: Word>(
             low[i] = T::from_u64(values[i].to_u64() & low_mask);
             bitmap[i / 8] |= u8::from(values[i] != low[i]) << (i % 8);
         }
-        #[cfg(all(
-            target_arch = "aarch64",
-            target_feature = "neon",
-            not(feature = "force-scalar")
-        ))]
-        if T::BITS == 16 {
-            // SAFETY: this build requires NEON.
-            #[allow(unsafe_code)]
-            return unsafe { super::neon::compact(values, b, high, bitmap) };
-        }
-        return gather_highs(values, b, high, bitmap);
+        return super::arch::compact(values, b, high, bitmap);
     }
     let mut k = 0;
     for (i, &value) in values.iter().enumerate() {
@@ -191,7 +174,12 @@ fn for_each_mark(bitmap: &[u8; 16], mut visit: impl FnMut(usize)) {
 }
 
 #[inline]
-fn gather_highs<T: Word>(values: &[T], b: u8, high: &mut [T; 128], bitmap: &[u8; 16]) -> usize {
+pub(super) fn gather_highs<T: Word>(
+    values: &[T],
+    b: u8,
+    high: &mut [T; 128],
+    bitmap: &[u8; 16],
+) -> usize {
     let mut k = 0;
     for_each_mark(bitmap, |i| {
         high[k] = T::from_u64(values[i].to_u64() >> b);

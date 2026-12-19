@@ -26,7 +26,7 @@ fn selected_scan_matches_scalar_at_every_tail_and_wrapping_boundary() {
                 *value = previous;
             }
             assert_eq!(
-                super::select_zigzag::<u16>()(&mut actual[1..len + 1], u64::from(initial)),
+                super::arch::select_zigzag::<u16>()(&mut actual[1..len + 1], u64::from(initial)),
                 u64::from(previous)
             );
             assert_eq!(actual, expected);
@@ -44,7 +44,7 @@ fn wrapping_scan_matches_scalar_at_every_length() {
         let previous = 65534;
         let carry = super::zigzag_scalar(&mut expected[1..1 + n], previous);
         assert_eq!(
-            super::select_zigzag::<u16>()(&mut actual[1..1 + n], previous),
+            super::arch::select_zigzag::<u16>()(&mut actual[1..1 + n], previous),
             carry
         );
         assert_eq!(actual, expected);
