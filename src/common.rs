@@ -268,14 +268,6 @@ mod conversion_x86 {
         // BW and VL let LLVM narrow to i16 and select NaN sentinels
         // directly with masked 256-bit instructions.
         conversions!(kernel, "avx512f,avx512dq,avx512bw,avx512vl");
-
-        #[inline]
-        pub(in crate::common) fn available() -> bool {
-            std::arch::is_x86_feature_detected!("avx512f")
-                && std::arch::is_x86_feature_detected!("avx512dq")
-                && std::arch::is_x86_feature_detected!("avx512bw")
-                && std::arch::is_x86_feature_detected!("avx512vl")
-        }
     }
 }
 
@@ -284,9 +276,9 @@ macro_rules! dispatch_conversion {
         #[inline]
         pub fn $name<D: Store<$dst>>(scale: f32, offset: f32) -> impl Fn(&[$src], &mut [D]) {
             #[cfg(target_arch = "x86_64")]
-            let avx512 = conversion_x86::avx512::available();
+            let avx512 = crate::codec::backend::Avx512Conversions::detect().is_some();
             #[cfg(target_arch = "x86_64")]
-            let avx2 = std::arch::is_x86_feature_detected!("avx2");
+            let avx2 = crate::codec::backend::Avx2::detect().is_some();
             move |src, dst| {
                 #[cfg(target_arch = "x86_64")]
                 if avx512 {

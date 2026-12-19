@@ -137,15 +137,15 @@ pub fn encode<T: Word>(
     // target-feature context.
     #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
     if matches!(T::BITS, 16 | 32) && transform == Transform::Zigzag && values.len() > 128 {
-        if std::is_x86_feature_detected!("avx512bw") && std::is_x86_feature_detected!("avx512f") {
+        if let Some(cpu) = crate::codec::backend::Avx512Bw::detect() {
             // SAFETY: both required features were detected above.
             #[allow(unsafe_code)]
-            return unsafe { encode_zigzag512(values, layout, out) };
+            return unsafe { encode_zigzag512(cpu, values, layout, out) };
         }
-        if crate::codec::backend::Avx2::detect().is_some() {
+        if let Some(cpu) = crate::codec::backend::Avx2::detect() {
             // SAFETY: AVX2 was detected above.
             #[allow(unsafe_code)]
-            return unsafe { encode_zigzag256(values, layout, out) };
+            return unsafe { encode_zigzag256(cpu, values, layout, out) };
         }
     }
     // A constant transform lets LLVM vectorize adjacent differences and
@@ -159,13 +159,23 @@ pub fn encode<T: Word>(
 
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
 #[target_feature(enable = "avx512f,avx512bw")]
-fn encode_zigzag512<T: Word>(values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
+fn encode_zigzag512<T: Word>(
+    _cpu: crate::codec::backend::Avx512Bw,
+    values: &[T],
+    layout: Layout,
+    out: &mut [u8],
+) -> Result<usize> {
     encode_stream(values, layout, Transform::Zigzag, out)
 }
 
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
 #[target_feature(enable = "avx2")]
-fn encode_zigzag256<T: Word>(values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
+fn encode_zigzag256<T: Word>(
+    _cpu: crate::codec::backend::Avx2,
+    values: &[T],
+    layout: Layout,
+    out: &mut [u8],
+) -> Result<usize> {
     encode_stream(values, layout, Transform::Zigzag, out)
 }
 
@@ -275,7 +285,7 @@ fn decode_stream<T: Word, const TRANSFORM: u8>(
         if TRANSFORM == ZIGZAG
             && T::BITS == 16
             && layout == Layout::Vertical128
-            && std::is_x86_feature_detected!("popcnt")
+            && crate::codec::backend::Popcnt::detect().is_some()
         {
             // SAFETY: the unpacker selector checked AVX2 and POPCNT was
             // detected above. Optional bitmap fusion checks its own features.

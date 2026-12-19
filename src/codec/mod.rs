@@ -62,8 +62,10 @@
 #![deny(unsafe_code)]
 #![cfg_attr(feature = "force-scalar", forbid(unsafe_code))]
 
-#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-mod backend;
+// Delta filters and conversions also select auto-vectorized loops when
+// handwritten codec SIMD is disabled.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+pub(crate) mod backend;
 // Expand rows at compile time to expose constant wire offsets and shifts.
 macro_rules! rows {
     ($limit:expr, |$row:ident| $body:block; $($index:literal),*) => {

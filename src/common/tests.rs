@@ -115,14 +115,14 @@ mod x86 {
                                 );
                             }
                         };
-                        if std::arch::is_x86_feature_detected!("avx2") {
+                        if crate::codec::backend::Avx2::detect().is_some() {
                             // SAFETY: feature detected; both buffers have length elements.
                             unsafe {
                                 conversion_x86::avx2::$name(&input, &mut actual, scale, offset);
                             }
                             check(&actual);
                         }
-                        if conversion_x86::avx512::available() {
+                        if crate::codec::backend::Avx512Conversions::detect().is_some() {
                             // SAFETY: all kernel features detected, with exact buffers.
                             unsafe {
                                 conversion_x86::avx512::$name(&input, &mut actual, scale, offset);
