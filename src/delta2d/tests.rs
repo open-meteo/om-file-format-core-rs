@@ -62,6 +62,13 @@ fn optional_isa_rows_match_portable() {
 }
 
 #[test]
+fn empty_columns_skip_encoding() {
+    let mut data = [1i16; 64];
+    transform::<_, false>(&mut data, 32, 4..4, i16::wrapping_sub);
+    assert_eq!(data, [1; 64]);
+}
+
+#[test]
 fn selected_columns_match_row_major_across_band_boundaries() {
     fn check<T: Copy + Eq + core::fmt::Debug>(
         value: impl Fn(usize) -> T,
@@ -84,9 +91,14 @@ fn selected_columns_match_row_major_across_band_boundaries() {
             for i in width..reference.len() {
                 reference[i] = combine(input[i], reference[i - width]);
             }
-            for columns in [0..width, 1..width, 3..4, 5..29, width / 4..width * 3 / 4] {
-                let mut actual = input.clone();
-                rows::<_, true>(&mut actual, width, columns.clone(), combine);
+            for columns in [
+                0..0,
+                0..width,
+                1..width,
+                3..4,
+                5..29,
+                width / 4..width * 3 / 4,
+            ] {
                 let mut expected = input.clone();
                 for (dst, src) in expected
                     .chunks_exact_mut(width)
@@ -94,7 +106,21 @@ fn selected_columns_match_row_major_across_band_boundaries() {
                 {
                     dst[columns.clone()].copy_from_slice(&src[columns.clone()]);
                 }
+                let mut actual = input.clone();
+                rows::<_, true>(&mut actual, width, columns.clone(), combine);
                 assert_eq!(actual, expected);
+
+                actual.copy_from_slice(&input);
+                transform::<_, true>(&mut actual, width, columns.clone(), combine);
+                assert_eq!(actual, expected);
+
+                // Runtime dispatch prefers AVX-512BW when both are available.
+                #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+                if let Some(cpu) = crate::codec::backend::Avx2::detect() {
+                    actual.copy_from_slice(&input);
+                    cpu.delta_rows::<_, true>(&mut actual, width, columns, combine);
+                    assert_eq!(actual, expected);
+                }
             }
         }
     }

@@ -120,7 +120,7 @@ pub(crate) fn transform<T: Copy, const DECODE: bool>(
     columns: Range<usize>,
     combine: impl Fn(T, T) -> T,
 ) {
-    if data.len() <= width || width == 0 {
+    if data.len() <= width || width == 0 || columns.is_empty() {
         return;
     }
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
