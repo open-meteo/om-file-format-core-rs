@@ -394,6 +394,10 @@ fn vertical_bitmap_zigzag_planes_match_scalar() {
                         assert_eq!(actual, expected);
                     }
                 };
+                if width == 0 {
+                    check(&wire, 128);
+                    check(&wire[..wire.len() - 1], 128);
+                }
                 let block_end = wire.len();
                 check(&wire, 129);
                 check(&wire[..block_end - 1], 129);
@@ -413,6 +417,9 @@ fn vertical_bitmap_zigzag_planes_match_scalar() {
                 let bad = usize::from(seed) * 41 % count;
                 for j in bad * e..(bad + 1) * e {
                     wire[19 + j / 8] &= !(1 << (j % 8));
+                }
+                if width == 0 {
+                    check(&wire[..block_end], 128);
                 }
                 check(&wire[..block_end], 129);
                 check(&wire, 130);

@@ -241,6 +241,13 @@ fn decode_stream_using<T: Word, const TRANSFORM: u8, const AVX2: bool>(
         previous = carry;
     }
     let tail = chunks.into_remainder();
+    if TRANSFORM == ZIGZAG && tail.len() == 127 && matches!(&input[offset..], [0x80, 2..=8, ..]) {
+        if let Some(used) =
+            kernels.decode_tail_127::<T, AVX2>(&input[offset..], layout, tail, previous)
+        {
+            return Ok(offset + used);
+        }
+    }
     if !tail.is_empty() {
         let (consumed, _) = kernels.decode::<T, TRANSFORM, AVX2>(
             &input[offset..],

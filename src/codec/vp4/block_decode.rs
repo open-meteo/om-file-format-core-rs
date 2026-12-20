@@ -144,6 +144,38 @@ pub(super) struct Kernels<U, R, F> {
 }
 
 impl<U, R, F> Kernels<U, R, F> {
+    // Keep the padded block and its full decoder out of the stream loop.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn decode_tail_127<T: Word, const AVX2: bool>(
+        &self,
+        wire: &[u8],
+        layout: Layout,
+        tail: &mut [T],
+        previous: u64,
+    ) -> Option<usize>
+    where
+        U: Fn(&[u8], u8, Layout, &mut [T]) -> Result<usize>,
+        R: Fn(&mut [T], u64) -> u64,
+        F: Fn(&[u8], &mut [T], u64) -> FusedResult,
+    {
+        // With no low plane and a clear padding bit, the wire spans for
+        // 127 and 128 residuals are identical. Replay failures on the
+        // original tail to preserve partial writes and error priority.
+        if wire.get(17)? & 0x80 != 0 {
+            return None;
+        }
+        let mut padded = [T::default(); 128];
+        let (used, _) = if let Some(decode) = &self.fused {
+            decode(wire, &mut padded, previous)?.ok()?
+        } else {
+            self.try_fused::<T, ZIGZAG, AVX2>(wire, layout, &mut padded, previous, &mut None)
+                .ok()??
+        };
+        tail.copy_from_slice(&padded[..127]);
+        Some(used)
+    }
+
     /// Decode one nonempty block (at most 128 values), returning bytes and carry.
     /// Scratch is initialized lazily and reused by the stream. Output may be
     /// partially modified on error, like the public `decode` operation.

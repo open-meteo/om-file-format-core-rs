@@ -63,3 +63,46 @@ fn short_fill_exact_ranges_and_nonuniform_bytes() {
         }
     }
 }
+
+#[test]
+fn bitmap_tail_matches_unpadded_block_with_carry() {
+    use super::*;
+    for e in 2..=8 {
+        let mut wire = vec![37, 0x80, e];
+        wire.extend([0xff; 15]);
+        wire.push(0x7f);
+        wire.resize(19 + (127 * usize::from(e)).div_ceil(8), 0xff);
+        for invalid in 0..4 {
+            let mut input = wire.clone();
+            match invalid {
+                1 => input[18] |= 0x80,
+                2 => input[19] = 0,
+                3 => {
+                    input.pop();
+                }
+                _ => {}
+            }
+            let mut expected = [0xcafeu16; 129];
+            expected[0] = 37;
+            let reference = decode_block_using::<u16, false>(
+                &input[1..],
+                Layout::Horizontal,
+                &mut expected[1..128],
+                packing::unpack_portable,
+            )
+            .map(|n| {
+                reconstruct_scalar::<u16, ZIGZAG>(&mut expected[1..128], 37);
+                1 + n
+            });
+            let mut out = [0xcafeu16; 129];
+            let result = decode(
+                &input,
+                Layout::Vertical128,
+                Transform::Zigzag,
+                &mut out[..128],
+            );
+            assert_eq!(result, reference);
+            assert_eq!(out, expected);
+        }
+    }
+}
