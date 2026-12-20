@@ -1,7 +1,7 @@
 use super::*;
 use crate::codec::backend::{Avx2, Ssse3};
 use crate::codec::x86::{load128, load256, store128, store256, vertical_row32};
-use std::arch::x86_64::*;
+use core::arch::x86_64::*;
 
 const NIBBLES: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
 
@@ -14,28 +14,30 @@ fn order<T: Word>() -> __m128i {
     }
 }
 
-pub(super) fn reconstruct_avx2_checked<T: Word>(
-    avx2: Avx2,
-    words: &[T],
-    shift: u8,
-    start: T,
-    output: &mut [T],
-) -> Result<T> {
-    let (bytes, output) = reconstruction_spans(words, shift, output)?;
-    Ok(reconstruct_bytes(avx2, bytes, shift, start, output))
-}
+impl Avx2 {
+    pub(in crate::codec::fpx) fn reconstruct_fpx<T: Word>(
+        self,
+        words: &[T],
+        shift: u8,
+        start: T,
+        output: &mut [T],
+    ) -> Result<T> {
+        let (bytes, output) = reconstruction_spans(words, shift, output)?;
+        Ok(self.reconstruct_fpx_bytes(bytes, shift, start, output))
+    }
 
-pub(super) fn reconstruct_bytes<T: Word>(
-    _avx2: Avx2,
-    bytes: &[u8],
-    shift: u8,
-    start: T,
-    output: &mut [T],
-) -> T {
-    assert!(matches!(T::BITS, 32 | 64));
-    assert_eq!(bytes.len(), core::mem::size_of_val(output));
-    // SAFETY: the capability establishes AVX2.
-    unsafe { reconstruct_avx2(bytes, shift, start, output) }
+    pub(in crate::codec::fpx) fn reconstruct_fpx_bytes<T: Word>(
+        self,
+        bytes: &[u8],
+        shift: u8,
+        start: T,
+        output: &mut [T],
+    ) -> T {
+        assert!(matches!(T::BITS, 32 | 64));
+        assert_eq!(bytes.len(), core::mem::size_of_val(output));
+        // SAFETY: the capability establishes AVX2.
+        unsafe { reconstruct_avx2(bytes, shift, start, output) }
+    }
 }
 
 // Reverse each word by reversing its byte order and swapping reversed nibbles.
@@ -102,30 +104,32 @@ fn reconstruct_avx2<T: Word>(bytes: &[u8], shift: u8, start: T, output: &mut [T]
 
 // The capability establishes SSSE3 before entering this checked wrapper.
 // FPX callers instantiate only sealed u32/u64 words.
-pub(super) fn reconstruct<T: Word>(
-    ssse3: Ssse3,
-    words: &[T],
-    shift: u8,
-    start: T,
-    output: &mut [T],
-) -> Result<T> {
-    let (bytes, output) = reconstruction_spans(words, shift, output)?;
-    Ok(reconstruct_bytes_ssse3(ssse3, bytes, shift, start, output))
-}
+impl Ssse3 {
+    pub(in crate::codec::fpx) fn reconstruct_fpx<T: Word>(
+        self,
+        words: &[T],
+        shift: u8,
+        start: T,
+        output: &mut [T],
+    ) -> Result<T> {
+        let (bytes, output) = reconstruction_spans(words, shift, output)?;
+        Ok(self.reconstruct_fpx_bytes(bytes, shift, start, output))
+    }
 
-pub(super) fn reconstruct_bytes_ssse3<T: Word>(
-    _ssse3: Ssse3,
-    bytes: &[u8],
-    shift: u8,
-    start: T,
-    output: &mut [T],
-) -> T {
-    assert!(matches!(T::BITS, 32 | 64));
-    assert_eq!(bytes.len(), core::mem::size_of_val(output));
-    // SAFETY: the capability establishes SSSE3; checked callers
-    // provide <=128 sealed u32/u64 words, legal shifts and exact byte spans.
-    // Unaligned loads do not construct typed references into input bytes.
-    unsafe { reconstruct_ssse3(bytes, shift, start, output) }
+    pub(in crate::codec::fpx) fn reconstruct_fpx_bytes<T: Word>(
+        self,
+        bytes: &[u8],
+        shift: u8,
+        start: T,
+        output: &mut [T],
+    ) -> T {
+        assert!(matches!(T::BITS, 32 | 64));
+        assert_eq!(bytes.len(), core::mem::size_of_val(output));
+        // SAFETY: the capability establishes SSSE3; checked callers
+        // provide <=128 sealed u32/u64 words, legal shifts and exact byte spans.
+        // Unaligned loads do not construct typed references into input bytes.
+        unsafe { reconstruct_ssse3(bytes, shift, start, output) }
+    }
 }
 
 #[target_feature(enable = "ssse3")]
@@ -177,12 +181,19 @@ fn reconstruct_ssse3<T: Word>(bytes: &[u8], shift: u8, start: T, output: &mut [T
 }
 
 // Selected once per stream, only for sealed u32/u64 words on AVX2 machines.
-pub(super) fn transform<T: Word>(_avx2: Avx2, block: &[T], start: T, words: &mut [T]) -> u8 {
-    assert!(T::BITS == 32 || T::BITS == 64);
-    assert_eq!(block.len(), words.len());
-    // SAFETY: the capability establishes AVX2. Sealed Word restricts
-    // elements to initialized u32/u64 values with their original alignment.
-    unsafe { transform_avx2(block, start, words) }
+impl Avx2 {
+    pub(in crate::codec::fpx) fn transform_fpx<T: Word>(
+        self,
+        block: &[T],
+        start: T,
+        words: &mut [T],
+    ) -> u8 {
+        assert!(T::BITS == 32 || T::BITS == 64);
+        assert_eq!(block.len(), words.len());
+        // SAFETY: the capability establishes AVX2. Sealed Word restricts
+        // elements to initialized u32/u64 values with their original alignment.
+        unsafe { transform_avx2(block, start, words) }
+    }
 }
 
 #[target_feature(enable = "avx2")]
@@ -247,36 +258,38 @@ fn transform_avx2<T: Word>(block: &[T], start: T, words: &mut [T]) -> u8 {
 }
 
 // Return None for blocks that need the shared VP4 decoder.
-pub(super) fn reconstruct_plain<T: Word>(
-    _avx2: Avx2,
-    input: &[u8],
-    shift: u8,
-    start: T,
-    output: &mut [T],
-) -> Option<Result<(usize, T)>> {
-    if T::BITS != 32 || output.len() != 128 {
-        return None;
-    }
-    let width = *input.first()?;
-    if !matches!(width, 26 | 31) {
-        return None;
-    }
-    let consumed = 1 + usize::from(width) * 16;
-    let Some(bytes) = input.get(1..consumed) else {
-        return Some(Err(Error::Truncated));
-    };
-    assert!(shift <= 32);
-    let rows = bytes.as_chunks::<16>().0;
-    let output = output.as_chunks_mut::<8>().0.try_into().unwrap();
-    // SAFETY: the capability proves AVX2.
-    let last = unsafe {
-        match width {
-            26 => reconstruct_plain32::<T, 26>(rows.try_into().unwrap(), shift, start, output),
-            31 => reconstruct_plain32::<T, 31>(rows.try_into().unwrap(), shift, start, output),
-            _ => unreachable!(),
+impl Avx2 {
+    fn reconstruct_fpx_plain<T: Word>(
+        self,
+        input: &[u8],
+        shift: u8,
+        start: T,
+        output: &mut [T],
+    ) -> Option<Result<(usize, T)>> {
+        if T::BITS != 32 || output.len() != 128 {
+            return None;
         }
-    };
-    Some(Ok((consumed, last)))
+        let width = *input.first()?;
+        if !matches!(width, 26 | 31) {
+            return None;
+        }
+        let consumed = 1 + usize::from(width) * 16;
+        let Some(bytes) = input.get(1..consumed) else {
+            return Some(Err(Error::Truncated));
+        };
+        assert!(shift <= 32);
+        let rows = bytes.as_chunks::<16>().0;
+        let output = output.as_chunks_mut::<8>().0.try_into().unwrap();
+        // SAFETY: the capability proves AVX2.
+        let last = unsafe {
+            match width {
+                26 => reconstruct_plain32::<T, 26>(rows.try_into().unwrap(), shift, start, output),
+                31 => reconstruct_plain32::<T, 31>(rows.try_into().unwrap(), shift, start, output),
+                _ => unreachable!(),
+            }
+        };
+        Some(Ok((consumed, last)))
+    }
 }
 
 #[target_feature(enable = "avx2")]
@@ -298,4 +311,56 @@ fn reconstruct_plain32<T: Word, const B: usize>(
     }
     pairs!(0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30);
     T::from_u64(_mm_cvtsi128_si32(_mm256_castsi256_si128(predictor)) as u32 as u64)
+}
+
+impl Avx2 {
+    pub(in crate::codec::fpx) fn decode_fpx<T: Word>(
+        self,
+        input: &[u8],
+        start: T,
+        output: &mut [T],
+    ) -> Result<usize> {
+        // Keep the parser and reconstruction in the same feature context so LLVM
+        // can inline the vector scan and specialize the bitmap fallback.
+        #[target_feature(enable = "avx2")]
+        fn stream<T: Word>(avx2: Avx2, input: &[u8], start: T, output: &mut [T]) -> Result<usize> {
+            decode_using::<T, true>(
+                input,
+                start,
+                output,
+                move |input, width, layout, output| avx2.unpack(input, width, layout, output),
+                move |words, shift, start, output| {
+                    avx2.reconstruct_fpx(words, shift, start, output)
+                },
+                move |bytes, shift, start, output| {
+                    avx2.reconstruct_fpx_bytes(bytes, shift, start, output)
+                },
+                move |input, shift, start, output| {
+                    avx2.reconstruct_fpx_plain(input, shift, start, output)
+                },
+            )
+        }
+        // SAFETY: the capability establishes AVX2 for the whole stream.
+        unsafe { stream(self, input, start, output) }
+    }
+}
+impl Ssse3 {
+    pub(in crate::codec::fpx) fn decode_fpx<T: Word>(
+        self,
+        input: &[u8],
+        start: T,
+        output: &mut [T],
+    ) -> Result<usize> {
+        decode_using::<T, false>(
+            input,
+            start,
+            output,
+            packing::unpack_sse2::<T>,
+            move |words, shift, start, output| self.reconstruct_fpx(words, shift, start, output),
+            move |bytes, shift, start, output| {
+                self.reconstruct_fpx_bytes(bytes, shift, start, output)
+            },
+            |_, _, _, _| None,
+        )
+    }
 }

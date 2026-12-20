@@ -13,7 +13,7 @@ const REVERSED_NIBBLES: [u8; 16] = {
     table
 };
 
-pub(super) fn reconstruct<T: Word>(
+pub(in crate::codec::fpx) fn reconstruct<T: Word>(
     words: &[T],
     shift: u8,
     start: T,
@@ -28,7 +28,12 @@ pub(super) fn reconstruct<T: Word>(
 
 // Keep a single loop for packed words and full-width wire bytes.
 #[inline(never)]
-pub(super) fn reconstruct_bytes<T: Word>(input: &[u8], shift: u8, start: T, output: &mut [T]) -> T {
+pub(in crate::codec::fpx) fn reconstruct_bytes<T: Word>(
+    input: &[u8],
+    shift: u8,
+    start: T,
+    output: &mut [T],
+) -> T {
     if T::BITS < 32 {
         return super::reconstruct_bytes_scalar(input, shift, start, output);
     }
