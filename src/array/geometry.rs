@@ -334,7 +334,7 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
         data: &[u8],
         scratch: &mut [u8],
         boundary: Boundary,
-        copy: impl FnOnce(&Self, &[u8]),
+        copy: impl FnOnce(&Self, Option<&[u8]>),
     ) -> Result<usize, Error> {
         let word = usize::from(encoding.width());
         let scratch = scratch
@@ -343,9 +343,13 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
         if data.is_empty() {
             // Only the planner or the foreign zero-byte batch can select
             // this path. Skip both the decompressor and the row filter.
-            encoding.fill_nan(scratch)?;
+            // Preserve scratch alignment checks even for a missing chunk.
+            if !encoding.supports_nan() {
+                return Err(ERROR_DEFLATED_SIZE_MISMATCH);
+            }
+            encoding.chunk(scratch)?;
             if self.planes != 0 {
-                copy(self, scratch);
+                copy(self, None);
             }
             return Ok(0);
         }
@@ -358,7 +362,7 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
             let column = (self.columns == 1 && self.planes == 1)
                 .then(|| self.chunk_start + (self.rows - 1) * self.width);
             chunk.reconstruct(self.width, column);
-            copy(self, scratch);
+            copy(self, Some(scratch));
         }
         Ok(consumed)
     }

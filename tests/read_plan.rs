@@ -374,6 +374,7 @@ fn empty_v3_batches_restore_nan_for_every_floating_encoding() {
         )
         .unwrap();
         let mut scratch = Scratch::new(plan.buffer_size()).unwrap();
+        scratch.as_mut_slice().fill(0xa5);
         let lut = slots(&[3; 10]);
         let read = plan.index_reads().next().unwrap();
         let mut batches = read.batches(&lut).unwrap();
@@ -389,5 +390,6 @@ fn empty_v3_batches_restore_nan_for_every_floating_encoding() {
             batch.decode(&[], &mut out, &mut scratch).unwrap();
             assert!(out.into_iter().all(f64::is_nan));
         }
+        assert!(scratch.as_mut_slice().iter().all(|&x| x == 0xa5));
     }
 }

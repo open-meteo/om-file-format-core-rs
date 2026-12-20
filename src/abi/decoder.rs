@@ -518,6 +518,9 @@ pub unsafe extern "C" fn om_decoder_decode_chunks(
                 // SAFETY: the caller supplies the entire typed cube, possibly
                 // uninitialized, disjoint from the decoded scratch rectangle.
                 unsafe {
+                    let Some(src) = src else {
+                        return encoding.missing_runs(runs, into_ptr);
+                    };
                     encoding.decode_runs(
                         runs,
                         dec.scale_factor,
