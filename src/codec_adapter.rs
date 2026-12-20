@@ -1,13 +1,14 @@
 //! Bounded chunk and LUT codecs shared by OM readers and writers.
 //! Callers establish initialized scratch and exact input and output spans.
 
+#![forbid(unsafe_code)]
+
 use crate::codec;
 use crate::{OmCompression_t, OmDataType_t, OmError_t, LUT_CHUNK_COUNT};
 use codec::{vp4::Transform, Layout};
 use core::mem::size_of;
 
-mod encoding;
-pub(crate) use encoding::Encoding;
+pub(crate) use crate::array::Encoding;
 
 /// Validate raw tags separately from their combination. The decoder must
 /// check its buffers before rejecting a known but unsupported pair.

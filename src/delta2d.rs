@@ -115,6 +115,7 @@ fn rows<T: Copy, const DECODE: bool>(
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[allow(unsafe_code)]
 mod x86;
 
 #[inline]
