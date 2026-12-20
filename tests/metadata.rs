@@ -3,6 +3,41 @@ use om_file_format_core::{format::VariableView, OmDataType_t::*, *};
 use std::ptr::{null, null_mut};
 
 #[test]
+fn variable_writers_ignore_null_destinations() {
+    // SAFETY: null destinations are ignored. Both axes have one valid entry.
+    unsafe {
+        om_variable_write_scalar(
+            null_mut(),
+            0,
+            0,
+            null(),
+            null(),
+            null(),
+            DATA_TYPE_NONE,
+            null(),
+            0,
+        );
+        om_variable_write_numeric_array(
+            null_mut(),
+            0,
+            0,
+            null(),
+            null(),
+            null(),
+            DATA_TYPE_FLOAT_ARRAY,
+            OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16,
+            1.0,
+            0.0,
+            1,
+            &1,
+            &1,
+            0,
+            0,
+        );
+    }
+}
+
+#[test]
 fn unaligned_scalar_records_preserve_bytes_and_lengths() {
     let bytes = [0x55u8, 0x80, 0x7f, 0xc0, 0x7f, 0xff, 0xff, 0xf8, 0xff];
     for (kind, width) in [
@@ -451,6 +486,20 @@ fn full_chunk_index_matches_native_and_abi_at_slot_boundaries() {
                         n + 1
                     )
                 );
+                // Offset an aligned buffer by one byte while keeping the full span writable.
+                let mut guard = vec![u64::MAX; expected.len() + 1];
+                let misaligned = guard.as_mut_ptr().byte_add(1);
+                assert_eq!(
+                    om_variable_decode_chunk_index(
+                        var,
+                        input.as_ptr().cast(),
+                        size,
+                        misaligned,
+                        count
+                    ),
+                    ERROR_INVALID_PARAMETER
+                );
+                assert!(guard.iter().all(|&word| word == u64::MAX));
                 for (bytes, entries, status) in [
                     (size - 1, count, ERROR_OUT_OF_BOUND_READ),
                     (size, n, ERROR_OUT_OF_BOUND_READ),

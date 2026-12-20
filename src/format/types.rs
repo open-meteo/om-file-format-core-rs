@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 #[expect(non_camel_case_types, reason = "public variants match the C header")]
 #[repr(i32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

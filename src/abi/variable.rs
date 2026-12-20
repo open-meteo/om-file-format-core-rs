@@ -383,7 +383,8 @@ pub unsafe extern "C" fn om_variable_write_scalar_size(
 }
 
 /// # Safety
-/// Supply disjoint output sized by the matching nonzero size query. All nonempty inputs
+/// A null destination is ignored. Otherwise supply disjoint output sized by
+/// the matching nonzero size query. All nonempty inputs
 /// must be readable for their declared lengths, including both child arrays. The value
 /// must match the scalar type or contain string_size bytes for a string.
 #[cfg_attr(feature = "c-abi", no_mangle)]
@@ -398,6 +399,9 @@ pub unsafe extern "C" fn om_variable_write_scalar(
     value: *const c_void,
     string_size: usize,
 ) {
+    if dst.is_null() {
+        return;
+    }
     let Some(len) = record::scalar_size(name_size, children_count, data_type, string_size as u64)
     else {
         return;
@@ -432,7 +436,8 @@ pub unsafe extern "C" fn om_variable_write_numeric_array_size(
 }
 
 /// # Safety
-/// Supply disjoint output sized by the matching nonzero size query. All nonempty inputs
+/// A null destination is ignored. Otherwise supply disjoint output sized by
+/// the matching nonzero size query. All nonempty inputs
 /// must be readable for their declared lengths, including both child arrays. Dimensions
 /// and chunks must each cover dimension_count u64s.
 #[cfg_attr(feature = "c-abi", no_mangle)]
@@ -453,6 +458,9 @@ pub unsafe extern "C" fn om_variable_write_numeric_array(
     lut_size: u64,
     lut_offset: u64,
 ) {
+    if dst.is_null() {
+        return;
+    }
     let Some(len) = record::array_size(name_size, children_count, dimension_count) else {
         return;
     };
@@ -562,7 +570,8 @@ pub unsafe extern "C" fn om_variable_chunk_index_read(
 ///
 /// # Safety
 /// Supply a validated variable, readable input_size bytes and disjoint
-/// writable output_count words. Discard the output on failure.
+/// writable output_count words. Null or misaligned output is rejected.
+/// Discard the output on failure.
 #[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_variable_decode_chunk_index(
     variable: *const OmVariable_t,
@@ -571,7 +580,7 @@ pub unsafe extern "C" fn om_variable_decode_chunk_index(
     output: *mut u64,
     output_count: u64,
 ) -> OmError_t {
-    if input.is_null() || output.is_null() {
+    if input.is_null() || output.is_null() || !output.is_aligned() {
         return OmError_t::ERROR_INVALID_PARAMETER;
     }
     // SAFETY: the caller retains the metadata through this call.

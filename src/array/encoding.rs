@@ -1,8 +1,10 @@
 //! Map an OM array to its scratch representation and row conversions.
 //! Integer and FPX data cross the row boundary as uninterpreted bytes.
-use super::{codec, Chunk, OmCompression_t, OmDataType_t, OmError_t, Transform};
 use crate::array::{Axes, Region};
+use crate::codec::{self, vp4::Transform};
+use crate::codec_adapter::Chunk;
 use crate::common::{self, conversion};
+use crate::{OmCompression_t, OmDataType_t, OmError_t};
 use core::mem::MaybeUninit;
 use core::slice;
 
@@ -91,6 +93,7 @@ impl Encoding {
     /// Provide the complete initialized source cube and disjoint initialized
     /// scratch rectangle, aligned for the selected array and word types.
     #[inline(always)]
+    #[allow(unsafe_code)]
     pub(crate) unsafe fn encode_runs(
         self,
         region: &Region<impl Axes + ?Sized>,
@@ -132,6 +135,7 @@ impl Encoding {
     /// Provide the initialized scratch rectangle and a disjoint writable
     /// cube, both aligned for their respective types.
     #[inline(always)]
+    #[allow(unsafe_code)]
     pub(crate) unsafe fn decode_runs(
         self,
         region: &Region<impl Axes + ?Sized>,
@@ -174,6 +178,7 @@ impl Encoding {
 // region. D must allow uninitialized elements on decode. Each element is
 // one typed value for conversions or a whole word of bytes for raw copies.
 #[inline(always)]
+#[allow(unsafe_code)]
 unsafe fn convert<S, D, const DECODE: bool>(
     region: &Region<impl Axes + ?Sized>,
     src: *const u8,
@@ -206,6 +211,7 @@ unsafe fn convert<S, D, const DECODE: bool>(
     );
 }
 
+#[allow(unsafe_code)]
 fn words<T: codec::Word>(buf: &mut [u8]) -> Result<&mut [T], OmError_t> {
     let ptr = buf.as_mut_ptr().cast::<T>();
     if !ptr.is_aligned() || !buf.len().is_multiple_of(size_of::<T>()) {
@@ -216,3 +222,7 @@ fn words<T: codec::Word>(buf: &mut [u8]) -> Result<&mut [T], OmError_t> {
     // reborrow covers the same aligned span of whole words.
     Ok(unsafe { core::slice::from_raw_parts_mut(ptr, buf.len() / size_of::<T>()) })
 }
+
+#[cfg(test)]
+#[allow(unsafe_code)]
+mod tests;
