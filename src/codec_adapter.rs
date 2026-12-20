@@ -99,18 +99,42 @@ impl Chunk<'_> {
         .map_err(error)
     }
 
-    // For a single selected column, only its vertical prefix through the
-    // last selected element contributes, including all preceding planes.
-    pub(crate) fn reconstruct(&mut self, width: usize, column_end: Option<usize>) {
-        if let (Self::Short(words, _), Some(last)) = (&mut *self, column_end) {
-            let mut sum = 0u16;
-            for value in words[last % width..=last].iter_mut().step_by(width) {
-                sum = sum.wrapping_add(*value);
-                *value = sum;
-            }
+    pub(crate) fn reconstruct(&mut self, width: usize, selection: Option<(usize, usize)>) {
+        if let (Self::Short(words, _), Some((last, columns))) = (&mut *self, selection) {
+            Self::reconstruct_partial(words, width, last, columns);
         } else {
             self.filter::<true>(width);
         }
+    }
+
+    #[inline(never)]
+    fn reconstruct_partial(words: &mut [u16], width: usize, last: usize, columns: usize) {
+        let start = last % width;
+        if columns == 1 {
+            let mut sum = 0u16;
+            for value in words[start..=last].iter_mut().step_by(width) {
+                sum = sum.wrapping_add(*value);
+                *value = sum;
+            }
+            return;
+        }
+        // Retain the wide vector kernels for dense selections.
+        if columns <= width / 2 {
+            let mut rows = words[start..last + columns].chunks_mut(width);
+            let mut prior = rows.next().unwrap();
+            for row in rows {
+                for (dst, &prev) in row[..columns].iter_mut().zip(&prior[..columns]) {
+                    *dst = dst.wrapping_add(prev);
+                }
+                prior = row;
+            }
+            return;
+        }
+        crate::delta2d::transform::<_, true>(
+            &mut words[..last - start + width],
+            width,
+            u16::wrapping_add,
+        );
     }
 
     // Wrapping deltas are identical on signed and unsigned words.
@@ -185,3 +209,31 @@ pub(crate) fn write_lut(values: &[u64], output: &mut [u8]) -> Result<(), OmError
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod region_tests {
+    use super::*;
+    #[test]
+    fn clipped_prefix_matches_complete_rows() {
+        for width in [1, 7, 32, 121] {
+            let input: Vec<_> = (0..width * 25)
+                .map(|i| (i as u16).wrapping_mul(50773))
+                .collect();
+            let mut full = input.clone();
+            Chunk::Short(&mut full, Transform::Zigzag).filter::<true>(width);
+            for columns in 1..=width {
+                for start in [0, (width - columns) / 2, width - columns] {
+                    for last in [0, 1, 6, 24] {
+                        let mut clipped = input.clone();
+                        Chunk::Short(&mut clipped, Transform::Zigzag)
+                            .reconstruct(width, Some((last * width + start, columns)));
+                        for row in 0..=last {
+                            let i = row * width + start;
+                            assert_eq!(clipped[i..i + columns], full[i..i + columns]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

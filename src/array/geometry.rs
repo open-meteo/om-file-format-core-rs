@@ -184,6 +184,7 @@ impl Axis {
 pub(crate) struct Region<'a, A: Axes + ?Sized> {
     axes: &'a A,
     plane_index: u64,
+    full: bool,
     elements: usize,
     cube_len: usize,
     width: usize,
@@ -201,6 +202,7 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
         Self {
             axes,
             plane_index: 0,
+            full: true,
             elements: 1,
             cube_len: 1,
             width: 0,
@@ -215,6 +217,7 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
     }
 
     fn include(&mut self, depth: usize, remaining: u64, part: Intersection, cube_dimension: u64) {
+        self.full &= part.selected == part.length;
         if part.selected == 0 {
             self.planes = 0;
         }
@@ -359,9 +362,12 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
             return Err(ERROR_DEFLATED_SIZE_MISMATCH);
         }
         if self.planes != 0 {
-            let column = (self.columns == 1 && self.planes == 1)
-                .then(|| self.chunk_start + (self.rows - 1) * self.width);
-            chunk.reconstruct(self.width, column);
+            let selection = (!self.full).then(|| {
+                // Rows form a prefix across planes, including skipped rows.
+                let (last_plane, _) = self.plane_start(self.planes - 1);
+                (last_plane + (self.rows - 1) * self.width, self.columns)
+            });
+            chunk.reconstruct(self.width, selection);
             copy(self, Some(scratch));
         }
         Ok(consumed)
