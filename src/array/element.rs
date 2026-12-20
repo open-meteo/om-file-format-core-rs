@@ -170,9 +170,16 @@ impl Samples {
     pub fn restore<T: Element>(
         &self,
         region: &Region<impl Axes + ?Sized>,
-        src: &[u8],
+        src: Option<&[u8]>,
         dst: &mut [T],
     ) {
+        let Some(src) = src else {
+            assert_eq!(self.data_type, T::ARRAY_TYPE);
+            assert!(dst.len() >= region.cube_len());
+            // SAFETY: the sealed destination type and cube span match this plan.
+            unsafe { self.encoding.missing_runs(region, dst.as_mut_ptr().cast()) };
+            return;
+        };
         self.check_chunk(region, dst, src);
         // SAFETY: the checked spans cover the aligned rectangle and a separate
         // cube of the matching primitive type. All written bit patterns are valid.

@@ -61,17 +61,39 @@ impl Encoding {
         }
     }
 
-    // Use the same missing-value representation as normal row conversion.
-    pub(crate) fn fill_nan(self, scratch: &mut [u8]) -> Result<(), OmError_t> {
-        match self {
-            Self::Quantized16 | Self::Log16 => words::<u16>(scratch)?.fill(i16::MAX as u16),
-            Self::Quantized32 => words::<u32>(scratch)?.fill(i32::MAX as u32),
-            Self::Quantized64 => words::<u64>(scratch)?.fill(i64::MAX as u64),
-            Self::Fpx32 => words::<u32>(scratch)?.fill(f32::NAN.to_bits()),
-            Self::Fpx64 => words::<u64>(scratch)?.fill(f64::NAN.to_bits()),
-            _ => return Err(OmError_t::ERROR_DEFLATED_SIZE_MISMATCH),
+    pub(crate) fn supports_nan(self) -> bool {
+        matches!(
+            self,
+            Self::Quantized16
+                | Self::Quantized32
+                | Self::Log16
+                | Self::Fpx32
+                | Self::Quantized64
+                | Self::Fpx64
+        )
+    }
+
+    /// # Safety
+    /// The destination must cover the whole cube, writable and aligned for
+    /// the matching float type. It may contain uninitialized elements.
+    #[cold]
+    #[inline(never)]
+    #[allow(unsafe_code)]
+    pub(crate) unsafe fn missing_runs(self, region: &Region<impl Axes + ?Sized>, dst: *mut u8) {
+        macro_rules! fill {
+            ($ty:ty) => {{
+                // SAFETY: caller guarantees the typed cube and region bounds.
+                let cube = unsafe {
+                    slice::from_raw_parts_mut(dst.cast::<MaybeUninit<$ty>>(), region.cube_len())
+                };
+                region.for_each_run(|_, i, n| cube[i..i + n].fill(MaybeUninit::new(<$ty>::NAN)));
+            }};
         }
-        Ok(())
+        match self {
+            Self::Quantized16 | Self::Quantized32 | Self::Log16 | Self::Fpx32 => fill!(f32),
+            Self::Quantized64 | Self::Fpx64 => fill!(f64),
+            _ => unreachable!("missing values require a floating-point encoding"),
+        }
     }
 
     pub(crate) fn chunk(self, scratch: &mut [u8]) -> Result<Chunk<'_>, OmError_t> {
