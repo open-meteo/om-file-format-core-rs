@@ -16,7 +16,12 @@ fn portable_rows_match_public_filters() {
                     guarded[1..len + 1].copy_from_slice(&input);
                     encode_rows(&mut guarded[1..len + 1], width, <$ty>::wrapping_sub);
                     assert_eq!(&guarded[1..len + 1], expected);
-                    decode_rows(&mut guarded[1..len + 1], width, <$ty>::wrapping_add);
+                    decode_rows(
+                        &mut guarded[1..len + 1],
+                        width,
+                        0..width,
+                        <$ty>::wrapping_add,
+                    );
                     assert_eq!(&guarded[1..len + 1], input);
                     assert_eq!(guarded[0], <$ty>::MIN);
                     assert_eq!(guarded[len + 1], <$ty>::MIN);

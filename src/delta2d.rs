@@ -3,33 +3,8 @@
 
 use core::ops::Range;
 
-// Both helpers receive an exact rectangle with at least two nonempty rows.
-#[inline]
-fn decode_rows<T: Copy>(data: &mut [T], width: usize, combine: impl Fn(T, T) -> T) {
-    let mut rows = data.chunks_exact_mut(width);
-    let mut previous = rows.next().unwrap();
-    // Combine two clipped rows per pass on x86. The first result feeds
-    // the second directly, avoiding a reload on the dependent row.
-    if cfg!(target_arch = "x86_64") && size_of::<T>() == 2 {
-        while rows.len() >= 2 {
-            let first = rows.next().unwrap();
-            let second = rows.next().unwrap();
-            for ((a, b), &prior) in first.iter_mut().zip(second.iter_mut()).zip(previous.iter()) {
-                *a = combine(*a, prior);
-                *b = combine(*b, *a);
-            }
-            previous = second;
-        }
-    }
-    for current in rows {
-        for (value, &prior) in current.iter_mut().zip(previous.iter()) {
-            *value = combine(*value, prior);
-        }
-        previous = current;
-    }
-}
-
-#[inline]
+// Encoding runs backwards so the preceding row still holds original values.
+#[inline(always)]
 fn encode_rows<T: Copy>(data: &mut [T], width: usize, combine: impl Fn(T, T) -> T) {
     let mut rows = data.rchunks_exact_mut(width);
     let mut current = rows.next().unwrap();
@@ -41,51 +16,50 @@ fn encode_rows<T: Copy>(data: &mut [T], width: usize, combine: impl Fn(T, T) -> 
     }
 }
 
-// Fixed arrays expose common row widths to LLVM. Narrow decoding and wider
-// element encoding keep dynamic rows to avoid strided gather/scatter code.
 #[inline(always)]
-fn fixed_rows<T: Copy, const DECODE: bool, const WIDTH: usize>(
+fn decode_rows<T: Copy>(
     data: &mut [T],
+    width: usize,
+    columns: Range<usize>,
     combine: impl Fn(T, T) -> T,
 ) {
-    let (rows, tail) = data.as_chunks_mut::<WIDTH>();
-    debug_assert!(tail.is_empty());
-    if DECODE {
-        let (mut previous, rest) = rows.split_first_mut().unwrap();
-        for current in rest {
-            for column in 0..WIDTH {
-                current[column] = combine(current[column], previous[column]);
-            }
-            previous = current;
+    let mut rows = data
+        .chunks_exact_mut(width)
+        .map(|row| &mut row[columns.clone()]);
+    let mut previous = rows.next().unwrap();
+    for row in rows {
+        for (value, &prior) in row.iter_mut().zip(previous.iter()) {
+            *value = combine(*value, prior);
         }
-    } else {
-        let (mut current, rest) = rows.split_last_mut().unwrap();
-        for previous in rest.iter_mut().rev() {
-            for column in 0..WIDTH {
-                current[column] = combine(current[column], previous[column]);
-            }
-            current = previous;
-        }
+        previous = row;
     }
 }
 
 const STRIP_BYTES: usize = 64;
 
-// A fixed-size strip lets the compiler keep the preceding row in registers.
+// Consume as many strips of N columns as fit. The fixed-size accumulator
+// keeps the previous row in registers throughout the band.
 #[inline(always)]
-fn strip<T: Copy, const N: usize>(
+fn strips<T: Copy, const N: usize>(
     data: &mut [T],
     width: usize,
-    start: usize,
+    columns: &mut Range<usize>,
     combine: &impl Fn(T, T) -> T,
 ) {
-    let mut rows = data.chunks_exact_mut(width);
-    let mut prior: [T; N] = rows.next().unwrap()[start..start + N].try_into().unwrap();
-    for row in rows {
-        let dst: &mut [T; N] = (&mut row[start..start + N]).try_into().unwrap();
-        for j in 0..N {
-            prior[j] = combine(dst[j], prior[j]);
-            dst[j] = prior[j];
+    if N * size_of::<T>() > STRIP_BYTES {
+        return;
+    }
+    while columns.len() >= N {
+        let start = columns.start;
+        columns.start += N;
+        let mut rows = data.chunks_exact_mut(width);
+        let mut prior: [T; N] = rows.next().unwrap()[start..start + N].try_into().unwrap();
+        for row in rows {
+            let dst: &mut [T; N] = (&mut row[start..start + N]).try_into().unwrap();
+            for j in 0..N {
+                prior[j] = combine(dst[j], prior[j]);
+                dst[j] = prior[j];
+            }
         }
     }
 }
@@ -94,27 +68,16 @@ fn strip<T: Copy, const N: usize>(
 fn band<T: Copy>(
     data: &mut [T],
     width: usize,
-    columns: Range<usize>,
+    mut columns: Range<usize>,
     combine: &impl Fn(T, T) -> T,
 ) {
-    let mut col = columns.start;
-    macro_rules! peel {
-        ($n:literal) => {
-            if $n * size_of::<T>() <= STRIP_BYTES {
-                while columns.end - col >= $n {
-                    strip::<T, $n>(data, width, col, combine);
-                    col += $n;
-                }
-            }
-        };
-    }
-    peel!(64);
-    peel!(32);
-    peel!(16);
-    peel!(8);
-    peel!(4);
-    peel!(2);
-    peel!(1);
+    strips::<T, 64>(data, width, &mut columns, combine);
+    strips::<T, 32>(data, width, &mut columns, combine);
+    strips::<T, 16>(data, width, &mut columns, combine);
+    strips::<T, 8>(data, width, &mut columns, combine);
+    strips::<T, 4>(data, width, &mut columns, combine);
+    strips::<T, 2>(data, width, &mut columns, combine);
+    strips::<T, 1>(data, width, &mut columns, combine);
 }
 
 #[inline(always)]
@@ -124,87 +87,47 @@ fn rows<T: Copy, const DECODE: bool>(
     mut columns: Range<usize>,
     combine: impl Fn(T, T) -> T,
 ) {
-    if DECODE && columns.len() == 1 {
-        return strip::<T, 1>(data, width, columns.start, &combine);
+    if !DECODE {
+        return match width {
+            32 if size_of::<T>() <= 2 => encode_rows(data, 32, combine),
+            128 if size_of::<T>() == 1 => encode_rows(data, 128, combine),
+            _ => encode_rows(data, width, combine),
+        };
     }
-    // Avoid strided cache misses on very wide rows and the strip setup
-    // cost on short rectangles or narrow selections with a long stride.
+    if columns.len() == 1 {
+        return strips::<T, 1>(data, width, &mut columns, &combine);
+    }
+
+    // A 128-byte row fits in registers when the width is known to LLVM.
+    if size_of::<T>() == 1 && width == 128 && columns.len() > 64 {
+        return decode_rows(data, 128, 0..128, combine);
+    }
+    // Strided reads cost more than they save for very wide or shallow chunks.
     let bytes = width * size_of::<T>();
     let wide = bytes >= 512;
-    let narrow = wide && columns.len() * size_of::<T>() < 128;
-    // LLVM keeps a complete 128-byte row in registers in fixed_rows.
-    let fixed = size_of::<T>() == 1 && width == 128 && columns.len() > width / 2;
-    if DECODE && bytes < 2048 && data.len() > 3 * width && !narrow && !fixed {
-        // A whole aligned row can cost fewer passes than several short strips.
-        let lanes = STRIP_BYTES / size_of::<T>();
-        if width.is_multiple_of(lanes) && width - columns.len() < lanes && columns.len() > width / 2
-        {
-            columns = 0..width;
+    if bytes >= 2048 || data.len() <= 3 * width || (wide && columns.len() * size_of::<T>() < 128) {
+        if columns.len() > width / 2 {
+            return decode_rows(data, width, 0..width, combine);
         }
-        // A wide stride puts more pressure on cache sets. Bound the number
-        // of live rows and seed the next band with the last reconstructed row.
-        let step = width * if wide { 8 } else { 32 };
-        while data.len() > step + width {
-            band(&mut data[..step + width], width, columns.clone(), &combine);
-            data = &mut data[step..];
-        }
-        return band(data, width, columns, &combine);
+        return decode_rows(data, width, columns, combine);
     }
-    if DECODE && columns.len() <= width / 2 {
-        let mut rows = data
-            .chunks_exact_mut(width)
-            .map(|row| &mut row[columns.clone()]);
-        let mut previous = rows.next().unwrap();
-        for row in rows {
-            for (dst, &prior) in row.iter_mut().zip(previous.iter()) {
-                *dst = combine(*dst, prior);
-            }
-            previous = row;
-        }
-        return;
+
+    // One full strip can replace several short passes over a nearly full row.
+    let lanes = STRIP_BYTES / size_of::<T>();
+    if width.is_multiple_of(lanes) && width - columns.len() < lanes && columns.len() > width / 2 {
+        columns = 0..width;
     }
-    match width {
-        128 => fixed_rows::<T, DECODE, 128>(data, combine),
-        512 => fixed_rows::<T, DECODE, 512>(data, combine),
-        32 if !DECODE && size_of::<T>() <= 2 => fixed_rows::<T, false, 32>(data, combine),
-        _ if DECODE => decode_rows(data, width, combine),
-        _ => encode_rows(data, width, combine),
+    // Each band starts with the last reconstructed row of the previous band.
+    let step = width * if wide { 8 } else { 32 };
+    while data.len() > step + width {
+        band(&mut data[..step + width], width, columns.clone(), &combine);
+        data = &mut data[step..];
     }
+    band(data, width, columns, &combine);
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-mod x86 {
-    use super::Range;
-    macro_rules! row_kernel {
-        ($cpu:ident, $features:literal) => {
-            impl crate::codec::backend::$cpu {
-                #[inline]
-                pub(super) fn delta_rows<T: Copy, const DECODE: bool>(
-                    self,
-                    data: &mut [T],
-                    width: usize,
-                    columns: Range<usize>,
-                    combine: impl Fn(T, T) -> T,
-                ) {
-                    #[target_feature(enable = $features)]
-                    fn kernel<T: Copy, const DECODE: bool>(
-                        data: &mut [T],
-                        width: usize,
-                        columns: Range<usize>,
-                        combine: impl Fn(T, T) -> T,
-                    ) {
-                        super::rows::<T, DECODE>(data, width, columns, combine);
-                    }
-
-                    // SAFETY: the receiver proves the target features for this row kernel.
-                    unsafe { kernel::<T, DECODE>(data, width, columns, combine) }
-                }
-            }
-        };
-    }
-    row_kernel!(Avx2, "avx2");
-    row_kernel!(Avx512Bw, "avx512f,avx512bw");
-}
+mod x86;
 
 #[inline]
 pub(crate) fn transform<T: Copy, const DECODE: bool>(
