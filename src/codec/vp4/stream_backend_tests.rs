@@ -379,11 +379,12 @@ fn vertical_bitmap_zigzag_planes_match_scalar() {
                 check(&wire, 129);
                 check(&wire[..block_end - 1], 129);
                 wire.push(0);
-                wire.extend([0xaa; 16]);
-                // Nonzero widths already have at least 16 low bytes after the uppers.
-                if width == 0 {
-                    check(&wire[..end + 15], 129);
-                    check(&wire[..end + 16], 129);
+                wire.extend([0xaa; 32]);
+                // The low payload already contributes 16 bytes per base bit.
+                // Exercise both sides of the borrowed-window boundary.
+                if width <= 1 {
+                    check(&wire[..end + 31], 129);
+                    check(&wire[..end + 32], 129);
                 }
                 check(&wire, 130);
                 let bad = usize::from(seed) * 41 % count;

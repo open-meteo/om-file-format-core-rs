@@ -195,74 +195,85 @@ fn expand_zigzag<T: Word>(
     previous: u64,
     width: u8,
 ) -> Option<u64> {
+    assert_eq!(T::BITS, 16);
     let e = block.e;
     // Only lanes selected by the bitmap are consumed. Borrow a full
-    // window where available and pad exact-length tails locally.
+    // window where available and pad exact-length tails locally. Even
+    // an empty final group can read 2*e + 16 bytes past the upper span.
     let mut copy;
-    let padded = if let Some(window) = wire.get(..block.upper.len() + 16) {
+    let padded = if let Some(window) = wire.get(..block.upper.len() + 32) {
         window
     } else {
-        copy = [0u8; 144];
+        copy = [0u8; 160];
         copy[..block.upper.len()].copy_from_slice(block.upper);
         &copy
     };
     // Each lane selects a little-endian byte pair from a replicated window.
-    let positions = _mm256_mullo_epi16(
-        _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
-        _mm256_set1_epi16(e as i16),
+    let positions = _mm512_mullo_epi16(
+        _mm512_broadcast_i64x4(_mm256_setr_epi16(
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        )),
+        _mm512_set1_epi16(e as i16),
     );
-    let mask = _mm256_set1_epi16((1 << e) - 1);
+    let mask = _mm512_set1_epi16((1 << e) - 1);
     let mut bit = 0usize;
     let mut bad = 0;
-    let mut carry = _mm256_set1_epi16(previous as i16);
+    let mut carry = _mm512_set1_epi16(previous as i16);
     let shift = _mm_cvtsi32_si128(i32::from(width));
-    for (dest, &pair) in output
-        .as_chunks_mut::<16>()
+    for (dest, &group) in output
+        .as_chunks_mut::<32>()
         .0
         .iter_mut()
-        .zip(block.bitmap.as_chunks::<2>().0)
+        .zip(block.bitmap.as_chunks::<4>().0)
     {
-        let marked = u16::from_le_bytes(pair);
-        // Sixteen fields fit in 16 bytes even at a nonzero bit offset:
-        // e <= 7 needs at most 119 bits and e == 8 is byte-aligned.
-        // For e == 8 the last high byte wraps in PSHUFB but is masked off.
-        let packed = load128(&padded[bit / 8..]);
-        let positions = _mm256_add_epi16(positions, _mm256_set1_epi16((bit % 8) as i16));
-        let offsets = _mm256_srli_epi16::<3>(positions);
-        let shuffle = _mm256_add_epi16(
-            _mm256_mullo_epi16(offsets, _mm256_set1_epi16(257)),
-            _mm256_set1_epi16(256),
+        let marked = u32::from_le_bytes(group);
+        // Each half decodes 16 consecutive fields with identical shift
+        // counts. The second starts exactly 2*e bytes after the first.
+        let start = bit / 8;
+        let first = load128(&padded[start..]);
+        let second = load128(&padded[start + 2 * usize::from(e)..]);
+        let packed = _mm512_mask_broadcast_i32x4(_mm512_broadcast_i32x4(first), 0xff00, second);
+        let positions = _mm512_add_epi16(positions, _mm512_set1_epi16((bit % 8) as i16));
+        let offsets = _mm512_srli_epi16::<3>(positions);
+        let shuffle = _mm512_add_epi16(
+            _mm512_mullo_epi16(offsets, _mm512_set1_epi16(257)),
+            _mm512_set1_epi16(256),
         );
-        let shifts = _mm256_and_si256(positions, _mm256_set1_epi16(7));
+        let shifts = _mm512_and_si512(positions, _mm512_set1_epi16(7));
         bit += marked.count_ones() as usize * usize::from(e);
-        let bytes = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(packed), shuffle);
-        let compact = _mm256_and_si256(_mm256_srlv_epi16(bytes, shifts), mask);
-        let row = _mm256_maskz_expand_epi16(marked, compact);
-        bad |= marked & _mm256_cmpeq_epi16_mask(row, _mm256_setzero_si256());
+        // At e = 8 the last high byte wraps in each PSHUFB lane, but
+        // the field is byte-aligned and the mask discards that byte.
+        let bytes = _mm512_shuffle_epi8(packed, shuffle);
+        let compact = _mm512_and_si512(_mm512_srlv_epi16(bytes, shifts), mask);
+        let row = _mm512_maskz_expand_epi16(marked, compact);
+        bad |= marked & _mm512_cmpeq_epi16_mask(row, _mm512_setzero_si512());
         let residual = if width == 0 {
             row
         } else {
-            _mm256_or_si256(
-                crate::codec::x86::load256(dest),
-                _mm256_sll_epi16(row, shift),
+            _mm512_or_si512(
+                // SAFETY: the row holds 32 initialized u16 words.
+                unsafe { _mm512_loadu_si512(dest.as_ptr().cast()) },
+                _mm512_sll_epi16(row, shift),
             )
         };
-        let sign = _mm256_srai_epi16::<15>(_mm256_slli_epi16::<15>(residual));
-        let mut sum = _mm256_xor_si256(_mm256_srli_epi16::<1>(residual), sign);
-        // Scan each half, add lane 7 to the upper half, then carry
-        // the final wrapping sum into the next group.
-        sum = _mm256_add_epi16(sum, _mm256_slli_si256::<2>(sum));
-        sum = _mm256_add_epi16(sum, _mm256_slli_si256::<4>(sum));
-        sum = _mm256_add_epi16(sum, _mm256_slli_si256::<8>(sum));
-        sum = _mm256_add_epi16(
+        let sign = _mm512_srai_epi16::<15>(_mm512_slli_epi16::<15>(residual));
+        let mut sum = _mm512_xor_si512(_mm512_srli_epi16::<1>(residual), sign);
+        // Scan eight lanes, then propagate the two levels of cross-lane sums.
+        sum = _mm512_add_epi16(sum, _mm512_bslli_epi128::<2>(sum));
+        sum = _mm512_add_epi16(sum, _mm512_bslli_epi128::<4>(sum));
+        sum = _mm512_add_epi16(sum, _mm512_bslli_epi128::<8>(sum));
+        let halves = _mm512_mask_set1_epi16(_mm512_set1_epi16(7), 0xffff0000, 23);
+        sum = _mm512_add_epi16(sum, _mm512_maskz_permutexvar_epi16(0xff00ff00, halves, sum));
+        sum = _mm512_add_epi16(
             sum,
-            _mm256_maskz_permutexvar_epi16(0xff00, _mm256_set1_epi16(7), sum),
+            _mm512_maskz_permutexvar_epi16(0xffff0000, _mm512_set1_epi16(15), sum),
         );
-        sum = _mm256_add_epi16(sum, carry);
-        carry = _mm256_permutexvar_epi16(_mm256_set1_epi16(15), sum);
-        store256(dest, sum);
+        sum = _mm512_add_epi16(sum, carry);
+        carry = _mm512_permutexvar_epi16(_mm512_set1_epi16(31), sum);
+        // SAFETY: dest covers 32 initialized u16 lanes with exclusive access.
+        unsafe { _mm512_storeu_si512(dest.as_mut_ptr().cast(), sum) };
     }
-    (bad == 0).then_some(_mm256_extract_epi16::<0>(carry) as u64)
+    (bad == 0).then_some(_mm_extract_epi16::<0>(_mm512_castsi512_si128(carry)) as u64)
 }
 
 impl crate::codec::backend::Avx512Vbmi2 {
