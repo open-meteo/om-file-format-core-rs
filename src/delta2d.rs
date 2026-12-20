@@ -89,11 +89,15 @@ fn rows<T: Copy, const DECODE: bool>(
     combine: impl Fn(T, T) -> T,
 ) {
     if !DECODE {
-        // A constant width lets LLVM vectorize a whole row of a 32×32 map chunk.
+        // Constant widths let LLVM vectorize entire rows for these common layouts.
         return match width {
             32 if size_of::<T>() <= 2 => encode_rows(data, 32, combine),
+            128 if size_of::<T>() == 1 => encode_rows(data, 128, combine),
             _ => encode_rows(data, width, combine),
         };
+    }
+    if size_of::<T>() == 1 && width == 128 && columns == (0..128) {
+        return decode_rows(data, 128, 0..128, combine);
     }
     // Strided reads cost more than they save for very wide or shallow chunks.
     let row_bytes = width * size_of::<T>();
