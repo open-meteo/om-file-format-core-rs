@@ -36,6 +36,7 @@ fn decode_rows<T: Copy>(
 }
 
 const STRIP_BYTES: usize = 64;
+const BAND_BYTES: usize = 16 * 1024;
 
 // Consume as many strips of N columns as fit. The fixed-size accumulator
 // keeps the previous row in registers throughout the band.
@@ -84,41 +85,20 @@ fn band<T: Copy>(
 fn rows<T: Copy, const DECODE: bool>(
     mut data: &mut [T],
     width: usize,
-    mut columns: Range<usize>,
+    columns: Range<usize>,
     combine: impl Fn(T, T) -> T,
 ) {
     if !DECODE {
-        return match width {
-            32 if size_of::<T>() <= 2 => encode_rows(data, 32, combine),
-            128 if size_of::<T>() == 1 => encode_rows(data, 128, combine),
-            _ => encode_rows(data, width, combine),
-        };
-    }
-    if columns.len() == 1 {
-        return strips::<T, 1>(data, width, &mut columns, &combine);
-    }
-
-    // A 128-byte row fits in registers when the width is known to LLVM.
-    if size_of::<T>() == 1 && width == 128 && columns.len() > 64 {
-        return decode_rows(data, 128, 0..128, combine);
+        return encode_rows(data, width, combine);
     }
     // Strided reads cost more than they save for very wide or shallow chunks.
-    let bytes = width * size_of::<T>();
-    let wide = bytes >= 512;
-    if bytes >= 2048 || data.len() <= 3 * width || (wide && columns.len() * size_of::<T>() < 128) {
-        if columns.len() > width / 2 {
-            return decode_rows(data, width, 0..width, combine);
-        }
+    let row_bytes = width * size_of::<T>();
+    if row_bytes >= 2048 || data.len() <= 3 * width {
         return decode_rows(data, width, columns, combine);
     }
 
-    // One full strip can replace several short passes over a nearly full row.
-    let lanes = STRIP_BYTES / size_of::<T>();
-    if width.is_multiple_of(lanes) && width - columns.len() < lanes && columns.len() > width / 2 {
-        columns = 0..width;
-    }
     // Each band starts with the last reconstructed row of the previous band.
-    let step = width * if wide { 8 } else { 32 };
+    let step = width * (BAND_BYTES / row_bytes).clamp(8, 32);
     while data.len() > step + width {
         band(&mut data[..step + width], width, columns.clone(), &combine);
         data = &mut data[step..];

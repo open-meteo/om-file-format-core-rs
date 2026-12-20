@@ -75,6 +75,7 @@ fn selected_columns_match_row_major_across_band_boundaries() {
             (34, 63),
             (67, 65),
             (19, 256),
+            (55, 383),
             (66, 512),
             (5, 1024),
         ] {
@@ -86,12 +87,14 @@ fn selected_columns_match_row_major_across_band_boundaries() {
             for columns in [0..width, 1..width, 3..4, 5..29, width / 4..width * 3 / 4] {
                 let mut actual = input.clone();
                 rows::<_, true>(&mut actual, width, columns.clone(), combine);
-                for (got, expected) in actual
-                    .chunks_exact(width)
+                let mut expected = input.clone();
+                for (dst, src) in expected
+                    .chunks_exact_mut(width)
                     .zip(reference.chunks_exact(width))
                 {
-                    assert_eq!(&got[columns.clone()], &expected[columns.clone()]);
+                    dst[columns.clone()].copy_from_slice(&src[columns.clone()]);
                 }
+                assert_eq!(actual, expected);
             }
         }
     }
