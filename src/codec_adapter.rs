@@ -99,26 +99,18 @@ impl Chunk<'_> {
         .map_err(error)
     }
 
-    // For a single selected column, only its vertical prefix through the
-    // last selected element contributes, including all preceding planes.
-    pub(crate) fn reconstruct(&mut self, width: usize, column_end: Option<usize>) {
-        if let (Self::Short(words, _), Some(last)) = (&mut *self, column_end) {
-            let mut sum = 0u16;
-            for value in words[last % width..=last].iter_mut().step_by(width) {
-                sum = sum.wrapping_add(*value);
-                *value = sum;
-            }
-        } else {
-            self.filter::<true>(width);
-        }
-    }
-
-    // Wrapping deltas are identical on signed and unsigned words.
-    pub(crate) fn filter<const DECODE: bool>(&mut self, width: usize) {
+    // Only the requested columns of decoded scratch are consumed. Encoding
+    // always supplies the complete rectangle.
+    pub(crate) fn filter<const DECODE: bool>(
+        &mut self,
+        width: usize,
+        end: usize,
+        columns: core::ops::Range<usize>,
+    ) {
         use crate::delta2d::transform;
         macro_rules! delta {
             ($words:expr) => {
-                transform::<_, DECODE>($words, width, |a, b| {
+                transform::<_, DECODE>(&mut $words[..end], width, columns, |a, b| {
                     if DECODE {
                         a.wrapping_add(b)
                     } else {
@@ -132,8 +124,8 @@ impl Chunk<'_> {
             Self::Short(v, _) => delta!(v),
             Self::Int(v, _) => delta!(v),
             Self::Long(v, _) => delta!(v),
-            Self::Fpx32(v) => transform::<_, DECODE>(v, width, |a, b| a ^ b),
-            Self::Fpx64(v) => transform::<_, DECODE>(v, width, |a, b| a ^ b),
+            Self::Fpx32(v) => transform::<_, DECODE>(&mut v[..end], width, columns, |a, b| a ^ b),
+            Self::Fpx64(v) => transform::<_, DECODE>(&mut v[..end], width, columns, |a, b| a ^ b),
         }
     }
 }

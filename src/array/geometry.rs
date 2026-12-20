@@ -323,7 +323,7 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
             .ok_or(ERROR_INVALID_PARAMETER)?;
         copy(self, scratch);
         let mut chunk = encoding.chunk(scratch)?;
-        chunk.filter::<false>(self.width);
+        chunk.filter::<false>(self.width, self.elements, 0..self.width);
         chunk.encode(output)
     }
 
@@ -355,9 +355,16 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
             return Err(ERROR_DEFLATED_SIZE_MISMATCH);
         }
         if self.planes != 0 {
-            let column = (self.columns == 1 && self.planes == 1)
-                .then(|| self.chunk_start + (self.rows - 1) * self.width);
-            chunk.reconstruct(self.width, column);
+            // Delta and XOR chains cross plane boundaries. Keep the row
+            // prefix through the last selection, including skipped planes.
+            let (last_plane, _) = self.plane_start(self.planes - 1);
+            let col = if self.columns == self.width {
+                0
+            } else {
+                self.chunk_start % self.width
+            };
+            let end = last_plane - col + self.rows * self.width;
+            chunk.filter::<true>(self.width, end, col..col + self.columns);
             copy(self, scratch);
         }
         Ok(consumed)

@@ -1,6 +1,8 @@
 //! Row-wise delta/XOR filters. Safe loops provide auto-vectorized kernels;
 //! optional x86 ISA selection occurs once per operation, outside the row loops.
 
+use core::ops::Range;
+
 // Both helpers receive an exact rectangle with at least two nonempty rows.
 #[inline]
 fn decode_rows<T: Copy>(data: &mut [T], width: usize, combine: impl Fn(T, T) -> T) {
@@ -67,8 +69,100 @@ fn fixed_rows<T: Copy, const DECODE: bool, const WIDTH: usize>(
     }
 }
 
+const STRIP_BYTES: usize = 64;
+
+// A fixed-size strip lets the compiler keep the preceding row in registers.
 #[inline(always)]
-fn rows<T: Copy, const DECODE: bool>(data: &mut [T], width: usize, combine: impl Fn(T, T) -> T) {
+fn strip<T: Copy, const N: usize>(
+    data: &mut [T],
+    width: usize,
+    start: usize,
+    combine: &impl Fn(T, T) -> T,
+) {
+    let mut rows = data.chunks_exact_mut(width);
+    let mut prior: [T; N] = rows.next().unwrap()[start..start + N].try_into().unwrap();
+    for row in rows {
+        let dst: &mut [T; N] = (&mut row[start..start + N]).try_into().unwrap();
+        for j in 0..N {
+            prior[j] = combine(dst[j], prior[j]);
+            dst[j] = prior[j];
+        }
+    }
+}
+
+#[inline(always)]
+fn band<T: Copy>(
+    data: &mut [T],
+    width: usize,
+    columns: Range<usize>,
+    combine: &impl Fn(T, T) -> T,
+) {
+    let mut col = columns.start;
+    macro_rules! peel {
+        ($n:literal) => {
+            if $n * size_of::<T>() <= STRIP_BYTES {
+                while columns.end - col >= $n {
+                    strip::<T, $n>(data, width, col, combine);
+                    col += $n;
+                }
+            }
+        };
+    }
+    peel!(64);
+    peel!(32);
+    peel!(16);
+    peel!(8);
+    peel!(4);
+    peel!(2);
+    peel!(1);
+}
+
+#[inline(always)]
+fn rows<T: Copy, const DECODE: bool>(
+    mut data: &mut [T],
+    width: usize,
+    mut columns: Range<usize>,
+    combine: impl Fn(T, T) -> T,
+) {
+    if DECODE && columns.len() == 1 {
+        return strip::<T, 1>(data, width, columns.start, &combine);
+    }
+    // Avoid strided cache misses on very wide rows and the strip setup
+    // cost on short rectangles or narrow selections with a long stride.
+    let bytes = width * size_of::<T>();
+    let wide = bytes >= 512;
+    let narrow = wide && columns.len() * size_of::<T>() < 128;
+    // LLVM keeps a complete 128-byte row in registers in fixed_rows.
+    let fixed = size_of::<T>() == 1 && width == 128 && columns.len() > width / 2;
+    if DECODE && bytes < 2048 && data.len() > 3 * width && !narrow && !fixed {
+        // A whole aligned row can cost fewer passes than several short strips.
+        let lanes = STRIP_BYTES / size_of::<T>();
+        if width.is_multiple_of(lanes) && width - columns.len() < lanes && columns.len() > width / 2
+        {
+            columns = 0..width;
+        }
+        // A wide stride puts more pressure on cache sets. Bound the number
+        // of live rows and seed the next band with the last reconstructed row.
+        let step = width * if wide { 8 } else { 32 };
+        while data.len() > step + width {
+            band(&mut data[..step + width], width, columns.clone(), &combine);
+            data = &mut data[step..];
+        }
+        return band(data, width, columns, &combine);
+    }
+    if DECODE && columns.len() <= width / 2 {
+        let mut rows = data
+            .chunks_exact_mut(width)
+            .map(|row| &mut row[columns.clone()]);
+        let mut previous = rows.next().unwrap();
+        for row in rows {
+            for (dst, &prior) in row.iter_mut().zip(previous.iter()) {
+                *dst = combine(*dst, prior);
+            }
+            previous = row;
+        }
+        return;
+    }
     match width {
         128 => fixed_rows::<T, DECODE, 128>(data, combine),
         512 => fixed_rows::<T, DECODE, 512>(data, combine),
@@ -80,6 +174,7 @@ fn rows<T: Copy, const DECODE: bool>(data: &mut [T], width: usize, combine: impl
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 mod x86 {
+    use super::Range;
     macro_rules! row_kernel {
         ($cpu:ident, $features:literal) => {
             impl crate::codec::backend::$cpu {
@@ -88,19 +183,21 @@ mod x86 {
                     self,
                     data: &mut [T],
                     width: usize,
+                    columns: Range<usize>,
                     combine: impl Fn(T, T) -> T,
                 ) {
                     #[target_feature(enable = $features)]
                     fn kernel<T: Copy, const DECODE: bool>(
                         data: &mut [T],
                         width: usize,
+                        columns: Range<usize>,
                         combine: impl Fn(T, T) -> T,
                     ) {
-                        super::rows::<T, DECODE>(data, width, combine);
+                        super::rows::<T, DECODE>(data, width, columns, combine);
                     }
 
                     // SAFETY: the receiver proves the target features for this row kernel.
-                    unsafe { kernel::<T, DECODE>(data, width, combine) }
+                    unsafe { kernel::<T, DECODE>(data, width, columns, combine) }
                 }
             }
         };
@@ -113,6 +210,7 @@ mod x86 {
 pub(crate) fn transform<T: Copy, const DECODE: bool>(
     data: &mut [T],
     width: usize,
+    columns: Range<usize>,
     combine: impl Fn(T, T) -> T,
 ) {
     if data.len() <= width || width == 0 {
@@ -121,13 +219,13 @@ pub(crate) fn transform<T: Copy, const DECODE: bool>(
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
         if let Some(cpu) = crate::codec::backend::Avx512Bw::detect() {
-            return cpu.delta_rows::<T, DECODE>(data, width, combine);
+            return cpu.delta_rows::<T, DECODE>(data, width, columns, combine);
         }
         if let Some(cpu) = crate::codec::backend::Avx2::detect() {
-            return cpu.delta_rows::<T, DECODE>(data, width, combine);
+            return cpu.delta_rows::<T, DECODE>(data, width, columns, combine);
         }
     }
-    rows::<T, DECODE>(data, width, combine);
+    rows::<T, DECODE>(data, width, columns, combine);
 }
 
 #[inline]
@@ -151,7 +249,7 @@ macro_rules! integer_filter {
         #[inline(never)]
         pub fn $decode(length0: usize, length1: usize, data: &mut [$ty]) {
             let data = rectangle(data, length0, length1);
-            transform::<_, true>(data, length1, <$ty>::wrapping_add);
+            transform::<_, true>(data, length1, 0..length1, <$ty>::wrapping_add);
         }
         /// Applies the row-wise wrapping delta transform.
         ///
@@ -161,7 +259,7 @@ macro_rules! integer_filter {
         #[inline(never)]
         pub fn $encode(length0: usize, length1: usize, data: &mut [$ty]) {
             let data = rectangle(data, length0, length1);
-            transform::<_, false>(data, length1, <$ty>::wrapping_sub);
+            transform::<_, false>(data, length1, 0..length1, <$ty>::wrapping_sub);
         }
     };
 }
@@ -180,7 +278,7 @@ macro_rules! xor_filter {
         #[inline(never)]
         pub fn $name(length0: usize, length1: usize, data: &mut [$ty]) {
             let data = rectangle(data, length0, length1);
-            transform::<_, $decode>(data, length1, |a, b| {
+            transform::<_, $decode>(data, length1, 0..length1, |a, b| {
                 <$ty>::from_bits(a.to_bits() ^ b.to_bits())
             });
         }
