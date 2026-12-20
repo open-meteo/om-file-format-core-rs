@@ -183,6 +183,22 @@ impl crate::codec::backend::Avx2 {
     ) -> Result<usize> {
         // Keep the concrete unpacker, prefix scan and bitmap count visible
         // throughout the stream. The parser and bounded tail stay shared.
+        #[inline(always)]
+        fn stream<T: Word>(
+            input: &[u8],
+            output: &mut [T],
+            fused: impl Fn(&[u8], &mut [T], u64) -> FusedResult,
+        ) -> Result<usize> {
+            decode_stream_using::<T, ZIGZAG, true>(
+                input,
+                Layout::Vertical128,
+                output,
+                packing::unpack_sse2::<T>,
+                reconstruction_x86::zigzag_u16::<T>,
+                Some(fused),
+            )
+        }
+
         #[target_feature(enable = "avx2,popcnt")]
         fn kernel<T: Word>(
             avx2: crate::codec::backend::Avx2,
@@ -191,25 +207,12 @@ impl crate::codec::backend::Avx2 {
             output: &mut [T],
         ) -> Result<usize> {
             if let Some(fused) = bitmap_x86::select_zigzag::<T>() {
-                return decode_stream_using::<T, ZIGZAG, true>(
-                    input,
-                    Layout::Vertical128,
-                    output,
-                    packing::unpack_sse2::<T>,
-                    reconstruction_x86::zigzag_u16::<T>,
-                    Some(fused),
-                );
-            }
-            decode_stream_using::<T, ZIGZAG, true>(
-                input,
-                Layout::Vertical128,
-                output,
-                packing::unpack_sse2::<T>,
-                reconstruction_x86::zigzag_u16::<T>,
-                Some(move |wire: &[u8], dest: &mut [T], carry| {
+                stream(input, output, fused)
+            } else {
+                stream(input, output, |wire, dest, carry| {
                     avx2.bitmap_zigzag(popcnt, wire, dest, carry)
-                }),
-            )
+                })
+            }
         }
         // SAFETY: the receiver proves AVX2 and the second token proves POPCNT.
         #[allow(unsafe_code)]

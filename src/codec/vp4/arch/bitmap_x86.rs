@@ -137,8 +137,30 @@ fn expand<T: Word>(bitmap: &[u8; 16], upper: &[u8], e: u8, output: &mut [T; 128]
     _mm_movemask_epi8(bad) == 0
 }
 
-// The AVX2 stream uses the same parser and partial-error replay as the
-// VBMI2 path. Eight exceptions fit in one u64 even when e == 8.
+// Returning None replays the ordinary block decoder, which rewrites the
+// low bits and preserves partial output through the first bad exception.
+#[inline(always)]
+fn decode_zigzag_with<T: Word>(
+    input: &[u8],
+    output: &mut [T],
+    expand: impl FnOnce(&super::BitmapBlock<'_>, &[u8], &mut [T; 128], u8) -> Option<u64>,
+) -> super::FusedResult {
+    let output: &mut [T; 128] = output.try_into().ok()?;
+    if T::BITS != 16 || !matches!(input, [0x80..=0x86, 2..=8, ..]) {
+        return None;
+    }
+    let width = input[0] & 63;
+    let block = super::bitmap::parse_bitmap::<T>(input, width, 128).ok()?;
+    if width != 0 {
+        crate::codec::packing::unpack_sse2(block.low, width, super::Layout::Vertical128, output)
+            .ok()?;
+    }
+    // Include bytes beyond the upper span for kernels that can borrow a
+    // full load window after the two header bytes and 16-byte bitmap.
+    let carry = expand(&block, &input[18..], output, width)?;
+    Some(Ok((block.consumed, carry)))
+}
+
 impl crate::codec::backend::Avx2 {
     #[inline]
     pub(in crate::codec::vp4) fn bitmap_zigzag<T: Word>(
@@ -148,31 +170,10 @@ impl crate::codec::backend::Avx2 {
         output: &mut [T],
         previous: u64,
     ) -> super::FusedResult {
-        if T::BITS != 16 || output.len() != 128 || !matches!(input, [0x80..=0x86, 2..=8, ..]) {
-            return None;
-        }
-        let width = input[0] & 63;
-        let block = super::bitmap::parse_bitmap::<T>(input, width, 128).ok()?;
-        if width != 0 {
-            crate::codec::packing::unpack_sse2(
-                block.low,
-                width,
-                super::Layout::Vertical128,
-                output,
-            )
-            .ok()?;
-        }
-        // SAFETY: the receiver proves AVX2 and the stream supplies POPCNT.
-        let carry = unsafe {
-            expand_avx2(
-                &block,
-                &input[18..],
-                output.try_into().unwrap(),
-                previous,
-                width,
-            )
-        }?;
-        Some(Ok((block.consumed, carry)))
+        decode_zigzag_with(input, output, |block, wire, dest, width| {
+            // SAFETY: the receiver proves AVX2 and the stream supplies POPCNT.
+            unsafe { expand_avx2(block, wire, dest, previous, width) }
+        })
     }
 }
 
@@ -184,6 +185,7 @@ fn expand_avx2<T: Word>(
     previous: u64,
     width: u8,
 ) -> Option<u64> {
+    assert_eq!(T::BITS, 16);
     let e = usize::from(block.e);
     let mut copy;
     let padded = if let Some(bytes) = wire.get(..block.upper.len() + 8) {
@@ -239,9 +241,7 @@ fn expand_avx2<T: Word>(
     (_mm_movemask_epi8(bad) == 0).then_some(_mm_extract_epi16::<0>(carry) as u64)
 }
 
-// Select once per vertical Zigzag stream. Returning None on an invalid
-// upper value replays the ordinary block decoder, which rewrites the lows
-// and preserves partial output through the first bad exception.
+// Select the VBMI2 decoder once per vertical Zigzag stream.
 pub(super) fn select_zigzag<T: Word>() -> Option<impl Fn(&[u8], &mut [T], u64) -> super::FusedResult>
 {
     if T::BITS != 16 {
@@ -259,33 +259,10 @@ impl crate::codec::backend::Avx512Vbmi2 {
         output: &mut [T],
         previous: u64,
     ) -> super::FusedResult {
-        if output.len() != 128 || !matches!(input, [0x80..=0x86, 2..=8, ..]) {
-            return None;
-        }
-        // The 128-bit bitmap follows the two header bytes. Widths up to
-        // six cover common low planes in vertical temperature streams.
-        let width = input[0] & 63;
-        let block = super::bitmap::parse_bitmap::<T>(input, width, 128).ok()?;
-        if width > 0 {
-            crate::codec::packing::unpack_sse2(
-                block.low,
-                width,
-                super::Layout::Vertical128,
-                output,
-            )
-            .ok()?;
-        }
-        // SAFETY: Avx512Vbmi2 proves the expansion kernel's target features.
-        let carry = unsafe {
-            expand_zigzag(
-                &block,
-                &input[18..],
-                output.try_into().unwrap(),
-                previous,
-                width,
-            )
-        }?;
-        Some(Ok((block.consumed, carry)))
+        decode_zigzag_with(input, output, |block, wire, dest, width| {
+            // SAFETY: the receiver proves VBMI2 and its required features.
+            unsafe { expand_zigzag(block, wire, dest, previous, width) }
+        })
     }
 }
 
