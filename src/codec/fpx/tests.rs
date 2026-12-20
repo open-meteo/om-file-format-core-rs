@@ -42,7 +42,7 @@ fn check_transform<T: Word>() {
                 if let Some(avx2) = crate::codec::backend::Avx2::detect() {
                     actual.fill(sentinel);
                     assert_eq!(
-                        x86::transform(avx2, input, start, &mut actual[1..=count]),
+                        avx2.transform_fpx(input, start, &mut actual[1..=count]),
                         expected_shift
                     );
                     assert!(actual == expected, "count={count} shift={shift}");
@@ -101,10 +101,10 @@ fn dispatched_reconstruction_matches_scalar64() {
 fn ssse3_reconstruction_matches_scalar() {
     if let Some(ssse3) = crate::codec::backend::Ssse3::detect() {
         matches_scalar::<u32>(move |words, shift, start, output| {
-            x86::reconstruct::<u32>(ssse3, words, shift, start, output)
+            ssse3.reconstruct_fpx::<u32>(words, shift, start, output)
         });
         matches_scalar::<u64>(move |words, shift, start, output| {
-            x86::reconstruct::<u64>(ssse3, words, shift, start, output)
+            ssse3.reconstruct_fpx::<u64>(words, shift, start, output)
         });
     }
 }
@@ -152,18 +152,18 @@ fn portable_byte_reconstruction_matches_scalar() {
 fn byte_backends_match_scalar_at_every_tail_and_shift() {
     if let Some(ssse3) = crate::codec::backend::Ssse3::detect() {
         byte_backend_matches_scalar::<u32>(move |words, shift, start, output| {
-            x86::reconstruct_bytes_ssse3::<u32>(ssse3, words, shift, start, output)
+            ssse3.reconstruct_fpx_bytes::<u32>(words, shift, start, output)
         });
         byte_backend_matches_scalar::<u64>(move |words, shift, start, output| {
-            x86::reconstruct_bytes_ssse3::<u64>(ssse3, words, shift, start, output)
+            ssse3.reconstruct_fpx_bytes::<u64>(words, shift, start, output)
         });
     }
     if let Some(avx2) = crate::codec::backend::Avx2::detect() {
         byte_backend_matches_scalar::<u32>(move |words, shift, start, output| {
-            x86::reconstruct_bytes::<u32>(avx2, words, shift, start, output)
+            avx2.reconstruct_fpx_bytes::<u32>(words, shift, start, output)
         });
         byte_backend_matches_scalar::<u64>(move |words, shift, start, output| {
-            x86::reconstruct_bytes::<u64>(avx2, words, shift, start, output)
+            avx2.reconstruct_fpx_bytes::<u64>(words, shift, start, output)
         });
     }
 }
@@ -184,12 +184,13 @@ fn wasm_words_and_bytes_at_every_shift_tail_and_alignment() {
                 let mut actual = expected;
                 let reference = reconstruct_scalar(input, shift, start, &mut expected[1..=count]);
                 assert!(
-                    wasm::reconstruct(input, shift, start, &mut actual[1..=count]) == reference
+                    arch::wasm::reconstruct(input, shift, start, &mut actual[1..=count])
+                        == reference
                 );
                 assert!(actual == expected);
             }
             for skew in 0..16 {
-                check_byte_spans(input, start, skew, wasm::reconstruct_bytes);
+                check_byte_spans(input, start, skew, arch::wasm::reconstruct_bytes);
             }
         }
     }
