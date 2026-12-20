@@ -35,7 +35,7 @@ fn decode_rows<T: Copy>(
     }
 }
 
-const STRIP_BYTES: usize = 64;
+pub(crate) const STRIP_BYTES: usize = 64;
 const BAND_BYTES: usize = 16 * 1024;
 
 // Consume as many strips of N columns as fit. The fixed-size accumulator

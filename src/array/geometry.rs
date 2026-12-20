@@ -364,7 +364,16 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
                 self.chunk_start % self.width
             };
             let end = last_plane - col + self.rows * self.width;
-            chunk.filter::<true>(self.width, end, col..col + self.columns);
+            // A dense selection can take several passes where one full strip
+            // suffices. Only the requested columns are copied out of scratch.
+            let columns = if self.width * word == crate::delta2d::STRIP_BYTES
+                && self.columns > self.width / 2
+            {
+                0..self.width
+            } else {
+                col..col + self.columns
+            };
+            chunk.filter::<true>(self.width, end, columns);
             copy(self, scratch);
         }
         Ok(consumed)

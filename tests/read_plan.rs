@@ -399,12 +399,6 @@ fn selected_columns_accumulate_across_skipped_planes() {
     for word in [128u64, 1024, 4, 0, 3, 5, 7, 32, 3, 5, 7, 32] {
         record.extend(word.to_le_bytes());
     }
-    let plan = ReadPlan::contiguous(
-        VariableView::parse(&record).unwrap(),
-        &[1..3, 1..4, 2..6, 3..27],
-        IoLimits::default(),
-    )
-    .unwrap();
     let deltas: Vec<u16> = (0..3 * 5 * 7 * 32).map(|i| i % 32 + 1).collect();
     let mut payload = vec![0; deltas.len() * 3];
     let len = vp4::encode(
@@ -415,23 +409,31 @@ fn selected_columns_accumulate_across_skipped_planes() {
     )
     .unwrap();
     let index = slots(&[0, len as u64]);
-    let read = plan.index_reads().next().unwrap();
-    let batch = read.batches(&index).unwrap().next().unwrap().unwrap();
-    let mut scratch = Scratch::new(plan.buffer_size()).unwrap();
-    let mut output = vec![0u16; plan.output_len()];
-    batch
-        .decode(&payload[..len], &mut output, &mut scratch)
+    for columns in [3..27, 0..31, 1..32, 0..32] {
+        let plan = ReadPlan::contiguous(
+            VariableView::parse(&record).unwrap(),
+            &[1..3, 1..4, 2..6, columns.clone()],
+            IoLimits::default(),
+        )
         .unwrap();
-    let mut actual = output.into_iter();
-    for a in 1..3 {
-        for b in 1..4 {
-            for y in 2..6 {
-                let row = (a * 5 + b) * 7 + y;
-                for x in 3..27 {
-                    assert_eq!(actual.next(), Some((row + 1) * (x + 1)));
+        let read = plan.index_reads().next().unwrap();
+        let batch = read.batches(&index).unwrap().next().unwrap().unwrap();
+        let mut scratch = Scratch::new(plan.buffer_size()).unwrap();
+        let mut output = vec![0u16; plan.output_len()];
+        batch
+            .decode(&payload[..len], &mut output, &mut scratch)
+            .unwrap();
+        let mut actual = output.into_iter();
+        for a in 1..3 {
+            for b in 1..4 {
+                for y in 2..6 {
+                    let row = (a * 5 + b) * 7 + y;
+                    for x in columns.clone() {
+                        assert_eq!(actual.next(), Some((row + 1) * (x as u16 + 1)));
+                    }
                 }
             }
         }
+        assert_eq!(actual.next(), None);
     }
-    assert_eq!(actual.next(), None);
 }
