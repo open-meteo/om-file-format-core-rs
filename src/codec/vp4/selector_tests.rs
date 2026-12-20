@@ -102,7 +102,7 @@ fn cumulative_scores_preserve_mathematical_selection_and_ties() {
 
 #[test]
 fn narrow_histogram_matches_general_costs_at_every_density() {
-    for high in 1u16..=32 {
+    for high in (1u16..=32).chain([33, 63, 64, 65, 127, 128, 129, 254, 255, 256]) {
         let mut values = [0u16; 128];
         for i in 0..128 {
             values[i] = high;
