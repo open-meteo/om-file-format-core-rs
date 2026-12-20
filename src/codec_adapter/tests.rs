@@ -39,13 +39,13 @@ fn check_chunk(data: OmDataType_t, compression: OmCompression_t, input: &mut [u8
     let original = input.to_vec();
     let encoding = Encoding::new(data, compression).unwrap();
     let mut source = encoding.chunk(input).unwrap();
-    source.filter::<false>(columns);
+    source.filter::<false>(columns, original.len() / width, 0..columns);
     let used = source.encode(&mut encoded[..capacity]).unwrap();
     assert_eq!(encoded[capacity], 0xa5);
     let dest = output.as_mut_slice();
     let mut chunk = encoding.chunk(dest).unwrap();
     assert_eq!(chunk.decode(&encoded[..used]), Ok(used));
-    chunk.filter::<true>(columns);
+    chunk.filter::<true>(columns, original.len() / width, 0..columns);
     assert_eq!(dest, original);
     for prefix in 0..used {
         assert!(encoding
@@ -289,9 +289,9 @@ fn fpx64_filter_matches_public_xor_for_odd_and_even_shapes() {
         let mut data: Vec<_> = original.iter().copied().map(f64::from_bits).collect();
         crate::delta2d::delta2d_encode_xor_double(rows, width, &mut data);
         let mut bits = original.clone();
-        Chunk::Fpx64(&mut bits).filter::<false>(width);
+        Chunk::Fpx64(&mut bits).filter::<false>(width, rows * width, 0..width);
         assert!(bits.iter().zip(data).all(|(&b, x)| b == x.to_bits()));
-        Chunk::Fpx64(&mut bits).filter::<true>(width);
+        Chunk::Fpx64(&mut bits).filter::<true>(width, rows * width, 0..width);
         assert_eq!(bits, original);
     }
 }
