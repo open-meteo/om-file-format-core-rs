@@ -427,7 +427,7 @@ impl<U, R, F> block_decode::Kernels<U, R, F> {
             not(feature = "force-scalar")
         ))]
         if T::BITS == 16 && TRANSFORM == ZIGZAG && output.len() == 128 {
-            if let Some(&header @ 0x80..=0x82) = input.first() {
+            if let Some(&header @ 0x80..=0x86) = input.first() {
                 let b = header & 63;
                 let block = bitmap::parse_bitmap::<T>(input, b, 128)?;
                 if let Some(carry) = wasm::bitmap::<T, true>(&block, b, layout, output, previous)? {
@@ -555,7 +555,7 @@ pub(super) fn sparse<'a, T: Word>(
         not(feature = "force-scalar")
     ))]
     {
-        return wasm::sparse(input, count, k, high);
+        wasm::sparse(input, count, k, high)
     }
     #[cfg(not(all(
         target_arch = "wasm32",
