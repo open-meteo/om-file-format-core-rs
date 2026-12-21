@@ -63,3 +63,58 @@ fn short_fill_exact_ranges_and_nonuniform_bytes() {
         }
     }
 }
+
+#[test]
+fn bitmap_scan_matches_scalar_with_exact_and_borrowed_windows() {
+    use super::*;
+    for width in 0..=6 {
+        for e in 2..=8 {
+            for marks in [0x01, 0x80, 0x37, 0xff] {
+                let mut wire = vec![1u8, 0x80 | width, e];
+                wire.extend([marks; 16]);
+                let count = bitmap::bitmap_count(&wire[3..]);
+                let end = 19 + bytes(count, e);
+                wire.resize(end, 0);
+                for i in 0..count {
+                    let value = 1 + i * 43 % ((1 << e) - 1);
+                    for j in 0..usize::from(e) {
+                        let bit = i * usize::from(e) + j;
+                        wire[19 + bit / 8] |= (((value >> j) & 1) as u8) << (bit % 8);
+                    }
+                }
+                wire.extend((0..width * 16).map(|i| i.wrapping_mul(71)));
+                let len = wire.len();
+                wire.extend([0xcc; 8]);
+                for invalid in [false, true] {
+                    if invalid {
+                        wire[end - 1] &= (0xffu16 >> e) as u8;
+                    }
+                    for extra in [0, 7, 8] {
+                        let input = &wire[..len + extra];
+                        let mut expected = [0xcafeu16; 129];
+                        let mut actual = expected;
+                        // Bypass all stream hooks, including those compiled in on ARM.
+                        let block = bitmap::parse_bitmap::<u16>(&input[1..], width, 128).unwrap();
+                        expected[0] = 1;
+                        packing::unpack_portable(
+                            block.low,
+                            width,
+                            Layout::Vertical128,
+                            &mut expected[1..],
+                        )
+                        .unwrap();
+                        let reference = block.merge(width, &mut expected[1..]).map(|()| {
+                            zigzag_scalar(&mut expected[1..], 1);
+                            len
+                        });
+                        assert_eq!(reference.is_err(), invalid);
+                        let result =
+                            decode(input, Layout::Vertical128, Transform::Zigzag, &mut actual);
+                        assert_eq!(result, reference);
+                        assert_eq!(actual, expected);
+                    }
+                }
+            }
+        }
+    }
+}
