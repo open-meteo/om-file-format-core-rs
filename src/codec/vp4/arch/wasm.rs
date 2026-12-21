@@ -141,12 +141,22 @@ pub(super) fn bitmap<T: Word, const SCAN: bool>(
     if b > 6 || !(2..=8).contains(&block.e) {
         return Ok(None);
     }
-    let window = if block.e >= 4 { 8 } else { 4 };
-    if block.upper.len() < window {
-        return Ok(None);
-    }
     if b != 0 {
         super::packing::unpack_portable(block.low, b, layout, output)?;
+    }
+    Ok(expand_bitmap::<T, SCAN>(block, b, output, previous))
+}
+
+#[inline]
+pub(super) fn expand_bitmap<T: Word, const SCAN: bool>(
+    block: &super::BitmapBlock<'_>,
+    b: u8,
+    output: &mut [T],
+    previous: u64,
+) -> Option<u64> {
+    let window = if block.e >= 4 { 8 } else { 4 };
+    if block.upper.len() < window {
+        return None;
     }
     // Specialize field extraction by exception width. The low plane only
     // needs a uniform shift, so share each kernel across base widths.
@@ -154,11 +164,11 @@ pub(super) fn bitmap<T: Word, const SCAN: bool>(
         ($($e:literal),*) => {
             match block.e {
                 $($e => expand::<T, $e, SCAN>(block.bitmap, block.upper, output, previous, b.into()),)*
-                _ => unreachable!(),
+                _ => return None,
             }
         };
     }
-    Ok(widths!(2, 3, 4, 5, 6, 7, 8))
+    widths!(2, 3, 4, 5, 6, 7, 8)
 }
 
 // One vector of literals with at most one two-byte value. Any other

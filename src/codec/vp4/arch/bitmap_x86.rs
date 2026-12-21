@@ -145,10 +145,15 @@ fn decode_zigzag_with<T: Word>(
     output: &mut [T],
     expand: impl FnOnce(&super::BitmapBlock<'_>, &[u8], &mut [T; 128], u8) -> Option<u64>,
 ) -> super::FusedResult {
-    let output: &mut [T; 128] = output.try_into().ok()?;
-    if T::BITS != 16 || !matches!(input, [0x80..=0x86, 2..=8, ..]) {
+    if T::BITS != 16
+        || output.len() < super::MIN_BITMAP_TAIL
+        || !matches!(input, [0x80..=0x86, 2..=8, ..])
+    {
         return None;
     }
+    let Ok(output) = <&mut [T; 128]>::try_from(&mut *output) else {
+        return super::bitmap_tail(input, output, expand);
+    };
     let width = input[0] & 63;
     let block = super::bitmap::parse_bitmap::<T>(input, width, 128).ok()?;
     if width != 0 {
