@@ -65,44 +65,52 @@ fn short_fill_exact_ranges_and_nonuniform_bytes() {
 }
 
 #[test]
-fn bitmap_tail_matches_unpadded_block_with_carry() {
+#[cfg(not(miri))]
+fn horizontal_bitmap_tails_match_scalar() {
     use super::*;
-    for e in 2..=8 {
-        let mut wire = vec![37, 0x80, e];
-        wire.extend([0xff; 15]);
-        wire.push(0x7f);
-        wire.resize(19 + (127 * usize::from(e)).div_ceil(8), 0xff);
-        for invalid in 0..4 {
-            let mut input = wire.clone();
-            match invalid {
-                1 => input[18] |= 0x80,
-                2 => input[19] = 0,
-                3 => {
-                    input.pop();
+    for n in 1usize..128 {
+        for b in 0..=6u8 {
+            for e in 2..=8usize {
+                let mut wire = vec![37, 0x80 | b, e as u8];
+                let end = 3 + n.div_ceil(8);
+                wire.resize(end, 0x95);
+                wire[end - 1] &= 0xff >> ((8 - n % 8) % 8);
+                let k = bitmap::bitmap_count(&wire[3..]);
+                wire.resize(end + (k * e).div_ceil(8), 0xff);
+                wire.resize(wire.len() + (n * usize::from(b)).div_ceil(8), 0x69);
+                let check = |input: &[u8]| {
+                    let mut expected = [0xcafeu16; 130];
+                    let mut actual = expected;
+                    expected[0] = 37;
+                    let reference = decode_block_using::<u16, false>(
+                        &input[1..],
+                        Layout::Horizontal,
+                        &mut expected[1..=n],
+                        packing::unpack_portable,
+                    )
+                    .map(|used| {
+                        reconstruct_scalar::<u16, ZIGZAG>(&mut expected[1..=n], 37);
+                        used + 1
+                    });
+                    let result = decode(
+                        input,
+                        Layout::Vertical128,
+                        Transform::Zigzag,
+                        &mut actual[..=n],
+                    );
+                    assert_eq!(result, reference);
+                    assert_eq!(actual, expected);
+                };
+                check(&wire);
+                check(&wire[..wire.len() - 1]);
+                if n % 8 != 0 {
+                    wire[end - 1] |= 0x80;
+                    check(&wire);
+                    wire[end - 1] &= 0x7f;
                 }
-                _ => {}
+                wire[end] = 0;
+                check(&wire);
             }
-            let mut expected = [0xcafeu16; 129];
-            expected[0] = 37;
-            let reference = decode_block_using::<u16, false>(
-                &input[1..],
-                Layout::Horizontal,
-                &mut expected[1..128],
-                packing::unpack_portable,
-            )
-            .map(|n| {
-                reconstruct_scalar::<u16, ZIGZAG>(&mut expected[1..128], 37);
-                1 + n
-            });
-            let mut out = [0xcafeu16; 129];
-            let result = decode(
-                &input,
-                Layout::Vertical128,
-                Transform::Zigzag,
-                &mut out[..128],
-            );
-            assert_eq!(result, reference);
-            assert_eq!(out, expected);
         }
     }
 }

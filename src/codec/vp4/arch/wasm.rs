@@ -35,22 +35,27 @@ pub(super) fn zigzag<T: Word>(values: &mut [T], previous: u64) -> u64 {
 // Duplicate the byte pair covering each field, multiply by a power of
 // two to align its top bit at bit 15, then discard the bits below it.
 #[inline]
-fn fields<const E: usize>(word: u32, scale: v128) -> v128 {
-    let x = u32x4_splat(word);
+fn fields<const E: usize>(word: u64, scale: v128) -> v128 {
+    let x = u64x2_splat(word);
     let pairs = match E {
         2 => u16x8_splat(word as u16),
         3 => i8x16_shuffle::<0, 1, 0, 1, 0, 1, 0, 1, 1, 2, 1, 2, 1, 2, 1, 2>(x, x),
         4 => i16x8_shuffle::<0, 0, 0, 0, 1, 1, 1, 1>(x, x),
+        5 => i8x16_shuffle::<0, 1, 0, 1, 1, 2, 1, 2, 2, 3, 3, 4, 3, 4, 4, 5>(x, x),
+        6 => i8x16_shuffle::<0, 1, 0, 1, 1, 2, 2, 3, 3, 4, 3, 4, 4, 5, 5, 6>(x, x),
+        7 => i8x16_shuffle::<0, 1, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7>(x, x),
+        8 => return u16x8_extend_low_u8x16(x),
         _ => unreachable!(),
     };
     u16x8_shr(i16x8_mul(pairs, scale), 16 - E as u32)
 }
 
-fn expand<T: Word, const E: usize, const B: u32, const SCAN: bool>(
+fn expand<T: Word, const E: usize, const SCAN: bool>(
     bitmap: &[u8],
     upper: &[u8],
     output: &mut [T],
     previous: u64,
+    base: u32,
 ) -> Option<u64> {
     let mut carry = u16x8_splat(previous as u16);
     assert_eq!(T::BITS, 16);
@@ -60,13 +65,20 @@ fn expand<T: Word, const E: usize, const B: u32, const SCAN: bool>(
     // i16x8.mul into eight scalar shifts with lane extracts and inserts.
     // For field i the exponent is 16 - (i + 1) * E plus the bit
     // offset of the selected byte pair within the packed word.
-    let scale = core::hint::black_box(match E {
-        2 => u16x8(16384, 4096, 1024, 256, 64, 16, 4, 1),
-        3 => u16x8(8192, 1024, 128, 16, 512, 64, 8, 1),
-        4 => u16x8(4096, 256, 16, 1, 4096, 256, 16, 1),
-        _ => unreachable!(),
-    });
-    let last = upper.len() - if E == 4 { 8 } else { 4 };
+    let scale = if E == 8 {
+        u16x8_splat(0) // Byte-aligned fields need no scaling.
+    } else {
+        core::hint::black_box(match E {
+            2 => u16x8(16384, 4096, 1024, 256, 64, 16, 4, 1),
+            3 => u16x8(8192, 1024, 128, 16, 512, 64, 8, 1),
+            4 => u16x8(4096, 256, 16, 1, 4096, 256, 16, 1),
+            5 => u16x8(2048, 64, 512, 16, 128, 1024, 32, 256),
+            6 => u16x8(1024, 16, 64, 256, 1024, 16, 64, 256),
+            7 => u16x8(512, 4, 8, 16, 32, 64, 128, 256),
+            _ => unreachable!(),
+        })
+    };
+    let last = upper.len() - if E >= 4 { 8 } else { 4 };
     let mut bit = 0usize;
     let mut invalid = u16x8_splat(0);
     // Group two masks so LLVM unrolls the inner loop without duplicating
@@ -78,16 +90,16 @@ fn expand<T: Word, const E: usize, const B: u32, const SCAN: bool>(
         .zip(output.as_chunks_mut::<16>().0)
     {
         for (&mask, group) in masks.iter().zip(groups.as_chunks_mut::<8>().0) {
-            // Clamp the final window to the exact end. Eight fields span at
-            // most 32 bits. A trailing empty group can shift by 64 and uses
-            // none of the resulting fields.
+            // Eight fields plus up to seven leading bits fit in 32 bits for
+            // E <= 3 and 64 bits for E <= 7. E = 8 is always byte-aligned.
+            // Clamp at the end. Only empty masks can shift by a full word.
             let start = (bit / 8).min(last);
             let shift = (bit - start * 8) as u32;
-            let word = if E == 4 {
+            let word = if E >= 4 {
                 u64::from_le_bytes(upper[start..start + 8].try_into().unwrap()).wrapping_shr(shift)
-                    as u32
             } else {
                 u32::from_le_bytes(upper[start..start + 4].try_into().unwrap()).wrapping_shr(shift)
+                    as u64
             };
             bit += mask.count_ones() as usize * E;
             let indices = load(&EXPAND[mask as usize]);
@@ -98,10 +110,10 @@ fn expand<T: Word, const E: usize, const B: u32, const SCAN: bool>(
                 invalid,
                 v128_andnot(i16x8_eq(values, u16x8_splat(0)), indices),
             );
-            let merged = if B == 0 {
+            let merged = if base == 0 {
                 values
             } else {
-                v128_or(load(group), i16x8_shl(values, B))
+                v128_or(load(group), i16x8_shl(values, base))
             };
             if SCAN {
                 let sums = prefix(merged, carry);
@@ -126,27 +138,37 @@ pub(super) fn bitmap<T: Word, const SCAN: bool>(
     output: &mut [T],
     previous: u64,
 ) -> super::Result<Option<u64>> {
-    let map = block.bitmap;
-    let high = block.upper;
-    let e = block.e;
-    if high.len() < if e == 4 { 8 } else { 4 } {
+    if b > 6 || !(2..=8).contains(&block.e) {
         return Ok(None);
     }
     if b != 0 {
-        if !matches!((b, e), (1, 2..=3) | (2, 2)) {
-            return Ok(None);
-        }
         super::packing::unpack_portable(block.low, b, layout, output)?;
     }
-    Ok(match (b, e) {
-        (0, 2) => expand::<T, 2, 0, SCAN>(map, high, output, previous),
-        (0, 3) => expand::<T, 3, 0, SCAN>(map, high, output, previous),
-        (0, 4) => expand::<T, 4, 0, SCAN>(map, high, output, previous),
-        (1, 2) => expand::<T, 2, 1, SCAN>(map, high, output, previous),
-        (1, 3) => expand::<T, 3, 1, SCAN>(map, high, output, previous),
-        (2, 2) => expand::<T, 2, 2, SCAN>(map, high, output, previous),
-        _ => None,
-    })
+    Ok(expand_bitmap::<T, SCAN>(block, b, output, previous))
+}
+
+#[inline]
+pub(super) fn expand_bitmap<T: Word, const SCAN: bool>(
+    block: &super::BitmapBlock<'_>,
+    b: u8,
+    output: &mut [T],
+    previous: u64,
+) -> Option<u64> {
+    let window = if block.e >= 4 { 8 } else { 4 };
+    if block.upper.len() < window {
+        return None;
+    }
+    // Specialize field extraction by exception width. The low plane only
+    // needs a uniform shift, so share each kernel across base widths.
+    macro_rules! widths {
+        ($($e:literal),*) => {
+            match block.e {
+                $($e => expand::<T, $e, SCAN>(block.bitmap, block.upper, output, previous, b.into()),)*
+                _ => return None,
+            }
+        };
+    }
+    widths!(2, 3, 4, 5, 6, 7, 8)
 }
 
 // One vector of literals with at most one two-byte value. Any other

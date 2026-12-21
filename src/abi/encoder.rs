@@ -1,7 +1,7 @@
 //! C encoder state and entry points. Shared geometry and row traversal live in [crate::array].
+use core::ffi::c_void;
 use core::mem::size_of;
 use core::slice;
-use std::ffi::c_void;
 
 use crate::array::{Extents, Region, Source};
 use crate::common::{
@@ -398,8 +398,8 @@ pub unsafe extern "C" fn om_encoder_compress_lut(
     // and the caller provides disjoint storage. Initialize only the padded
     // slots before borrowing them, leaving the trailing reserve untouched.
     let output = unsafe {
-        std::ptr::write_bytes(out, 0, size);
-        std::slice::from_raw_parts_mut(out, size)
+        core::ptr::write_bytes(out, 0, size);
+        core::slice::from_raw_parts_mut(out, size)
     };
     if crate::codec_adapter::write_lut(values, output).is_err() {
         return 0;

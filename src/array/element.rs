@@ -59,6 +59,7 @@ impl Scratch {
     }
 
     /// Borrow all initialized scratch bytes, including any unused suffix.
+    #[allow(unsafe_code)]
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
         // SAFETY: Block is exactly 64 bytes and all bit patterns are valid. The
         // exclusive borrow covers at most the initialized allocation.
@@ -143,6 +144,7 @@ impl Samples {
     }
 
     #[inline]
+    #[allow(unsafe_code)]
     pub fn store<T: Element>(
         &self,
         region: &Region<impl Axes + ?Sized>,
@@ -164,6 +166,7 @@ impl Samples {
     }
 
     #[inline]
+    #[allow(unsafe_code)]
     pub fn restore<T: Element>(
         &self,
         region: &Region<impl Axes + ?Sized>,

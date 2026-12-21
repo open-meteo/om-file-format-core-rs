@@ -5,6 +5,57 @@
 use super::bitmap::BitmapBlock;
 use super::*;
 
+// A full scan costs more than scalar merging on small tails. Include the
+// 63 residuals left by a 64-value Zigzag stream.
+#[cfg(all(
+    not(feature = "force-scalar"),
+    any(
+        target_arch = "x86_64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    )
+))]
+const MIN_BITMAP_TAIL: usize = 63;
+
+// Adapt a horizontal tail to a full-width fused bitmap scan. Validate the
+// actual bitmap first and commit only on success so errors can be replayed.
+#[cfg(all(
+    not(feature = "force-scalar"),
+    any(
+        target_arch = "x86_64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    )
+))]
+#[inline(never)]
+fn bitmap_tail<T: Word>(
+    input: &[u8],
+    output: &mut [T],
+    expand: impl FnOnce(&BitmapBlock<'_>, &[u8], &mut [T; 128], u8) -> Option<u64>,
+) -> FusedResult {
+    let width = input[0] & 63;
+    let block = bitmap::parse_bitmap::<T>(input, width, output.len()).ok()?;
+    let upper = &input[2 + block.bitmap.len()..];
+    let mut mask = [0; 16];
+    mask[..block.bitmap.len()].copy_from_slice(block.bitmap);
+    let mut padded = [T::default(); 128];
+    if width != 0 {
+        packing::unpack_portable(
+            block.low,
+            width,
+            Layout::Horizontal,
+            &mut padded[..output.len()],
+        )
+        .ok()?;
+    }
+    let block = BitmapBlock {
+        bitmap: &mask,
+        ..block
+    };
+    // Padded lanes have zero residuals, so the final carry is unchanged.
+    let carry = expand(&block, upper, &mut padded, width)?;
+    output.copy_from_slice(&padded[..output.len()]);
+    Some(Ok((block.consumed, carry)))
+}
+
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
 #[allow(unsafe_code)]
 mod reconstruction_x86;
@@ -382,7 +433,7 @@ pub(super) fn try_expand_wide<T: Word>(
 }
 
 impl<U, R, F> block_decode::Kernels<U, R, F> {
-    /// Attempt full-block reconstruction. A miss leaves the ordinary parser
+    /// Attempt fused reconstruction. A miss leaves the ordinary parser
     /// in charge of the block, while errors propagate without retrying.
     #[inline(always)]
     pub(super) fn try_fused<T: Word, const TRANSFORM: u8, const AVX2: bool>(
@@ -426,8 +477,14 @@ impl<U, R, F> block_decode::Kernels<U, R, F> {
             target_feature = "simd128",
             not(feature = "force-scalar")
         ))]
-        if T::BITS == 16 && TRANSFORM == ZIGZAG && output.len() == 128 {
-            if let Some(&header @ 0x80..=0x82) = input.first() {
+        if T::BITS == 16 && TRANSFORM == ZIGZAG && output.len() >= MIN_BITMAP_TAIL {
+            if let Some(&header @ 0x80..=0x86) = input.first() {
+                if output.len() != 128 {
+                    return bitmap_tail(input, output, |block, _, dest, b| {
+                        wasm::expand_bitmap::<T, true>(block, b, dest, previous)
+                    })
+                    .transpose();
+                }
                 let b = header & 63;
                 let block = bitmap::parse_bitmap::<T>(input, b, 128)?;
                 if let Some(carry) = wasm::bitmap::<T, true>(&block, b, layout, output, previous)? {
@@ -555,7 +612,7 @@ pub(super) fn sparse<'a, T: Word>(
         not(feature = "force-scalar")
     ))]
     {
-        return wasm::sparse(input, count, k, high);
+        wasm::sparse(input, count, k, high)
     }
     #[cfg(not(all(
         target_arch = "wasm32",

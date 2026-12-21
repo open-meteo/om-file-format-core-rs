@@ -4,6 +4,7 @@ pub use crate::{OmCompression_t, OmDataType_t, OmError_t, LUT_CHUNK_COUNT};
 /// Pass a valid error discriminant. The returned static string must never be modified or
 /// freed.
 #[cfg_attr(feature = "c-abi", no_mangle)]
+#[allow(unsafe_code)]
 pub unsafe extern "C" fn om_error_string(error: OmError_t) -> *const core::ffi::c_char {
     error.message().as_ptr()
 }
@@ -54,6 +55,7 @@ impl<T> Store<T> for core::mem::MaybeUninit<T> {
 }
 
 #[inline(always)]
+#[allow(unsafe_code)]
 fn copy_float_to_int16_impl(
     src: &[f32],
     dst: &mut [impl Store<i16>],
@@ -80,6 +82,7 @@ fn copy_float_to_int16_impl(
 }
 
 #[inline(always)]
+#[allow(unsafe_code)]
 fn copy_float_to_int32_impl(
     src: &[f32],
     dst: &mut [impl Store<i32>],
@@ -107,6 +110,7 @@ fn copy_float_to_int32_impl(
 }
 
 #[inline(always)]
+#[allow(unsafe_code)]
 fn copy_double_to_int64_impl(
     src: &[f64],
     dst: &mut [impl Store<i64>],
@@ -247,6 +251,7 @@ macro_rules! conversions {
 }
 
 #[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
 mod conversion_x86 {
     use super::Store;
     use crate::codec::backend::{Avx2, Avx512Conversions};
@@ -327,4 +332,5 @@ pub fn om_common_copy_int16_to_float_log10(src: &[i16], dst: &mut [f32], scale_f
 mod tests;
 
 /// Raw-pointer compatibility exports; slice-based conversions remain in this module.
+#[allow(unsafe_code)]
 pub mod ffi;

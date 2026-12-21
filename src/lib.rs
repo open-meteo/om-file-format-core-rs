@@ -13,8 +13,9 @@
 //! scheduling belong to the caller. The [encoder] and [decoder] modules
 //! expose the raw ABI for foreign callers.
 
-#![deny(unsafe_op_in_unsafe_fn)]
+#![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
+#[allow(unsafe_code)]
 mod abi;
 pub mod array;
 pub mod common;

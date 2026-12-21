@@ -31,10 +31,10 @@ fn compare_all<T: Word>(input: &[u8], count: usize) {
     {
         check(&|out| baseline(packing::unpack_sse2, out));
         if let Some(ssse3) = crate::codec::backend::Ssse3::detect() {
-            check(&|out| decode_ssse3(ssse3, input, start, out));
+            check(&|out| ssse3.decode_fpx(input, start, out));
         }
         if let Some(avx2) = crate::codec::backend::Avx2::detect() {
-            check(&|out| decode_avx2(avx2, input, start, out));
+            check(&|out| avx2.decode_fpx(input, start, out));
         }
     }
 }

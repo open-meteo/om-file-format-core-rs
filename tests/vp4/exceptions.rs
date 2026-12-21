@@ -399,6 +399,16 @@ fn u16_bitmap_all_lane_masks_and_zero_upper_replay() {
         (1, 2),
         (1, 3),
         (2, 2),
+        (2, 3),
+        (3, 4),
+        (0, 5),
+        (4, 5),
+        (0, 6),
+        (5, 6),
+        (0, 7),
+        (6, 7),
+        (0, 8),
+        (6, 8),
         (14, 2),
         (13, 3),
         (12, 4),
@@ -424,7 +434,7 @@ fn u16_bitmap_all_lane_masks_and_zero_upper_replay() {
                 .filter(|i| wire[3 + i / 8] & (1 << (i % 8)) != 0)
                 .collect();
             let highs: Vec<u16> = (0..positions.len())
-                .map(|i| 1 + i as u16 % ((1 << width) - 1))
+                .map(|i| 1 + (i as u16 * 43 + u16::from(mask)) % ((1 << width) - 1))
                 .collect();
             let end = 19 + (positions.len() * width as usize).div_ceil(8);
             wire.resize(end + 16 * base as usize, 0);
@@ -479,6 +489,40 @@ fn u16_bitmap_all_lane_masks_and_zero_upper_replay() {
                 }
                 assert_eq!(out[2..130], expected);
                 assert_eq!([out[0], out[1], out[130]], [0xabcd, 0, 0xabcd]);
+            }
+        }
+    }
+}
+
+#[test]
+fn u16_bitmap_wide_upper_windows_at_exact_end() {
+    for width in 5..=8u8 {
+        for count in 1..=16usize {
+            // Exercise both sides of the eight-byte window threshold,
+            // including trailing empty groups after a full final byte.
+            let mut wire = vec![1, 0x80, width];
+            wire.extend_from_slice(&((1u128 << count) - 1).to_le_bytes());
+            let high = (1u16 << width) - 1;
+            wire.resize(19 + (count * usize::from(width)).div_ceil(8), 0);
+            packing::pack(
+                &[high; 16][..count],
+                width,
+                Layout::Horizontal,
+                &mut wire[19..],
+            )
+            .unwrap();
+            let mut out = [0u16; 129];
+            let decode = |input: &[u8], out: &mut [u16]| {
+                vp4::decode(input, Layout::Vertical128, vp4::Transform::Zigzag, out)
+            };
+            assert_eq!(
+                decode(&wire[..wire.len() - 1], &mut out),
+                Err(Error::Truncated)
+            );
+            assert_eq!(decode(&wire, &mut out), Ok(wire.len()));
+            for (i, &value) in out.iter().enumerate() {
+                let delta = (i.min(count) as u16) << (width - 1);
+                assert_eq!(value, 1u16.wrapping_sub(delta));
             }
         }
     }

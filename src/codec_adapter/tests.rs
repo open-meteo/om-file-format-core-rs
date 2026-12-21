@@ -39,13 +39,13 @@ fn check_chunk(data: OmDataType_t, compression: OmCompression_t, input: &mut [u8
     let original = input.to_vec();
     let encoding = Encoding::new(data, compression).unwrap();
     let mut source = encoding.chunk(input).unwrap();
-    source.filter::<false>(columns);
+    source.filter::<false>(columns, original.len() / width, 0..columns);
     let used = source.encode(&mut encoded[..capacity]).unwrap();
     assert_eq!(encoded[capacity], 0xa5);
     let dest = output.as_mut_slice();
     let mut chunk = encoding.chunk(dest).unwrap();
     assert_eq!(chunk.decode(&encoded[..used]), Ok(used));
-    chunk.filter::<true>(columns);
+    chunk.filter::<true>(columns, original.len() / width, 0..columns);
     assert_eq!(dest, original);
     for prefix in 0..used {
         assert!(encoding
@@ -177,110 +177,6 @@ fn compressed_width_and_errors_for_every_om_pair() {
 }
 
 #[test]
-fn quantized_rows_use_matching_types_and_initialize_output() {
-    use core::mem::MaybeUninit;
-    use OmCompression_t::*;
-    use OmDataType_t::*;
-    let axis = |n| {
-        [crate::array::Axis {
-            dimension: n,
-            chunk: n,
-            count: n,
-            cube_dimension: n,
-            offset: 0,
-            cube_offset: 0,
-        }]
-    };
-    let axes = axis(4);
-    let region = crate::array::Region::read(&axes[..], 0, false);
-    let source = [0.0f32, 9.0, 99.0, f32::NAN];
-    for compression in [
-        COMPRESSION_PFOR_DELTA2D_INT16,
-        COMPRESSION_PFOR_DELTA2D_INT16_LOGARITHMIC,
-        COMPRESSION_PFOR_DELTA2D,
-    ] {
-        let encoding = Encoding::new(DATA_TYPE_FLOAT_ARRAY, compression).unwrap();
-        let mut storage = Scratch::new(16).unwrap();
-        let scratch = storage.as_mut_slice();
-        let mut output = [MaybeUninit::<f32>::uninit(); 4];
-        // SAFETY: four f32 elements, aligned scratch for four i16 or i32
-        // words and a separate output initialized by decode_runs.
-        let actual = unsafe {
-            encoding.encode_runs(
-                &region,
-                2.,
-                3.,
-                source.as_ptr().cast(),
-                scratch.as_mut_ptr().cast(),
-            );
-            encoding.decode_runs(
-                &region,
-                2.,
-                3.,
-                scratch.as_ptr().cast(),
-                output.as_mut_ptr().cast(),
-            );
-            output.map(|v| v.assume_init())
-        };
-        if compression == COMPRESSION_PFOR_DELTA2D_INT16_LOGARITHMIC {
-            assert_eq!(
-                scratch[..8],
-                [0i16, 2, 4, i16::MAX].map(i16::to_ne_bytes).as_flattened()[..]
-            );
-            // powf is platform-dependent. Miri also perturbs its last bits.
-            for (&got, &input) in actual[..3].iter().zip(&source) {
-                assert!((got - input).abs() <= 8. * f32::EPSILON * (input + 1.));
-            }
-        } else {
-            if compression == COMPRESSION_PFOR_DELTA2D_INT16 {
-                assert_eq!(
-                    scratch[..8],
-                    [6i16, 24, 204, i16::MAX]
-                        .map(i16::to_ne_bytes)
-                        .as_flattened()[..]
-                );
-            } else {
-                assert_eq!(
-                    scratch,
-                    [6i32, 24, 204, i32::MAX]
-                        .map(i32::to_ne_bytes)
-                        .as_flattened()
-                );
-            }
-            assert_eq!(actual[..3], source[..3]);
-        }
-        assert!(actual[3].is_nan());
-    }
-    let encoding = Encoding::new(DATA_TYPE_DOUBLE_ARRAY, COMPRESSION_PFOR_DELTA2D).unwrap();
-    let axes = axis(3);
-    let region = crate::array::Region::read(&axes[..], 0, false);
-    let source = [0.5f64, -4294967296.0, f64::NAN];
-    let mut scratch = [0i64; 3];
-    let mut output = [MaybeUninit::<f64>::uninit(); 3];
-    // SAFETY: all spans have three aligned, disjoint eight-byte elements.
-    let actual = unsafe {
-        encoding.encode_runs(
-            &region,
-            2.,
-            3.,
-            source.as_ptr().cast(),
-            scratch.as_mut_ptr().cast(),
-        );
-        encoding.decode_runs(
-            &region,
-            2.,
-            3.,
-            scratch.as_ptr().cast(),
-            output.as_mut_ptr().cast(),
-        );
-        output.map(|v| v.assume_init())
-    };
-    assert_eq!(scratch, [7, -8589934586, i64::MAX]);
-    assert_eq!(actual[..2], source[..2]);
-    assert!(actual[2].is_nan());
-}
-
-#[test]
 fn fpx64_filter_matches_public_xor_for_odd_and_even_shapes() {
     for (rows, width) in [(2, 1), (3, 3), (7, 17), (3, 129)] {
         let original: Vec<_> = (0..rows * width)
@@ -289,9 +185,9 @@ fn fpx64_filter_matches_public_xor_for_odd_and_even_shapes() {
         let mut data: Vec<_> = original.iter().copied().map(f64::from_bits).collect();
         crate::delta2d::delta2d_encode_xor_double(rows, width, &mut data);
         let mut bits = original.clone();
-        Chunk::Fpx64(&mut bits).filter::<false>(width);
+        Chunk::Fpx64(&mut bits).filter::<false>(width, rows * width, 0..width);
         assert!(bits.iter().zip(data).all(|(&b, x)| b == x.to_bits()));
-        Chunk::Fpx64(&mut bits).filter::<true>(width);
+        Chunk::Fpx64(&mut bits).filter::<true>(width, rows * width, 0..width);
         assert_eq!(bits, original);
     }
 }

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use super::{Compression, DataType, Error, HeaderType};
 
 /// A borrowed little-endian integer array. Wire bytes need not be aligned.
