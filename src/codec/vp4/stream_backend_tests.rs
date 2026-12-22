@@ -422,23 +422,32 @@ fn vertical_bitmap_zigzag_planes_match_scalar() {
 }
 
 #[test]
-fn split_full_u16_matches_scalar_with_scratch_canaries() {
-    let splitter = arch::Splitter::select::<u16>();
+fn split_full_matches_scalar_with_scratch_canaries() {
+    check_split::<u16>();
+    check_split::<u32>();
+}
+
+fn check_split<T: Word + core::fmt::Debug>() {
+    let splitter = arch::Splitter::select::<T>();
     if matches!(splitter, arch::Splitter::Standard) {
         return;
     }
-    for b in 0..16 {
+    for b in 0..T::BITS {
         for density in 0..=128 {
-            let mask = (1u16 << b) - 1;
-            let input: [u16; 128] = core::array::from_fn(|i| {
-                let x = (i as u16).wrapping_mul(0x9e37);
-                if i * 37 % 128 < density {
+            let mask = (1u64 << b) - 1;
+            let input: [T; 128] = core::array::from_fn(|i| {
+                let x = (i as u64) * 0x9e37_9e37;
+                T::from_u64(if i * 37 % 128 < density {
                     x | (1 << b)
                 } else {
                     x & mask
-                }
+                })
             });
-            let mut expected = ([0xabcd; 128], [0xbabe; 128], [0xff; 16]);
+            let mut expected = (
+                [T::from_u64(0xabcd); 128],
+                [T::from_u64(0xbabe); 128],
+                [0xff; 16],
+            );
             let mut actual = expected;
             let count =
                 block_encode::split(&input, b, &mut expected.0, &mut expected.1, &mut expected.2);
