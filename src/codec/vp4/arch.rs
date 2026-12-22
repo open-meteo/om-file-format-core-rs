@@ -546,7 +546,7 @@ pub(super) enum Splitter {
 impl Splitter {
     #[inline]
     pub(super) fn select<T: Word>() -> Self {
-        if T::BITS != 16 {
+        if !matches!(T::BITS, 16 | 32) {
             return Self::Standard;
         }
         #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
@@ -566,7 +566,7 @@ impl Splitter {
         bitmap: &mut [u8; 16],
     ) -> usize {
         #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        if let (Self::Vbmi2(cpu), 16, Ok(full)) = (self, T::BITS, values.try_into()) {
+        if let (Self::Vbmi2(cpu), Ok(full)) = (self, values.try_into()) {
             return cpu.split_full(full, b, low, high, bitmap);
         }
         // A constant zero base lets LLVM discard unused low words.
