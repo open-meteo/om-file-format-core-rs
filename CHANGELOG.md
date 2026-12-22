@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1-alpha.1](https://github.com/open-meteo/om-file-format-core-rs/compare/0.1.0-alpha.1...0.1.1-alpha.1) (2026-12-22)
+
+
+### Performance Improvements
+
+* compact 32-bit VP4 exceptions in registers on AVX-512 ([#40](https://github.com/open-meteo/om-file-format-core-rs/issues/40)) ([9cacc84](https://github.com/open-meteo/om-file-format-core-rs/commit/9cacc8445d078cc6ce8981f9bfded84f7517b12c))
+* compact VP4 exceptions in registers before storing on AVX-512 ([#39](https://github.com/open-meteo/om-file-format-core-rs/issues/39)) ([1cd87a1](https://github.com/open-meteo/om-file-format-core-rs/commit/1cd87a169e41d079591a979a6843f92a1c08f050))
+* fill empty VP4 bitmap groups with the running predictor ([#42](https://github.com/open-meteo/om-file-format-core-rs/issues/42)) ([65480e5](https://github.com/open-meteo/om-file-format-core-rs/commit/65480e5e0ffb9e4be133d1dabaf1b46084c0783a))
+
 ## [0.1.0-alpha.1](https://github.com/open-meteo/om-file-format-core-rs/compare/0.1.0-alpha...0.1.0-alpha.1) (2026-12-21)
 
 
