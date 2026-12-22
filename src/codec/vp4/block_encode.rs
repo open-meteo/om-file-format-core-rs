@@ -6,16 +6,6 @@ use super::{bytes, integer, layout_for, mask, packing, Error, Layout, Result, Wo
 // Inlining through split and selection lets the stream target features
 // apply to the portable loops without separate intrinsic implementations.
 #[inline(always)]
-pub(in crate::codec) fn encode_block_using<T: Word>(
-    values: &[T],
-    layout: Layout,
-    out: &mut [u8],
-    pack: packing::Packer<T>,
-) -> Result<usize> {
-    encode_selected(values, layout, out, pack, Splitter::Standard)
-}
-
-#[inline(always)]
 pub(super) fn encode_selected<T: Word>(
     values: &[T],
     layout: Layout,

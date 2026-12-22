@@ -162,7 +162,7 @@ fn encode_using<T: Word>(
     let mut scratch = [T::default(); 128];
     let mut previous = start;
     let mut written = 0usize;
-    let pack = packing::select_packer::<T>(Layout::Vertical128);
+    let encode_block = vp4::block_encoder::<T>(Layout::Vertical128);
     for block in input.chunks(128) {
         let words = &mut scratch[..block.len()];
         let shift = transform(block, previous, words);
@@ -176,7 +176,7 @@ fn encode_using<T: Word>(
             written += 1;
             continue;
         }
-        let bytes = vp4::encode_block_using(words, layout(block.len()), &mut out[written..], pack)?;
+        let bytes = encode_block(words, &mut out[written..])?;
         written = written.checked_add(bytes).ok_or(Error::Overflow)?;
     }
     Ok(written)

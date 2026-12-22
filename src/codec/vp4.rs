@@ -15,7 +15,6 @@ mod selector;
 mod vbyte;
 
 pub(super) use block_decode::{bitmap_runs, decode_block_using};
-pub(super) use block_encode::encode_block_using;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Transform {
@@ -83,7 +82,16 @@ pub fn max_encoded_len<T: Word>(count: usize) -> Result<usize> {
 
 /// Encode up to 128 untransformed residuals. Short blocks are horizontal.
 pub fn encode_block<T: Word>(values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
-    encode_block_using(values, layout, out, packing::select_packer::<T>(layout))
+    let pack = packing::select_packer::<T>(layout);
+    block_encode::encode_selected(values, layout, out, pack, arch::Splitter::Standard)
+}
+
+/// Select the packer and exception splitter once for the whole VP4 or FPX stream.
+#[inline]
+pub(super) fn block_encoder<T: Word>(layout: Layout) -> impl Fn(&[T], &mut [u8]) -> Result<usize> {
+    let pack = packing::select_packer::<T>(layout);
+    let splitter = arch::Splitter::select::<T>();
+    move |values, out| block_encode::encode_selected(values, layout, out, pack, splitter)
 }
 
 /// Decode one externally sized block without reading padding beyond its end.
@@ -124,12 +132,10 @@ fn encode_stream<T: Word>(
     };
     let mut previous = values[0];
     let word_mask = mask(T::BITS);
-    let pack = packing::select_packer::<T>(layout);
-    let splitter = arch::Splitter::select::<T>();
+    let encode_block = block_encoder::<T>(layout);
     for chunk in remaining.chunks(128) {
         if transform == Transform::Plain {
-            offset +=
-                block_encode::encode_selected(chunk, layout, &mut out[offset..], pack, splitter)?;
+            offset += encode_block(chunk, &mut out[offset..])?;
         } else {
             let mut residuals = [T::default(); 128];
             for (&value, residual) in chunk.iter().zip(&mut residuals) {
@@ -145,13 +151,7 @@ fn encode_stream<T: Word>(
                 *residual = T::from_u64(encoded);
                 previous = value;
             }
-            offset += block_encode::encode_selected(
-                &residuals[..chunk.len()],
-                layout,
-                &mut out[offset..],
-                pack,
-                splitter,
-            )?;
+            offset += encode_block(&residuals[..chunk.len()], &mut out[offset..])?;
         }
     }
     Ok(offset)
