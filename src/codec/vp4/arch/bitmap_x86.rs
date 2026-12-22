@@ -311,6 +311,12 @@ fn expand_zigzag<T: Word>(
         .zip(block.bitmap.as_chunks::<4>().0)
     {
         let marked = u32::from_le_bytes(group);
+        if width == 0 && marked == 0 {
+            // No residuals in this group. The predictor stays constant.
+            let value = _mm_extract_epi16::<0>(_mm512_castsi512_si128(carry));
+            dest.fill(T::from_u64(value as u64));
+            continue;
+        }
         // Each half decodes 16 consecutive fields with identical shift
         // counts. The second starts exactly 2*e bytes after the first.
         let start = bit / 8;
