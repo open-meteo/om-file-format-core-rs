@@ -387,12 +387,14 @@ impl crate::codec::backend::Avx512Vbmi2 {
                 let marked = _mm256_cmpneq_epi16_mask(upper, _mm256_setzero_si256());
                 bitmap[2 * i..2 * i + 2].copy_from_slice(&marked.to_le_bytes());
                 store256(&mut low[16 * i..], _mm256_and_si256(row, mask));
+                let count = marked.count_ones();
+                // Avoid the slower memory-destination form of VPCOMPRESSW.
+                let packed = _mm256_maskz_compress_epi16(marked, upper);
+                let active = ((1u32 << count) - 1) as u16;
                 // SAFETY: T is a 16-bit word. k <= 16*i leaves room for every
                 // marked lane. Only the compact prefix is written, unaligned.
-                unsafe {
-                    _mm256_mask_compressstoreu_epi16(high[k..].as_mut_ptr().cast(), marked, upper)
-                };
-                k += marked.count_ones() as usize;
+                unsafe { _mm256_mask_storeu_epi16(high[k..].as_mut_ptr().cast(), active, packed) };
+                k += count as usize;
             }
             k
         }
