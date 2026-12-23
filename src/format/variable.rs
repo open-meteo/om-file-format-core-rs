@@ -134,14 +134,11 @@ impl<'a> VariableView<'a> {
         let mut cursor = Cursor { bytes, pos: 0 };
         if super::header_type(prefix) == HeaderType::OM_HEADER_LEGACY {
             let header = cursor.take(super::record::PREFIX)?;
-            let compression = if header[2] == 1 {
-                Compression::COMPRESSION_PFOR_DELTA2D_INT16
-            } else {
-                Compression::try_from(header[3])
-                    .map_err(|_| Error::ERROR_INVALID_COMPRESSION_TYPE)?
-            };
-            let dimensions = cursor.integers(2)?;
-            let chunks = cursor.integers(2)?;
+            let compression =
+                Compression::try_from(super::legacy_compression(header[2], header[3]))
+                    .map_err(|_| Error::ERROR_INVALID_COMPRESSION_TYPE)?;
+            let dimensions = cursor.integers(super::LEGACY_RANK)?;
+            let chunks = cursor.integers(super::LEGACY_RANK)?;
             Self::validate_dimensions(bytes, dimensions, chunks)?;
             return Ok(Self {
                 bytes: &bytes[..cursor.pos],

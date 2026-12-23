@@ -182,9 +182,8 @@ pub unsafe extern "C" fn om_decoder_init(
         return OmError_t::ERROR_INVALID_PARAMETER;
     };
     let (dimensions, chunks) = header.axes(variable);
-    let (rank, data_type_raw, compression_raw, scale_factor, add_offset, location) = match header {
+    let (data_type_raw, compression_raw, scale_factor, add_offset, location) = match header {
         Header::Legacy(h) => (
-            2,
             OmDataType_t::DATA_TYPE_FLOAT_ARRAY as u8,
             h.compression(),
             h.scale_factor,
@@ -192,7 +191,6 @@ pub unsafe extern "C" fn om_decoder_init(
             None,
         ),
         Header::Array(a) => (
-            a.dimension_count,
             a.data_type,
             a.compression_type,
             a.scale_factor,
@@ -201,7 +199,7 @@ pub unsafe extern "C" fn om_decoder_init(
         ),
         Header::Scalar(_) => return OmError_t::ERROR_INVALID_DATA_TYPE,
     };
-    if dimension_count != rank {
+    if dimension_count != header.rank() {
         return OmError_t::ERROR_INVALID_DIMENSIONS;
     }
 
