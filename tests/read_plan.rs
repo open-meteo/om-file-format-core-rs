@@ -352,6 +352,14 @@ fn clipped_planes_use_chunk_and_output_strides_independently() {
     }
 }
 
+fn float_record(tag: u8, compression: om_file_format_core::OmCompression_t) -> Vec<u8> {
+    let mut record = vec![tag, compression as u8, 0, 0, 0, 0, 0, 0];
+    for word in [128u64, 1024, 2, 1f32.to_bits() as u64, 3, 5, 1, 2] {
+        record.extend(word.to_le_bytes());
+    }
+    record
+}
+
 #[test]
 fn empty_v3_batches_restore_nan_for_every_floating_encoding() {
     use om_file_format_core::OmCompression_t::*;
@@ -363,10 +371,7 @@ fn empty_v3_batches_restore_nan_for_every_floating_encoding() {
         (21, COMPRESSION_PFOR_DELTA2D),
         (21, COMPRESSION_FPX_XOR2D),
     ] {
-        let mut record = vec![tag, compression as u8, 0, 0, 0, 0, 0, 0];
-        for word in [128u64, 1024, 2, 1f32.to_bits() as u64, 3, 5, 1, 2] {
-            record.extend(word.to_le_bytes());
-        }
+        let record = float_record(tag, compression);
         let plan = ReadPlan::contiguous(
             VariableView::parse(&record).unwrap(),
             &[0..3, 0..5],
@@ -374,6 +379,7 @@ fn empty_v3_batches_restore_nan_for_every_floating_encoding() {
         )
         .unwrap();
         let mut scratch = Scratch::new(plan.buffer_size()).unwrap();
+        scratch.as_mut_slice().fill(0xa5);
         let lut = slots(&[3; 10]);
         let read = plan.index_reads().next().unwrap();
         let mut batches = read.batches(&lut).unwrap();
@@ -389,6 +395,43 @@ fn empty_v3_batches_restore_nan_for_every_floating_encoding() {
             batch.decode(&[], &mut out, &mut scratch).unwrap();
             assert!(out.into_iter().all(f64::is_nan));
         }
+        assert!(scratch.as_mut_slice().iter().all(|&x| x == 0xa5));
+    }
+}
+
+#[test]
+fn empty_chunks_fill_only_selected_columns_in_a_padded_cube() {
+    use om_file_format_core::OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16;
+
+    // Three rows of five values, chunked 1 by 2. Selecting one column skips
+    // two chunks between each pair of selected chunks.
+    let record = float_record(20, COMPRESSION_PFOR_DELTA2D_INT16);
+    let plan = ReadPlan::new(
+        VariableView::parse(&record).unwrap(),
+        &[0..3, 1..2],
+        &[1, 1],
+        &[5, 3],
+        IoLimits::default(),
+    )
+    .unwrap();
+    let lut = slots(&[3; 10]);
+    let read = plan.index_reads().next().unwrap();
+    let batch = read.batches(&lut).unwrap().next().unwrap().unwrap();
+    let mut out = [7f32; 15];
+    let mut scratch = Scratch::new(plan.buffer_size() + 1).unwrap();
+    assert_eq!(
+        batch.decode_with_buffer(&[], &mut out, &mut scratch.as_mut_slice()[1..]),
+        Err(ERROR_INVALID_PARAMETER)
+    );
+    assert_eq!(out, [7.; 15]);
+    batch.decode(&[], &mut out, &mut scratch).unwrap();
+    for (i, value) in out.into_iter().enumerate() {
+        let expected = if matches!(i, 4 | 7 | 10) {
+            f32::NAN
+        } else {
+            7.
+        };
+        assert_eq!(value.to_bits(), expected.to_bits());
     }
 }
 

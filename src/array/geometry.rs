@@ -334,21 +334,19 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
         data: &[u8],
         scratch: &mut [u8],
         boundary: Boundary,
-        copy: impl FnOnce(&Self, &[u8]),
+        copy: impl FnOnce(&Self, Option<&[u8]>),
     ) -> Result<usize, Error> {
+        if data.is_empty() {
+            // The batch has already been validated as floating point.
+            if self.planes != 0 {
+                copy(self, None);
+            }
+            return Ok(0);
+        }
         let word = usize::from(encoding.width());
         let scratch = scratch
             .get_mut(..self.elements * word)
             .ok_or(ERROR_INVALID_PARAMETER)?;
-        if data.is_empty() {
-            // Only the planner or the foreign zero-byte batch can select
-            // this path. Skip both the decompressor and the row filter.
-            encoding.fill_nan(scratch)?;
-            if self.planes != 0 {
-                copy(self, scratch);
-            }
-            return Ok(0);
-        }
         let mut chunk = encoding.chunk(scratch)?;
         let consumed = chunk.decode(data)?;
         if matches!(boundary, Boundary::Exact) && consumed != data.len() {
@@ -374,7 +372,7 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
                 col..col + self.columns
             };
             chunk.filter::<true>(self.width, end, columns);
-            copy(self, scratch);
+            copy(self, Some(scratch));
         }
         Ok(consumed)
     }
