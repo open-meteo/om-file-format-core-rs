@@ -336,23 +336,17 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
         boundary: Boundary,
         copy: impl FnOnce(&Self, Option<&[u8]>),
     ) -> Result<usize, Error> {
-        let word = usize::from(encoding.width());
-        let scratch = scratch
-            .get_mut(..self.elements * word)
-            .ok_or(ERROR_INVALID_PARAMETER)?;
         if data.is_empty() {
-            // Only the planner or the foreign zero-byte batch can select
-            // this path. Skip both the decompressor and the row filter.
-            // Preserve scratch alignment checks even for a missing chunk.
-            if !encoding.supports_nan() {
-                return Err(ERROR_DEFLATED_SIZE_MISMATCH);
-            }
-            encoding.chunk(scratch)?;
+            // The batch has already been validated as floating point.
             if self.planes != 0 {
                 copy(self, None);
             }
             return Ok(0);
         }
+        let word = usize::from(encoding.width());
+        let scratch = scratch
+            .get_mut(..self.elements * word)
+            .ok_or(ERROR_INVALID_PARAMETER)?;
         let mut chunk = encoding.chunk(scratch)?;
         let consumed = chunk.decode(data)?;
         if matches!(boundary, Boundary::Exact) && consumed != data.len() {

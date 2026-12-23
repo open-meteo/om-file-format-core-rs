@@ -134,13 +134,15 @@ impl Samples {
         &self,
         region: &Region<impl Axes + ?Sized>,
         array: &[T],
-        scratch: &[u8],
+        scratch: Option<&[u8]>,
     ) {
-        let word = usize::from(self.encoding.width());
         assert_eq!(self.data_type, T::ARRAY_TYPE);
         assert!(array.len() >= region.cube_len());
-        assert_eq!(scratch.len() / word, region.elements());
-        assert!(scratch.as_ptr().addr().is_multiple_of(word));
+        if let Some(scratch) = scratch {
+            let word = usize::from(self.encoding.width());
+            assert_eq!(scratch.len(), region.elements() * word);
+            assert!(scratch.as_ptr().addr().is_multiple_of(word));
+        }
     }
 
     #[inline]
@@ -151,7 +153,7 @@ impl Samples {
         src: &[T],
         dst: &mut [u8],
     ) {
-        self.check_chunk(region, src, dst);
+        self.check_chunk(region, src, Some(dst));
         // SAFETY: the sealed input type matches the encoding. Both disjoint
         // spans cover the complete cube and aligned scratch rectangle.
         unsafe {
@@ -173,13 +175,6 @@ impl Samples {
         src: Option<&[u8]>,
         dst: &mut [T],
     ) {
-        let Some(src) = src else {
-            assert_eq!(self.data_type, T::ARRAY_TYPE);
-            assert!(dst.len() >= region.cube_len());
-            // SAFETY: the sealed destination type and cube span match this plan.
-            unsafe { self.encoding.missing_runs(region, dst.as_mut_ptr().cast()) };
-            return;
-        };
         self.check_chunk(region, dst, src);
         // SAFETY: the checked spans cover the aligned rectangle and a separate
         // cube of the matching primitive type. All written bit patterns are valid.
@@ -188,7 +183,7 @@ impl Samples {
                 region,
                 self.scale,
                 self.offset,
-                src.as_ptr(),
+                src,
                 dst.as_mut_ptr().cast(),
             )
         }

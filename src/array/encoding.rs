@@ -61,41 +61,6 @@ impl Encoding {
         }
     }
 
-    pub(crate) fn supports_nan(self) -> bool {
-        matches!(
-            self,
-            Self::Quantized16
-                | Self::Quantized32
-                | Self::Log16
-                | Self::Fpx32
-                | Self::Quantized64
-                | Self::Fpx64
-        )
-    }
-
-    /// # Safety
-    /// The destination must cover the whole cube, writable and aligned for
-    /// the matching float type. It may contain uninitialized elements.
-    #[cold]
-    #[inline(never)]
-    #[allow(unsafe_code)]
-    pub(crate) unsafe fn missing_runs(self, region: &Region<impl Axes + ?Sized>, dst: *mut u8) {
-        macro_rules! fill {
-            ($ty:ty) => {{
-                // SAFETY: caller guarantees the typed cube and region bounds.
-                let cube = unsafe {
-                    slice::from_raw_parts_mut(dst.cast::<MaybeUninit<$ty>>(), region.cube_len())
-                };
-                region.for_each_run(|_, i, n| cube[i..i + n].fill(MaybeUninit::new(<$ty>::NAN)));
-            }};
-        }
-        match self {
-            Self::Quantized16 | Self::Quantized32 | Self::Log16 | Self::Fpx32 => fill!(f32),
-            Self::Quantized64 | Self::Fpx64 => fill!(f64),
-            _ => unreachable!("missing values require a floating-point encoding"),
-        }
-    }
-
     pub(crate) fn chunk(self, scratch: &mut [u8]) -> Result<Chunk<'_>, OmError_t> {
         use Transform::Zigzag;
         Ok(match self {
@@ -154,8 +119,8 @@ impl Encoding {
     }
 
     /// # Safety
-    /// Provide the initialized scratch rectangle and a disjoint writable
-    /// cube, both aligned for their respective types.
+    /// Supply an initialized scratch rectangle or None for a missing float
+    /// chunk, and a disjoint writable cube. Both spans must be aligned.
     #[inline(always)]
     #[allow(unsafe_code)]
     pub(crate) unsafe fn decode_runs(
@@ -163,11 +128,25 @@ impl Encoding {
         region: &Region<impl Axes + ?Sized>,
         scale: f32,
         offset: f32,
-        src: *const u8,
+        src: Option<&[u8]>,
         dst: *mut u8,
     ) {
-        // SAFETY: reverse the typed pairs, allowing uninitialized output.
+        // SAFETY: the encoding selects the destination type. Only selected
+        // runs are written, and the rest of the cube may be uninitialized.
         unsafe {
+            let Some(src) = src else {
+                let len = region.cube_len();
+                return match self {
+                    Self::Quantized16 | Self::Quantized32 | Self::Log16 | Self::Fpx32 => {
+                        fill_runs(region, slice::from_raw_parts_mut(dst.cast(), len), f32::NAN)
+                    }
+                    Self::Quantized64 | Self::Fpx64 => {
+                        fill_runs(region, slice::from_raw_parts_mut(dst.cast(), len), f64::NAN)
+                    }
+                    _ => unreachable!("missing values require a floating-point encoding"),
+                };
+            };
+            let src = src.as_ptr();
             match self {
                 Self::Quantized16 => {
                     let kernel = conversion::om_common_copy_int16_to_float(scale, offset);
@@ -194,6 +173,10 @@ impl Encoding {
             }
         }
     }
+}
+
+fn fill_runs<T: Copy>(region: &Region<impl Axes + ?Sized>, cube: &mut [MaybeUninit<T>], value: T) {
+    region.for_each_run(|_, i, n| cube[i..i + n].fill(MaybeUninit::new(value)));
 }
 
 // SAFETY: the caller supplies disjoint aligned spans for the complete
