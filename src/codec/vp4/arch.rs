@@ -69,7 +69,7 @@ mod delta_x86;
     target_feature = "simd128",
     not(feature = "force-scalar")
 ))]
-pub(super) mod wasm;
+mod wasm;
 
 #[cfg(all(
     target_arch = "aarch64",
@@ -597,4 +597,21 @@ pub(super) fn compact_highs<T: Word>(
         return unsafe { neon::compact_highs(values, b, high, bitmap) };
     }
     block_encode::gather_highs(values, b, high, bitmap)
+}
+
+#[inline]
+pub(super) fn sparse<'a, T: Word>(
+    input: &'a [u8],
+    count: usize,
+    k: usize,
+    high: &mut [T; 128],
+) -> Option<(&'a [u8], usize)> {
+    cfg_select! {
+        all(target_arch = "wasm32", target_feature = "simd128", not(feature = "force-scalar")) =>
+            wasm::sparse(input, count, k, high),
+        _ => {
+            let _ = (input, count, k, high);
+            None
+        }
+    }
 }

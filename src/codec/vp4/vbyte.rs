@@ -24,13 +24,8 @@ pub(super) fn parse_vbyte<'wire, 'scratch, T: Word>(
     if T::BITS == 8 || b >= T::BITS || k == 0 || k > count {
         return Err(Error::InvalidEncoding);
     }
-    #[cfg(all(
-        target_arch = "wasm32",
-        target_feature = "simd128",
-        not(feature = "force-scalar")
-    ))]
     if T::BITS == 16 && b == 0 {
-        if let Some((positions, consumed)) = super::arch::wasm::sparse(input, count, k, high) {
+        if let Some((positions, consumed)) = super::arch::sparse(input, count, k, high) {
             return Ok(VbyteBlock {
                 width: 0,
                 low: &[],

@@ -173,7 +173,7 @@ pub(super) fn expand_bitmap<T: Word, const SCAN: bool>(
 
 // One vector of literals with at most one two-byte value. Any other
 // shape or suspect byte goes through the regular parser for exact errors.
-pub(in crate::codec::vp4) fn sparse<'a, T: Word>(
+pub(super) fn sparse<'a, T: Word>(
     input: &'a [u8],
     count: usize,
     k: usize,
