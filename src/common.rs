@@ -56,6 +56,17 @@ impl<T> Store<T> for core::mem::MaybeUninit<T> {
 
 #[inline(always)]
 #[allow(unsafe_code)]
+fn quantize_int16(scaled: f32) -> i16 {
+    if scaled.is_nan() {
+        return i16::MAX;
+    }
+    let clamped = scaled.clamp(i16::MIN as f32, i16::MAX as f32);
+    // SAFETY: NaNs are excluded and both bounds are exactly representable.
+    // Converting through i32 keeps the linear loop vectorized.
+    unsafe { clamped.round().to_int_unchecked::<i32>() as i16 }
+}
+
+#[inline(always)]
 fn copy_float_to_int16_impl(
     src: &[f32],
     dst: &mut [impl Store<i16>],
@@ -63,21 +74,7 @@ fn copy_float_to_int16_impl(
     add_offset: f32,
 ) {
     for (s, d) in src.iter().zip(dst.iter_mut()) {
-        let val = *s;
-        d.store(if val.is_nan() {
-            i16::MAX
-        } else {
-            let s = (val + add_offset) * scale_factor;
-            if s.is_nan() {
-                0
-            } else {
-                let clamped = s.clamp(i16::MIN as f32, i16::MAX as f32);
-                // The explicit clamp proves the rounded value is representable.
-                // Avoid Rust's saturating float-to-int cast, which LLVM currently
-                // scalarizes instead of lowering to packed conversion instructions.
-                unsafe { clamped.round().to_int_unchecked::<i32>() as i16 }
-            }
-        });
+        d.store(quantize_int16((*s + add_offset) * scale_factor));
     }
 }
 
@@ -145,11 +142,7 @@ fn copy_double_to_int64_impl(
 }
 
 fn quantize_log10(value: f32, scale: f32) -> i16 {
-    if value.is_nan() {
-        return i16::MAX;
-    }
-    let scaled = (1.0 + value).log10() * scale;
-    scaled.clamp(i16::MIN as f32, i16::MAX as f32).round() as i16
+    quantize_int16((1.0 + value).log10() * scale)
 }
 
 fn expand_log10(value: i16, scale: f32) -> f32 {

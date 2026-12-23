@@ -132,3 +132,13 @@ fn swift_logarithmic_helpers_initialize_raw_outputs() {
         );
     }
 }
+
+#[test]
+fn int16_quantization_preserves_generated_nans_as_missing() {
+    let mut encoded = [0; 4];
+    om_common_copy_float_to_int16_log10(&[-2., -1., 0., f32::NAN], &mut encoded, 10.);
+    assert_eq!(encoded, [i16::MAX, i16::MIN, 0, i16::MAX]);
+
+    om_common_copy_float_to_int16(&[f32::INFINITY, 1.], &mut encoded[..2], 0., 0.);
+    assert_eq!(encoded[..2], [i16::MAX, 0]);
+}
