@@ -96,17 +96,24 @@ impl Header {
         }
     }
 
+    pub(crate) fn rank(&self) -> u64 {
+        match self {
+            Self::Legacy(_) => crate::format::LEGACY_RANK,
+            Self::Array(a) => a.dimension_count,
+            Self::Scalar(_) => 0,
+        }
+    }
+
     pub(crate) fn axes(&self, src: *const c_void) -> (*const u64, *const u64) {
-        let (offset, rank) = match self {
-            Self::Legacy(_) => (core::mem::offset_of!(OmHeaderV1_t, dim0), 2),
-            Self::Array(a) => (
-                record::payload_offset(record::ARRAY_HEADER, a.children_count) as usize,
-                a.dimension_count as usize,
-            ),
+        let offset = match self {
+            Self::Legacy(_) => core::mem::offset_of!(OmHeaderV1_t, dim0),
+            Self::Array(a) => {
+                record::payload_offset(record::ARRAY_HEADER, a.children_count) as usize
+            }
             Self::Scalar(_) => return (ptr::null(), ptr::null()),
         };
         let dimensions = src.cast::<u8>().wrapping_add(offset).cast::<u64>();
-        (dimensions, dimensions.wrapping_add(rank))
+        (dimensions, dimensions.wrapping_add(self.rank() as usize))
     }
 
     fn children(&self) -> Option<(usize, u32)> {
@@ -120,11 +127,7 @@ impl Header {
 
 impl OmHeaderV1_t {
     pub(crate) fn compression(self) -> u8 {
-        if self.version == 1 {
-            OmCompression_t::COMPRESSION_PFOR_DELTA2D_INT16 as u8
-        } else {
-            self.compression_type
-        }
+        crate::format::legacy_compression(self.version, self.compression_type)
     }
 }
 
@@ -245,11 +248,7 @@ pub unsafe extern "C" fn om_variable_get_add_offset(variable: *const c_void) -> 
 #[cfg_attr(feature = "c-abi", no_mangle)]
 pub unsafe extern "C" fn om_variable_get_dimensions_count(variable: *const c_void) -> u64 {
     // SAFETY: a non-null input is a complete validated record.
-    match unsafe { Header::read(variable) } {
-        Some(Header::Legacy(_)) => 2,
-        Some(Header::Array(a)) => a.dimension_count,
-        _ => 0,
-    }
+    unsafe { Header::read(variable) }.map_or(0, |h| h.rank())
 }
 
 /// # Safety
@@ -517,9 +516,10 @@ unsafe fn chunk_index(
     // SAFETY: the caller retains the complete, possibly unaligned metadata.
     let header = unsafe { Header::read(variable) }.ok_or(ERROR_INVALID_PARAMETER)?;
     let (dims, chunks) = header.axes(variable);
-    let (rank, location) = match header {
-        Header::Array(a) => (a.dimension_count, Some((a.lut_offset, a.lut_size))),
-        Header::Legacy(_) => (2, None),
+    let rank = header.rank();
+    let location = match header {
+        Header::Array(a) => Some((a.lut_offset, a.lut_size)),
+        Header::Legacy(_) => None,
         Header::Scalar(_) => return Err(ERROR_INVALID_DATA_TYPE),
     };
     if rank == 0 {
