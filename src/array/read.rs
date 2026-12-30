@@ -262,6 +262,12 @@ impl ReadBatch<'_> {
         if bytes.len() as u64 != request.bytes.end - request.bytes.start {
             return Err(ERROR_DEFLATED_SIZE_MISMATCH);
         }
+        let encoding = plan.samples.encoding();
+        // Empty batches skip the typed scratch view that normally checks alignment.
+        let word = usize::from(encoding.width());
+        if bytes.is_empty() && !buffer.as_ptr().addr().is_multiple_of(word) {
+            return Err(ERROR_INVALID_PARAMETER);
+        }
         let mut offsets = Offsets::new(plan.lut, self.index, self.first);
         let mut start = 0;
         for number in request.chunks.clone() {
@@ -285,13 +291,9 @@ impl ReadBatch<'_> {
                 .filter(|s| !s.is_empty() || bytes.is_empty())
                 .ok_or(ERROR_DEFLATED_SIZE_MISMATCH)?;
             let region = Region::read(&plan.axes[..], number, false);
-            region.decode(
-                plan.samples.encoding(),
-                data,
-                buffer,
-                Boundary::Exact,
-                |runs, src| plan.samples.restore(runs, src, output),
-            )?;
+            region.decode(encoding, data, buffer, Boundary::Exact, |runs, src| {
+                plan.samples.restore(runs, src, output)
+            })?;
             start = end;
         }
         Ok(())

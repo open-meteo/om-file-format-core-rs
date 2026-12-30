@@ -38,13 +38,7 @@ fn quantized_rows_use_matching_types_and_initialize_output() {
                 source.as_ptr().cast(),
                 scratch.as_mut_ptr().cast(),
             );
-            encoding.decode_runs(
-                &region,
-                2.,
-                3.,
-                scratch.as_ptr().cast(),
-                output.as_mut_ptr().cast(),
-            );
+            encoding.decode_runs(&region, 2., 3., Some(scratch), output.as_mut_ptr().cast());
             output.map(|v| v.assume_init())
         };
         if compression == COMPRESSION_PFOR_DELTA2D_INT16_LOGARITHMIC {
@@ -80,7 +74,8 @@ fn quantized_rows_use_matching_types_and_initialize_output() {
     let axes = axis(3);
     let region = crate::array::Region::read(&axes[..], 0, false);
     let source = [0.5f64, -4294967296.0, f64::NAN];
-    let mut scratch = [0i64; 3];
+    let mut storage = Scratch::new(24).unwrap();
+    let scratch = storage.as_mut_slice();
     let mut output = [MaybeUninit::<f64>::uninit(); 3];
     // SAFETY: all spans have three aligned, disjoint eight-byte elements.
     let actual = unsafe {
@@ -91,16 +86,15 @@ fn quantized_rows_use_matching_types_and_initialize_output() {
             source.as_ptr().cast(),
             scratch.as_mut_ptr().cast(),
         );
-        encoding.decode_runs(
-            &region,
-            2.,
-            3.,
-            scratch.as_ptr().cast(),
-            output.as_mut_ptr().cast(),
-        );
+        encoding.decode_runs(&region, 2., 3., Some(scratch), output.as_mut_ptr().cast());
         output.map(|v| v.assume_init())
     };
-    assert_eq!(scratch, [7, -8589934586, i64::MAX]);
+    assert_eq!(
+        scratch,
+        [7, -8589934586, i64::MAX]
+            .map(i64::to_ne_bytes)
+            .as_flattened()
+    );
     assert_eq!(actual[..2], source[..2]);
     assert!(actual[2].is_nan());
 }
