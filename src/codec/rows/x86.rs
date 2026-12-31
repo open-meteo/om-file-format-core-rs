@@ -134,9 +134,124 @@ impl<T: Word, B: X86> Simd<T> for B {
             }
         }
     }
+    #[inline(always)]
+    fn wire(self, output: &mut [u8; 16], x: __m128i) {
+        store128(output, x)
+    }
+    #[inline(always)]
     fn and(self, x: __m128i, y: __m128i) -> __m128i {
         // SAFETY: SSE2 is a baseline feature on x86-64.
         unsafe { _mm_and_si128(x, y) }
+    }
+    #[inline(always)]
+    fn predict<const MODE: u8>(self, x: __m128i, previous: __m128i) -> __m128i {
+        use crate::codec::vp4::{DELTA1, PLAIN, ZIGZAG};
+        if MODE == PLAIN {
+            return x;
+        }
+        // SAFETY: SSE2 is baseline. SHUFFLE additionally proves SSSE3.
+        unsafe {
+            let prev = if T::BITS == 16 {
+                if B::SHUFFLE {
+                    _mm_alignr_epi8::<14>(x, previous)
+                } else {
+                    _mm_or_si128(_mm_slli_si128::<2>(x), _mm_srli_si128::<14>(previous))
+                }
+            } else if B::SHUFFLE {
+                _mm_alignr_epi8::<12>(x, previous)
+            } else {
+                _mm_or_si128(_mm_slli_si128::<4>(x), _mm_srli_si128::<12>(previous))
+            };
+            if MODE == super::XOR {
+                return _mm_xor_si128(x, prev);
+            }
+            if T::BITS == 16 {
+                let d = _mm_sub_epi16(x, prev);
+                match MODE {
+                    ZIGZAG => _mm_xor_si128(_mm_slli_epi16::<1>(d), _mm_srai_epi16::<15>(d)),
+                    DELTA1 => _mm_sub_epi16(d, _mm_set1_epi16(1)),
+                    _ => d,
+                }
+            } else {
+                let d = _mm_sub_epi32(x, prev);
+                match MODE {
+                    ZIGZAG => _mm_xor_si128(_mm_slli_epi32::<1>(d), _mm_srai_epi32::<31>(d)),
+                    DELTA1 => _mm_sub_epi32(d, _mm_set1_epi32(1)),
+                    _ => d,
+                }
+            }
+        }
+    }
+    #[inline(always)]
+    fn compact(self, high: __m128i) -> (u8, __m128i) {
+        if !B::SHUFFLE {
+            return super::source::compact::<T, Self>(self, high);
+        }
+        // SAFETY: SHUFFLE proves SSSE3.
+        unsafe {
+            let zero = _mm_setzero_si128();
+            let m = if T::BITS == 16 {
+                let eq = _mm_cmpeq_epi16(high, zero);
+                !_mm_movemask_epi8(_mm_packs_epi16(eq, eq)) as u8
+            } else {
+                let eq = _mm_cmpeq_epi32(high, zero);
+                (!_mm_movemask_ps(_mm_castsi128_ps(eq)) as u8) & 15
+            };
+            let indices = load128(super::tables::compact::<T>(m));
+            (m, _mm_shuffle_epi8(high, indices))
+        }
+    }
+    #[inline(always)]
+    fn split_quad(self, words: &[T], b: u8, low: &mut [T], high: &mut [T]) -> u32 {
+        assert!(B::WIDE && matches!(T::BITS, 16 | 32));
+        assert!(size_of_val(words) >= 64 && size_of_val(low) >= 64 && size_of_val(high) >= 64);
+        // SAFETY: Wide proves AVX512F, BW and VBMI2. All three spans
+        // cover 64 initialized bytes. The compact prefix never exceeds
+        // this span, and both output slices are exclusive.
+        unsafe {
+            let x = _mm512_loadu_si512(words.as_ptr().cast());
+            let shift = _mm_cvtsi32_si128(i32::from(b));
+            let (marks, packed) = if T::BITS == 16 {
+                let upper = _mm512_srl_epi16(x, shift);
+                let m = _mm512_cmpneq_epi16_mask(upper, _mm512_setzero_si512());
+                (m, _mm512_maskz_compress_epi16(m, upper))
+            } else {
+                let upper = _mm512_srl_epi32(x, shift);
+                let m = _mm512_cmpneq_epi32_mask(upper, _mm512_setzero_si512());
+                (u32::from(m), _mm512_maskz_compress_epi32(m, upper))
+            };
+            {
+                let mask = (1u32 << b) - 1;
+                let mask = if T::BITS == 16 {
+                    _mm512_set1_epi16(mask as i16)
+                } else {
+                    _mm512_set1_epi32(mask as i32)
+                };
+                _mm512_storeu_si512(low.as_mut_ptr().cast(), _mm512_and_si512(x, mask));
+            }
+            let active = (1u64 << marks.count_ones()) - 1;
+            if T::BITS == 16 {
+                _mm512_mask_storeu_epi16(high.as_mut_ptr().cast(), active as u32, packed);
+            } else {
+                _mm512_mask_storeu_epi32(high.as_mut_ptr().cast(), active as u16, packed);
+            }
+            marks
+        }
+    }
+    #[inline(always)]
+    fn reverse_pair(self, x: __m128i, y: __m128i, shift: u8) -> (__m128i, __m128i) {
+        // SAFETY: AVX proves AVX2. The remaining operations use SSE2.
+        unsafe {
+            let count = _mm_cvtsi32_si128(i32::from(shift));
+            if B::AVX {
+                let v = reverse_shift::<u32>(_mm256_set_m128i(y, x), count);
+                return (_mm256_castsi256_si128(v), _mm256_extracti128_si256::<1>(v));
+            }
+            (
+                _mm_srl_epi32(reverse128::<u32>(x), count),
+                _mm_srl_epi32(reverse128::<u32>(y), count),
+            )
+        }
     }
     #[inline(always)]
     fn or(self, x: __m128i, y: __m128i) -> __m128i {

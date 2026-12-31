@@ -28,8 +28,25 @@ impl<T: Word, const N: usize> Simd<T> for Portable<N> {
         x.map(|v| T::from_u64(v.to_u64() >> n))
     }
     #[inline(always)]
+    fn wire(self, output: &mut [u8; 16], x: [T; N]) {
+        for (v, dst) in x.into_iter().zip(output.chunks_exact_mut(16 / N)) {
+            dst.copy_from_slice(&v.to_u64().to_le_bytes()[..16 / N]);
+        }
+    }
+    #[inline(always)]
     fn and(self, x: [T; N], y: [T; N]) -> [T; N] {
         core::array::from_fn(|i| T::from_u64(x[i].to_u64() & y[i].to_u64()))
+    }
+    #[inline(always)]
+    fn predict<const MODE: u8>(self, x: [T; N], previous: [T; N]) -> [T; N] {
+        core::array::from_fn(|i| {
+            super::source::residual(x[i], if i == 0 { previous[N - 1] } else { x[i - 1] }, MODE)
+        })
+    }
+    #[inline(always)]
+    fn reverse_pair(self, x: [T; N], y: [T; N], shift: u8) -> ([T; N], [T; N]) {
+        let reverse = |v: T| T::from_u64(((v.to_u64() as u32).reverse_bits() >> shift).into());
+        (x.map(reverse), y.map(reverse))
     }
     #[inline(always)]
     fn or(self, x: [T; N], y: [T; N]) -> [T; N] {
@@ -64,8 +81,7 @@ impl<T: Word, const N: usize> Simd<T> for Portable<N> {
         if shift == 32 {
             return ([*carry; N], [*carry; N]);
         }
-        let reverse = |v: T| T::from_u64(((v.to_u64() as u32).reverse_bits() >> shift).into());
-        let (mut x, mut y) = (x.map(reverse), y.map(reverse));
+        let (mut x, mut y) = self.reverse_pair(x, y, shift);
         let mut previous = carry.to_u64() as u32;
         for v in x.iter_mut().chain(&mut y) {
             previous ^= v.to_u64() as u32;

@@ -110,18 +110,19 @@ fn reconstruct_ssse3<T: Word>(bytes: &[u8], shift: u8, start: T, output: &mut [T
     let last = T::from_u64(_mm_cvtsi128_si64(predictor) as u64);
     reconstruct_bytes_scalar(tail, shift, last, output_chunks.into_remainder())
 }
-// Selected once per stream, only for sealed u32/u64 words on AVX2 machines.
+
+// FPX64 keeps its own 64-bit residual representation.
 impl Avx2 {
-    pub(in crate::codec::fpx) fn transform_fpx<T: Word>(
+    pub(in crate::codec::fpx) fn transform_fpx64<T: Word>(
         self,
         block: &[T],
         start: T,
         words: &mut [T],
     ) -> u8 {
-        assert!(T::BITS == 32 || T::BITS == 64);
+        assert_eq!(T::BITS, 64);
         assert_eq!(block.len(), words.len());
         // SAFETY: the capability establishes AVX2. Sealed Word restricts
-        // elements to initialized u32/u64 values with their original alignment.
+        // elements to initialized u64 values with their original alignment.
         unsafe { transform_avx2(block, start, words) }
     }
 }
@@ -161,20 +162,11 @@ fn transform_avx2<T: Word>(block: &[T], start: T, words: &mut [T]) -> u8 {
         _mm256_extracti128_si256::<1>(vector_union),
     );
     let folded = _mm_or_si128(folded, _mm_srli_si128::<8>(folded));
-    if T::BITS == 32 {
-        let folded = _mm_or_si128(folded, _mm_srli_si128::<4>(folded));
-        union = T::from_u64(union.to_u64() | u64::from(_mm_cvtsi128_si32(folded) as u32));
-    } else {
-        union = T::from_u64(union.to_u64() | _mm_cvtsi128_si64(folded) as u64);
-    }
+    union = T::from_u64(union.to_u64() | _mm_cvtsi128_si64(folded) as u64);
     if union == T::default() {
         return T::BITS;
     }
-    let shift = if T::BITS == 32 {
-        (union.to_u64() as u32).leading_zeros()
-    } else {
-        union.to_u64().leading_zeros()
-    };
+    let shift = union.to_u64().leading_zeros();
     let count = _mm_cvtsi32_si128(shift as i32);
     let mut chunks = words.chunks_exact_mut(lanes);
     for chunk in chunks.by_ref() {
@@ -187,7 +179,6 @@ fn transform_avx2<T: Word>(block: &[T], start: T, words: &mut [T]) -> u8 {
     shift as u8
 }
 
-// Return None for blocks that need the shared VP4 decoder.
 impl Avx2 {
     pub(in crate::codec::fpx) fn decode_fpx<T: Word>(
         self,

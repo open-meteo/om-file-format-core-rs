@@ -13,18 +13,6 @@ mod delta_x86;
 ))]
 mod wasm;
 
-#[cfg(all(
-    target_arch = "aarch64",
-    target_feature = "neon",
-    not(feature = "force-scalar")
-))]
-#[allow(unsafe_code)]
-mod neon;
-
-#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-#[allow(unsafe_code)]
-mod bitmap_x86;
-
 #[inline]
 pub(super) fn encode<T: Word>(
     values: &[T],
@@ -32,68 +20,16 @@ pub(super) fn encode<T: Word>(
     transform: Transform,
     out: &mut [u8],
 ) -> Result<usize> {
-    // Keep residuals, width selection and exception splitting in the same
-    // target-feature context.
-    #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-    if matches!(T::BITS, 16 | 32) && transform == Transform::Zigzag && values.len() > 128 {
-        if let Some(cpu) = crate::codec::backend::Avx512Bw::detect() {
-            return cpu.encode_zigzag(values, layout, out);
-        }
-        if let Some(cpu) = crate::codec::backend::Avx2::detect() {
-            return cpu.encode_zigzag(values, layout, out);
-        }
-    }
-    // A constant transform lets LLVM vectorize adjacent differences and
-    // zigzag with NEON. Keep the same predictor and block encoder.
-    #[cfg(target_arch = "aarch64")]
-    if T::BITS == 16 && transform == Transform::Zigzag {
-        return encode_stream(values, layout, Transform::Zigzag, out);
+    if matches!(T::BITS, 16 | 32) {
+        use crate::codec::rows::dispatch;
+        return match transform {
+            Transform::Plain => dispatch(EncodeRows::<T, PLAIN>(values, layout, out)),
+            Transform::Delta => dispatch(EncodeRows::<T, DELTA>(values, layout, out)),
+            Transform::Delta1 => dispatch(EncodeRows::<T, DELTA1>(values, layout, out)),
+            Transform::Zigzag => dispatch(EncodeRows::<T, ZIGZAG>(values, layout, out)),
+        };
     }
     encode_stream(values, layout, transform, out)
-}
-
-#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-impl crate::codec::backend::Avx512Bw {
-    #[inline]
-    pub(super) fn encode_zigzag<T: Word>(
-        self,
-        values: &[T],
-        layout: Layout,
-        out: &mut [u8],
-    ) -> Result<usize> {
-        #[target_feature(enable = "avx512f,avx512bw")]
-        fn kernel<T: Word>(values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
-            encode_stream(values, layout, Transform::Zigzag, out)
-        }
-
-        // SAFETY: Avx512Bw proves the kernel's target features.
-        #[allow(unsafe_code)]
-        unsafe {
-            kernel(values, layout, out)
-        }
-    }
-}
-
-#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-impl crate::codec::backend::Avx2 {
-    #[inline]
-    pub(super) fn encode_zigzag<T: Word>(
-        self,
-        values: &[T],
-        layout: Layout,
-        out: &mut [u8],
-    ) -> Result<usize> {
-        #[target_feature(enable = "avx2")]
-        fn kernel<T: Word>(values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
-            encode_stream(values, layout, Transform::Zigzag, out)
-        }
-
-        // SAFETY: Avx2 proves the kernel's target features.
-        #[allow(unsafe_code)]
-        unsafe {
-            kernel(values, layout, out)
-        }
-    }
 }
 
 // Specialize once per stream so the dependent prefix-sum loop has no transform
@@ -249,70 +185,6 @@ pub(super) fn grouped_bitmap<T: Word>(full: bool) -> bool {
         64 => cfg!(target_arch = "aarch64") && full,
         _ => false,
     }
-}
-
-/// Selected once per stream. Only the VBMI2 kernel replaces the entire split.
-#[derive(Clone, Copy)]
-pub(super) enum Splitter {
-    Standard,
-    #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-    Vbmi2(crate::codec::backend::Avx512Vbmi2),
-}
-
-impl Splitter {
-    #[inline]
-    pub(super) fn select<T: Word>() -> Self {
-        if !matches!(T::BITS, 16 | 32) {
-            return Self::Standard;
-        }
-        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        if let Some(cpu) = crate::codec::backend::Avx512Vbmi2::detect() {
-            return Self::Vbmi2(cpu);
-        }
-        Self::Standard
-    }
-
-    #[inline(always)]
-    pub(super) fn split<T: Word>(
-        self,
-        values: &[T],
-        b: u8,
-        low: &mut [T; 128],
-        high: &mut [T; 128],
-        bitmap: &mut [u8; 16],
-    ) -> usize {
-        #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-        if let (Self::Vbmi2(cpu), Ok(full)) = (self, values.try_into()) {
-            return cpu.split_full(full, b, low, high, bitmap);
-        }
-        // A constant zero base lets LLVM discard unused low words.
-        if T::BITS == 16 && b == 0 {
-            block_encode::split(values, 0, low, high, bitmap)
-        } else {
-            block_encode::split(values, b, low, high, bitmap)
-        }
-    }
-}
-
-/// Gather the highs after the standard split has built the lows and bitmap.
-#[inline]
-pub(super) fn compact_highs<T: Word>(
-    values: &[T],
-    b: u8,
-    high: &mut [T; 128],
-    bitmap: &[u8; 16],
-) -> usize {
-    #[cfg(all(
-        target_arch = "aarch64",
-        target_feature = "neon",
-        not(feature = "force-scalar")
-    ))]
-    if T::BITS == 16 {
-        // SAFETY: this build requires NEON.
-        #[allow(unsafe_code)]
-        return unsafe { neon::compact_highs(values, b, high, bitmap) };
-    }
-    block_encode::gather_highs(values, b, high, bitmap)
 }
 
 #[inline]

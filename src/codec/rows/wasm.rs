@@ -113,9 +113,57 @@ impl<T: Word> Simd<T> for Wasm {
             u32x4_shl(x, n as u32)
         }
     }
+    #[inline(always)]
+    fn wire(self, output: &mut [u8; 16], x: v128) {
+        store(output, x)
+    }
+    #[inline(always)]
     fn and(self, x: v128, y: v128) -> v128 {
         v128_and(x, y)
     }
+    #[inline(always)]
+    fn predict<const MODE: u8>(self, x: v128, previous: v128) -> v128 {
+        use crate::codec::vp4::{DELTA1, PLAIN, ZIGZAG};
+        if MODE == PLAIN {
+            return x;
+        }
+        if T::BITS == 16 {
+            let prev = i16x8_shuffle::<7, 8, 9, 10, 11, 12, 13, 14>(previous, x);
+            let d = i16x8_sub(x, prev);
+            match MODE {
+                ZIGZAG => v128_xor(i16x8_shl(d, 1), i16x8_shr(d, 15)),
+                DELTA1 => i16x8_sub(d, i16x8_splat(1)),
+                _ => d,
+            }
+        } else {
+            let prev = i32x4_shuffle::<3, 4, 5, 6>(previous, x);
+            let d = i32x4_sub(x, prev);
+            match MODE {
+                super::XOR => v128_xor(x, prev),
+                ZIGZAG => v128_xor(i32x4_shl(d, 1), i32x4_shr(d, 31)),
+                DELTA1 => i32x4_sub(d, i32x4_splat(1)),
+                _ => d,
+            }
+        }
+    }
+    #[inline(always)]
+    fn compact(self, high: v128) -> (u8, v128) {
+        let zero = u32x4_splat(0);
+        let m = if T::BITS == 16 {
+            u16x8_bitmask(u16x8_ne(high, zero))
+        } else {
+            u32x4_bitmask(u32x4_ne(high, zero))
+        };
+        (m, i8x16_swizzle(high, load(tables::compact::<T>(m))))
+    }
+    #[inline(always)]
+    fn reverse_pair(self, x: v128, y: v128, shift: u8) -> (v128, v128) {
+        (
+            u32x4_shr(reverse::<u32>(x), shift.into()),
+            u32x4_shr(reverse::<u32>(y), shift.into()),
+        )
+    }
+    #[inline(always)]
     fn or(self, x: v128, y: v128) -> v128 {
         v128_or(x, y)
     }

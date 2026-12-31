@@ -241,3 +241,78 @@ fn split_u32_matches_math_with_unaligned_inputs_and_scratch_canaries() {
         }
     }
 }
+
+#[test]
+fn row_summary_and_compaction_ignore_stale_tail_lanes() {
+    use super::*;
+    fn check<T: Word>() {
+        let input: Vec<_> = (0..=256_u64)
+            .map(|i| {
+                T::from_u64(match i {
+                    0..=128 => i * 0x9e37_79b9,
+                    129..=149 => 0,
+                    _ if i % 7 == 0 => i * 99,
+                    _ => i % 5,
+                })
+            })
+            .collect();
+        let mut reference = vec![0xa5; max_encoded_len::<T>(input.len()).unwrap()];
+        let mut actual = reference.clone();
+        for end in 128..=257 {
+            for mode in [
+                Transform::Plain,
+                Transform::Delta,
+                Transform::Delta1,
+                Transform::Zigzag,
+            ] {
+                let input = &input[..end];
+                reference.fill(0xa5);
+                actual.fill(0xa5);
+                let layout = Layout::Vertical128;
+                let len = encode_stream(input, layout, mode, &mut reference).unwrap();
+                assert_eq!(encode(input, layout, mode, &mut actual[..len]), Ok(len));
+                assert_eq!(actual, reference, "end={end}, mode={mode:?}");
+            }
+        }
+    }
+    check::<u16>();
+    check::<u32>();
+}
+
+#[test]
+fn plain_and_delta1_match_reference_at_every_vertical_width() {
+    use super::*;
+    fn check<T: Word + core::fmt::Debug>() {
+        let layout = Layout::Vertical128;
+        for width in 0..=T::BITS {
+            let top = if width == 0 { 0 } else { mask(width) };
+            for mode in [Transform::Plain, Transform::Delta1] {
+                // Adjacent large values avoid both exceptions and equal runs.
+                let mut input: Vec<_> = (0..128)
+                    .map(|i| T::from_u64(top.saturating_sub(i % 2)))
+                    .collect();
+                if mode == Transform::Delta1 {
+                    reconstruct_scalar::<T, DELTA1>(&mut input, top);
+                    input.insert(0, T::from_u64(top));
+                }
+                let mut reference = vec![0xa5; max_encoded_len::<T>(input.len()).unwrap()];
+                let len = encode_stream(&input, layout, mode, &mut reference).unwrap();
+                reference.truncate(len);
+                let header = len - 1 - 16 * usize::from(width);
+                assert_eq!(reference[header], width);
+                let mut wire = vec![0; len];
+                assert_eq!(encode(&input, layout, mode, &mut wire), Ok(len));
+                assert_eq!(wire, reference, "width={width}, mode={mode:?}");
+                let mut output = vec![T::default(); input.len()];
+                assert_eq!(decode(&wire, layout, mode, &mut output), Ok(len));
+                assert_eq!(output, input);
+                assert_eq!(
+                    encode(&input, layout, mode, &mut wire[..len - 1]),
+                    Err(Error::InsufficientOutput)
+                );
+            }
+        }
+    }
+    check::<u16>();
+    check::<u32>();
+}

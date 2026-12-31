@@ -15,27 +15,48 @@ pub(super) enum Mode {
 pub(super) fn select<T: Word>(values: &[T]) -> (Mode, u8) {
     if matches!(T::BITS, 16 | 32) {
         let combined = values.iter().fold(0, |acc, v| acc | v.to_u64());
-        if combined == 0 {
-            return (Mode::Plain, 0);
+        let equal = combined != 0 && values.iter().all(|v| *v == values[0]);
+        return select_known(
+            values,
+            crate::codec::rows::source::Summary {
+                combined: combined as u32,
+                equal,
+            },
+        );
+    }
+    select_general(values)
+}
+
+/// The summary covers all live residuals and excludes padding.
+#[inline(always)]
+pub(super) fn select_known<T: Word>(
+    values: &[T],
+    summary: crate::codec::rows::source::Summary,
+) -> (Mode, u8) {
+    let combined = u64::from(summary.combined);
+    if combined == 0 {
+        return (Mode::Plain, 0);
+    }
+    if summary.equal {
+        return (Mode::Equal, bits(combined));
+    }
+    if values.len() != 128 {
+        return select_general(values);
+    }
+    // For a wide block, even three maximal exceptions cost at most
+    // 2 + 3 * 5 = 17 at width zero. Any positive base needs 16 low
+    // bytes plus headers, and a bitmap alone costs 18 with headers.
+    if T::BITS == 16 && cfg!(target_arch = "aarch64") && combined >= 32 {
+        let nonzero: u16 = values.iter().map(|x| u16::from(x.to_u64() != 0)).sum();
+        if nonzero <= 3 {
+            return (Mode::Vbyte, 0);
         }
-        if values.len() != 128 {
-            return select_general(values);
-        }
-        // For a wide block, even three maximal exceptions cost at most
-        // 2 + 3 * 5 = 17 at width zero. Any positive base needs 16 low
-        // bytes plus headers, and a bitmap alone costs 18 with headers.
-        if T::BITS == 16 && cfg!(target_arch = "aarch64") && combined >= 32 {
-            let nonzero: u16 = values.iter().map(|x| u16::from(x.to_u64() != 0)).sum();
-            if nonzero <= 3 {
-                return (Mode::Vbyte, 0);
-            }
-        }
-        if combined < 32 {
-            return select_small::<T, 5>(values, bits(combined));
-        }
-        if T::BITS == 16 && combined < 256 {
-            return select_small::<T, 8>(values, bits(combined));
-        }
+    }
+    if combined < 32 {
+        return select_small::<T, 5>(values, bits(combined));
+    }
+    if T::BITS == 16 && combined < 256 {
+        return select_small::<T, 8>(values, bits(combined));
     }
     select_general(values)
 }
@@ -110,7 +131,7 @@ fn count_lanes<T: Word, const N: usize>(values: &[T], histogram: &mut [u8; 90]) 
 // histogram[k] counts words with at least k significant bits, for k >= 1.
 #[inline(always)]
 fn score<T: Word>(values: &[T], largest: u8, histogram: &[u8; 90]) -> (Mode, u8) {
-    if largest != 0 && values.iter().all(|v| *v == values[0]) {
+    if !matches!(T::BITS, 16 | 32) && largest != 0 && values.iter().all(|v| *v == values[0]) {
         return (Mode::Equal, if largest == 63 { 64 } else { largest });
     }
     let n = values.len();
