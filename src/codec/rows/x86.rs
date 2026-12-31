@@ -605,7 +605,10 @@ impl<T: Word, B: X86> Simd<T> for B {
 }
 
 use super::Stream;
-use crate::codec::{backend::Popcnt, Result};
+use crate::codec::{
+    backend::{Gfni, Popcnt},
+    Result,
+};
 
 impl Ssse3 {
     pub(in crate::codec) fn run_rows<T: Word>(
@@ -643,6 +646,27 @@ impl Avx2 {
         }
         // SAFETY: the receiver and the POPCNT token establish both features.
         unsafe { kernel(self, stream, scratch) }
+    }
+}
+
+impl Gfni {
+    pub(in crate::codec) fn run_rows<T: Word>(
+        self,
+        cpu: Avx2,
+        _: Popcnt,
+        stream: impl Stream<T>,
+        scratch: &mut [T; 128],
+    ) -> Result<usize> {
+        #[target_feature(enable = "avx2,popcnt,gfni")]
+        fn kernel<T: Word>(
+            cpu: Avx2,
+            stream: impl Stream<T>,
+            scratch: &mut [T; 128],
+        ) -> Result<usize> {
+            stream.run(cpu, scratch)
+        }
+        // SAFETY: the receiver proves GFNI and the arguments prove AVX2 and POPCNT.
+        unsafe { kernel(cpu, stream, scratch) }
     }
 }
 

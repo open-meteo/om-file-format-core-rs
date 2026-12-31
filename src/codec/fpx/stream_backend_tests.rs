@@ -37,10 +37,22 @@ fn compare_all<T: Word>(input: &[u8], count: usize) {
             baseline(packing::select_unpacker(), out)
         });
 
-        use crate::codec::backend::{Avx2, Ssse3};
+        use crate::codec::backend::{Avx2, Gfni, Popcnt, Ssse3};
         if T::BITS == 32 {
             for (name, cpu) in crate::codec::test_backends::available() {
                 check(name, &|out| cpu.run(Decode32(input, start, out)));
+            }
+            if let (Some(cpu), Some(popcnt), Some(gfni)) =
+                (Avx2::detect(), Popcnt::detect(), Gfni::detect())
+            {
+                check("GFNI", &|out| {
+                    gfni.run_rows(
+                        cpu,
+                        popcnt,
+                        Decode32(input, start, out),
+                        &mut [T::default(); 128],
+                    )
+                });
             }
         } else {
             if let Some(ssse3) = Ssse3::detect() {

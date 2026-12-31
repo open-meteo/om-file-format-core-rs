@@ -315,9 +315,10 @@ impl<T: Word> Stream<T> for Encode32<'_, T> {
 
 struct Decode32<'a, T: Word>(&'a [u8], T, &'a mut [T]);
 impl<T: Word> Stream<T> for Decode32<'_, T> {
-    // The XOR predictor uses paired AVX2 lanes.
+    // Paired AVX2 scans use one bit reversal per word. With GFNI the
+    // compiler can implement the reversal with one shuffle and one byte map.
     #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-    const WIDE: bool = false;
+    const PREFER_GFNI: bool = true;
     #[inline(always)]
     fn run<B: Simd<T>>(self, cpu: B, high: &mut [T; 128]) -> Result<usize> {
         let Decode32(input, mut previous, output) = self;

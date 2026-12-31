@@ -37,6 +37,8 @@ capability!(Ssse3, "ssse3");
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
 capability!(Popcnt, "popcnt");
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
+capability!(Gfni, "gfni");
+#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
 capability!(
     Avx512Vbmi2,
     "avx512f",
