@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.1.0-alpha.2](https://github.com/open-meteo/om-file-format-core-rs/compare/0.1.0-alpha.1...0.1.0-alpha.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* preserve generated NaNs in Int16 quantization ([#45](https://github.com/open-meteo/om-file-format-core-rs/issues/45)) ([c341ef4](https://github.com/open-meteo/om-file-format-core-rs/commit/c341ef4e0e0c4a8c9e8077a3c650e5c477120465))
+
+
+### Performance Improvements
+
+* compact 32-bit VP4 exceptions in registers on AVX-512 ([#40](https://github.com/open-meteo/om-file-format-core-rs/issues/40)) ([9cacc84](https://github.com/open-meteo/om-file-format-core-rs/commit/9cacc8445d078cc6ce8981f9bfded84f7517b12c))
+* compact VP4 exceptions in registers before storing on AVX-512 ([#39](https://github.com/open-meteo/om-file-format-core-rs/issues/39)) ([1cd87a1](https://github.com/open-meteo/om-file-format-core-rs/commit/1cd87a169e41d079591a979a6843f92a1c08f050))
+* encode VP4 and FPX32 from predicted rows ([#51](https://github.com/open-meteo/om-file-format-core-rs/issues/51)) ([e5649c4](https://github.com/open-meteo/om-file-format-core-rs/commit/e5649c42a26d9979c47a7600b2f5c184c2f1e1bd))
+* fill empty VP4 bitmap groups with the running predictor ([#42](https://github.com/open-meteo/om-file-format-core-rs/issues/42)) ([65480e5](https://github.com/open-meteo/om-file-format-core-rs/commit/65480e5e0ffb9e4be133d1dabaf1b46084c0783a))
+* fill requested NaNs directly for empty chunks ([#25](https://github.com/open-meteo/om-file-format-core-rs/issues/25)) ([17eedb2](https://github.com/open-meteo/om-file-format-core-rs/commit/17eedb26032f69d8d369732551530ac69d40ee87))
+* gate GFNI bit reversal on FPX32 decode capabilities ([#52](https://github.com/open-meteo/om-file-format-core-rs/issues/52)) ([8471acd](https://github.com/open-meteo/om-file-format-core-rs/commit/8471acd6f7380a634a778040a260c60cd547baeb))
+* limit horizontal packing kernels to the word width ([#49](https://github.com/open-meteo/om-file-format-core-rs/issues/49)) ([2794ad9](https://github.com/open-meteo/om-file-format-core-rs/commit/2794ad99e87bea3da75572fc200c70b358ae1649))
+* reuse the VP4 exception splitter for FPX32 encoding ([#44](https://github.com/open-meteo/om-file-format-core-rs/issues/44)) ([2826c29](https://github.com/open-meteo/om-file-format-core-rs/commit/2826c29bc37f2e010383d4b8e945fe1394f6bb47))
+* share vertical row decoding across VP4 and FPX32 ([#50](https://github.com/open-meteo/om-file-format-core-rs/issues/50)) ([4f86545](https://github.com/open-meteo/om-file-format-core-rs/commit/4f86545a12b9269276664be455672c846d1bc064))
+
+
+### Miscellaneous Chores
+
+* prepare 0.1.0-alpha.2 ([#53](https://github.com/open-meteo/om-file-format-core-rs/issues/53)) ([071cf70](https://github.com/open-meteo/om-file-format-core-rs/commit/071cf708441b0a138daa39ba8e8cad5ef571f7ed))
+
 ## [0.1.0-alpha.1](https://github.com/open-meteo/om-file-format-core-rs/compare/0.1.0-alpha...0.1.0-alpha.1) (2026-12-21)
 
 
