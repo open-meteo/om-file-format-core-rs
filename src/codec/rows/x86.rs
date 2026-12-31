@@ -204,6 +204,7 @@ impl<T: Word, B: X86> Simd<T> for B {
     #[inline(always)]
     fn split_quad(self, words: &[T], b: u8, low: &mut [T], high: &mut [T]) -> u32 {
         assert!(B::WIDE && matches!(T::BITS, 16 | 32));
+        debug_assert!(b < T::BITS);
         assert!(size_of_val(words) >= 64 && size_of_val(low) >= 64 && size_of_val(high) >= 64);
         // SAFETY: Wide proves AVX512F, BW and VBMI2. All three spans
         // cover 64 initialized bytes. The compact prefix never exceeds
@@ -240,6 +241,7 @@ impl<T: Word, B: X86> Simd<T> for B {
     }
     #[inline(always)]
     fn reverse_pair(self, x: __m128i, y: __m128i, shift: u8) -> (__m128i, __m128i) {
+        debug_assert!(shift < 32);
         // SAFETY: AVX proves AVX2. The remaining operations use SSE2.
         unsafe {
             let count = _mm_cvtsi32_si128(i32::from(shift));

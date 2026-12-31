@@ -158,6 +158,7 @@ impl<T: Word> Simd<T> for Wasm {
     }
     #[inline(always)]
     fn reverse_pair(self, x: v128, y: v128, shift: u8) -> (v128, v128) {
+        debug_assert!(shift < 32);
         (
             u32x4_shr(reverse::<u32>(x), shift.into()),
             u32x4_shr(reverse::<u32>(y), shift.into()),

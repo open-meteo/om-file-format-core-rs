@@ -45,6 +45,7 @@ impl<T: Word, const N: usize> Simd<T> for Portable<N> {
     }
     #[inline(always)]
     fn reverse_pair(self, x: [T; N], y: [T; N], shift: u8) -> ([T; N], [T; N]) {
+        debug_assert!(shift < 32);
         let reverse = |v: T| T::from_u64(((v.to_u64() as u32).reverse_bits() >> shift).into());
         (x.map(reverse), y.map(reverse))
     }

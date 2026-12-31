@@ -82,6 +82,8 @@ pub(super) trait Simd<T: Word>: Copy {
     fn split_quad(self, _words: &[T], _b: u8, _low: &mut [T], _high: &mut [T]) -> u32 {
         unreachable!()
     }
+    /// Reverse 32-bit residuals with a shift below 32. The all-zero
+    /// case uses the unchanged predictor and bypasses this operation.
     fn reverse_pair(
         self,
         x: Self::Vector,

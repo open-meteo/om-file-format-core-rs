@@ -198,6 +198,7 @@ impl<T: Word> Simd<T> for Neon {
     }
     #[inline(always)]
     fn reverse_pair(self, x: V, y: V, shift: u8) -> (V, V) {
+        debug_assert!(shift < 32);
         // SAFETY: this backend is compiled only with NEON.
         unsafe {
             let shifts = vdupq_n_s32(-i32::from(shift));

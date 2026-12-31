@@ -94,6 +94,7 @@ pub(in crate::codec) fn collect<T: Word, B: Simd<T>, const MODE: u8>(
 
 #[inline(always)]
 pub(in crate::codec) fn reverse<T: Word, B: Simd<T>>(cpu: B, words: &mut [T], shift: u8) {
+    debug_assert!(T::BITS == 32 && shift < 32);
     let (chunks, tail) = words.as_chunks_mut::<8>();
     for dst in chunks {
         let (x, y) = cpu.reverse_pair(cpu.words(dst), cpu.words(&dst[4..]), shift);
@@ -119,6 +120,12 @@ pub(in crate::codec) fn split<T: Word, B: Simd<T>>(
     bitmap: &mut [u8; 16],
 ) -> usize {
     let lanes = 128 / T::BITS as usize;
+    // The final vector also contributes to the bitmap and exception count.
+    // Only the lanes rounded up to the next load must be clear.
+    let group = if B::QUADS { 4 * lanes } else { lanes };
+    debug_assert!(values[len..len.next_multiple_of(group)]
+        .iter()
+        .all(|&x| x == T::default()));
     bitmap.fill(0);
     let mut k = 0;
     if B::QUADS {
