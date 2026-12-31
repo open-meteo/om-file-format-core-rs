@@ -38,6 +38,24 @@ pub(super) fn parse_vbyte<'wire, 'scratch, T: Word>(
     let low_end = 2 + bytes(count, b);
     let low = input.get(2..low_end).ok_or(Error::Truncated)?;
     let mut offset = low_end;
+    // An eight-byte window can include following positions or payload.
+    // Only the first k bytes belong to this literal list. All literal
+    // values fit when the exception field has at least eight bits.
+    if matches!(T::BITS, 16 | 32) && k <= 8 && T::BITS - b >= 8 {
+        if let Some(data) = input[offset..].first_chunk::<8>() {
+            let word = u64::from_le_bytes(*data);
+            let active = u64::MAX >> (64 - 8 * k);
+            if nonliteral(word) & active == 0 {
+                if has_zero(word | (!active & ONES)) {
+                    return Err(Error::InvalidEncoding);
+                }
+                for (value, &byte) in high[..8].iter_mut().zip(data) {
+                    *value = T::from_u64(u64::from(byte));
+                }
+                return validated(input, count, b, low, &high[..k], offset + k);
+            }
+        }
+    }
     let high = &mut high[..k];
     let max_high = u64::MAX >> (64 - (T::BITS - b));
     let mut invalid_high = false;
@@ -55,7 +73,7 @@ pub(super) fn parse_vbyte<'wire, 'scratch, T: Word>(
             *value = decoded;
         }
         offset = end;
-    } else if T::BITS == 16 && b == 0 {
+    } else if matches!(T::BITS, 16 | 32) && b == 0 {
         (offset, invalid_high) = decode_literal_highs(input, offset, high)?;
     } else {
         for value in high.iter_mut() {
@@ -68,6 +86,19 @@ pub(super) fn parse_vbyte<'wire, 'scratch, T: Word>(
     if invalid_high {
         return Err(Error::InvalidEncoding);
     }
+    validated(input, count, b, low, high, offset)
+}
+
+#[inline(always)]
+fn validated<'wire, 'scratch, T: Word>(
+    input: &'wire [u8],
+    count: usize,
+    b: u8,
+    low: &'wire [u8],
+    high: &'scratch [T],
+    offset: usize,
+) -> Result<VbyteBlock<'wire, 'scratch, T>> {
+    let k = high.len();
     let positions = input.get(offset..offset + k).ok_or(Error::Truncated)?;
     if !valid_positions(positions, count) {
         return Err(Error::InvalidEncoding);
@@ -81,20 +112,30 @@ pub(super) fn parse_vbyte<'wire, 'scratch, T: Word>(
     })
 }
 
-// Width-zero u16 exceptions need only nonzero validation after the integer
+const HIGH: u64 = 0x8080_8080_8080_8080;
+const LOW: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+const BIAS: u64 = 0x4f4f_4f4f_4f4f_4f4f;
+const ONES: u64 = 0x0101_0101_0101_0101;
+
+#[inline(always)]
+fn nonliteral(word: u64) -> u64 {
+    word & HIGH & ((word & LOW) + BIAS)
+}
+#[inline(always)]
+fn has_zero(word: u64) -> bool {
+    word.wrapping_sub(ONES) & !word & HIGH != 0
+}
+
+// Width-zero u16 and u32 exceptions need only nonzero validation after the integer
 // decoder's range check. Inspect a bounded literal window once; mixed windows
 // consume their literal prefix before the existing decoder handles one value.
-#[inline]
+#[inline(always)]
 pub(super) fn decode_literal_highs<T: Word>(
     input: &[u8],
     mut offset: usize,
     high: &mut [T],
 ) -> Result<(usize, bool)> {
-    debug_assert_eq!(T::BITS, 16);
-    const HIGH: u64 = 0x8080_8080_8080_8080;
-    const LOW: u64 = 0x7f7f_7f7f_7f7f_7f7f;
-    const BIAS: u64 = 0x4f4f_4f4f_4f4f_4f4f;
-    const ONES: u64 = 0x0101_0101_0101_0101;
+    debug_assert!(matches!(T::BITS, 16 | 32));
     let mut ordinal = 0;
     let mut invalid = false;
     while ordinal < high.len() {
@@ -104,7 +145,7 @@ pub(super) fn decode_literal_highs<T: Word>(
                 // A byte is >=177 iff its high bit is set and its low seven
                 // bits are >=49. Adding 79 tests that threshold without any
                 // cross-byte carry (127+79 is below 256).
-                let nonliteral = word & HIGH & ((word & LOW) + BIAS);
+                let nonliteral = nonliteral(word);
                 let literals = nonliteral.trailing_zeros() as usize / 8;
                 if literals == 8 {
                     for (value, &byte) in high[ordinal..ordinal + 8].iter_mut().zip(data) {
@@ -112,7 +153,7 @@ pub(super) fn decode_literal_highs<T: Word>(
                     }
                     // This detects whether any lane is zero. A borrow can mark
                     // a following lane too, but cannot create a false any-zero.
-                    invalid |= word.wrapping_sub(ONES) & !word & HIGH != 0;
+                    invalid |= has_zero(word);
                     ordinal += 8;
                     offset += 8;
                     continue;
@@ -143,8 +184,6 @@ pub(super) fn decode_literal_highs<T: Word>(
 #[inline]
 pub(super) fn valid_position_group(group: &[u8], minimum: u64, count: usize) -> bool {
     debug_assert!(minimum <= 128 && (1..=128).contains(&count));
-    const HIGH: u64 = 0x8080_8080_8080_8080;
-    const ONES: u64 = 0x0101_0101_0101_0101;
     let word = u64::from_le_bytes(group.try_into().expect("exact eight-position group"));
     if word & HIGH != 0 {
         return false;
@@ -178,6 +217,7 @@ pub(super) fn valid_positions(positions: &[u8], count: usize) -> bool {
     valid_position_groups(positions, count)
 }
 
+#[inline(always)]
 fn valid_position_groups(positions: &[u8], count: usize) -> bool {
     debug_assert!(positions.len() >= 8);
     let mut start = 0;

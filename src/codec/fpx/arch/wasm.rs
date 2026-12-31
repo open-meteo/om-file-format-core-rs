@@ -3,15 +3,7 @@ use crate::codec::wasm::{load, store};
 use crate::codec::{Result, Word};
 use core::arch::wasm32::*;
 
-const REVERSED_NIBBLES: [u8; 16] = {
-    let mut table = [0u8; 16];
-    let mut nibble = 0;
-    while nibble < table.len() {
-        table[nibble] = (nibble as u8).reverse_bits() >> 4;
-        nibble += 1;
-    }
-    table
-};
+use crate::codec::rows::wasm::{reverse, xor_local};
 
 pub(in crate::codec::fpx) fn reconstruct<T: Word>(
     words: &[T],
@@ -42,8 +34,6 @@ pub(in crate::codec::fpx) fn reconstruct_bytes<T: Word>(
         output.fill(start);
         return start;
     }
-    let table = load(&REVERSED_NIBBLES);
-    let mask = u8x16_splat(15);
     let zero = u32x4_splat(0);
     let mut carry = if T::BITS == 32 {
         u32x4_splat(start.to_u64() as u32)
@@ -54,19 +44,10 @@ pub(in crate::codec::fpx) fn reconstruct_bytes<T: Word>(
     let mut groups = output.chunks_exact_mut(128 / usize::from(T::BITS));
     for (bytes, out) in vectors.iter().zip(groups.by_ref()) {
         let word = load(bytes);
-        let low = i8x16_swizzle(table, v128_and(word, mask));
-        let high = i8x16_swizzle(table, v128_and(u16x8_shr(word, 4), mask));
-        let bits = v128_or(u16x8_shl(low, 4), high);
         let prefix = if T::BITS == 32 {
-            let reversed =
-                i8x16_shuffle::<3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12>(bits, bits);
-            let d = u32x4_shr(reversed, shift.into());
-            let pairs = v128_xor(d, i32x4_shuffle::<0, 4, 5, 6>(zero, d));
-            v128_xor(pairs, i32x4_shuffle::<0, 1, 4, 5>(zero, pairs))
+            xor_local(word, shift)
         } else {
-            let reversed =
-                i8x16_shuffle::<7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8>(bits, bits);
-            let d = u64x2_shr(reversed, shift.into());
+            let d = u64x2_shr(reverse::<u64>(word), shift.into());
             v128_xor(d, i64x2_shuffle::<0, 2>(zero, d))
         };
         let values = v128_xor(prefix, carry);

@@ -5,6 +5,7 @@
 //! stack scratch only. Output may be partially modified on any error.
 
 mod arch;
+use crate::codec::rows::{RowSink, Simd, Stream, XOR};
 use crate::codec::{packing, vp4, Error, Layout, Result, Word};
 use arch::{decode, encode, reconstruct};
 
@@ -184,14 +185,13 @@ fn encode_using<T: Word>(
 
 // Operation-level specialization: one parser owns validation and predictor
 // carry. Concrete callables keep kernel identities visible throughout the loop.
-fn decode_using<T: Word, const AVX2: bool>(
+fn decode_using<T: Word>(
     input: &[u8],
     start: T,
     output: &mut [T],
     unpack: impl Fn(&[u8], u8, Layout, &mut [T]) -> Result<usize> + Copy,
     reconstruct: impl Fn(&[T], u8, T, &mut [T]) -> Result<T>,
     reconstruct_bytes: impl Fn(&[u8], u8, T, &mut [T]) -> T,
-    reconstruct_plain: impl Fn(&[u8], u8, T, &mut [T]) -> Option<Result<(usize, T)>>,
 ) -> Result<usize> {
     let mut scratch = [T::default(); 128];
     let mut previous = start;
@@ -223,44 +223,102 @@ fn decode_using<T: Word, const AVX2: bool>(
             consumed = end;
             continue;
         }
-        if (AVX2 || arch::SIMD128)
-            && T::BITS == 32
-            && block.len() == 128
-            && input.get(consumed) == Some(&0x80)
-        {
-            let (bytes, carry) = vp4::bitmap_runs(
-                &input[consumed..],
-                block,
-                previous.to_u64() as u32,
-                |value, word| value ^ word.reverse_bits().checked_shr(shift.into()).unwrap_or(0),
-                |bitmap, output| {
-                    // Keep malformed residuals in scratch even when the run
-                    // kernel declines a dense map after bounding its spans.
-                    bitmap.decode::<T, AVX2>(0, layout(128), &mut scratch, unpack)?;
-                    Ok(reconstruct(&scratch, shift, previous, output)?.to_u64() as u32)
-                },
-            )?;
-            consumed += bytes;
-            previous = T::from_u64(carry.into());
-            continue;
-        }
-        if let Some(result) = reconstruct_plain(&input[consumed..], shift, previous, block) {
-            let (bytes, predictor) = result?;
-            consumed = consumed.checked_add(bytes).ok_or(Error::Overflow)?;
-            previous = predictor;
-            continue;
-        }
         let words = &mut scratch[..block.len()];
-        let bytes = vp4::decode_block_using::<T, AVX2>(
-            &input[consumed..],
-            layout(block.len()),
-            words,
-            unpack,
-        )?;
+        let bytes =
+            vp4::decode_block_using::<T>(&input[consumed..], layout(block.len()), words, unpack)?;
         consumed = consumed.checked_add(bytes).ok_or(Error::Overflow)?;
         previous = reconstruct(words, shift, previous, block)?;
     }
     Ok(consumed)
+}
+
+struct FpxSink<'a, T: Word, B: Simd<T>> {
+    cpu: B,
+    output: &'a mut [T; 128],
+    shift: u8,
+    carry: B::Carry,
+}
+
+impl<T: Word, B: Simd<T>> RowSink<T, B> for FpxSink<'_, T, B> {
+    #[inline(always)]
+    fn emit_pair(&mut self, pair: usize, x: B::Vector, y: B::Vector) {
+        let (a, b) = self.cpu.xor_pair(x, y, self.shift, &mut self.carry);
+        self.cpu.store(&mut self.output[8 * pair..], a);
+        self.cpu.store(&mut self.output[8 * pair + 4..], b);
+    }
+}
+
+// A partial block uses the horizontal wire layout. Only its final
+// incomplete pair needs a scalar prefix, after the whole block validates.
+#[inline(always)]
+fn reconstruct_rows<T: Word, B: Simd<T>>(
+    cpu: B,
+    words: &[T],
+    shift: u8,
+    start: T,
+    output: &mut [T],
+) -> T {
+    debug_assert_eq!(T::BITS, 32);
+    let mut carry = cpu.init(start);
+    let (pairs, tail) = words.as_chunks::<8>();
+    let (dest, rest) = output.as_chunks_mut::<8>();
+    for (input, out) in pairs.iter().zip(dest) {
+        let (first, second) =
+            cpu.xor_pair(cpu.words(input), cpu.words(&input[4..]), shift, &mut carry);
+        cpu.store(out, first);
+        cpu.store(&mut out[4..], second);
+    }
+    reconstruct_tail(tail, shift, cpu.finish(carry), rest)
+}
+
+struct Decode32<'a, T: Word>(&'a [u8], T, &'a mut [T]);
+impl<T: Word> Stream<T> for Decode32<'_, T> {
+    // The XOR predictor uses paired AVX2 lanes.
+    #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
+    const WIDE: bool = false;
+    #[inline(always)]
+    fn run<B: Simd<T>>(self, cpu: B, high: &mut [T; 128]) -> Result<usize> {
+        let Decode32(input, mut previous, output) = self;
+        debug_assert_eq!(T::BITS, 32);
+        // Without byte shuffles, unpack and validate all residuals before
+        // applying the predictor.
+        if !<B as Simd<T>>::DIRECT {
+            return arch::decode_baseline(input, previous, output);
+        }
+        let mut offset = 0;
+        for chunk in output.chunks_mut(128) {
+            let shift = *input.get(offset).ok_or(Error::Truncated)?;
+            if shift > 32 {
+                return Err(Error::InvalidEncoding);
+            }
+            offset += 1;
+            let wire = &input[offset..];
+            let header = *wire.first().ok_or(Error::Truncated)?;
+            if header == 0 {
+                chunk.fill(previous);
+                offset += 1;
+            } else if chunk.len() == 128 && header < 0xc0 {
+                let mut sink = FpxSink {
+                    cpu,
+                    output: chunk.try_into().unwrap(),
+                    shift,
+                    carry: cpu.init(previous),
+                };
+                offset += vp4::vertical::emit::<T, B, XOR>(cpu, wire, high, &mut sink)?;
+                previous = cpu.finish(sink.carry);
+            } else {
+                let words = &mut high[..chunk.len()];
+                offset += vp4::decode_block_using::<T>(
+                    wire,
+                    layout(chunk.len()),
+                    words,
+                    |wire, b, layout, out| cpu.unpack_block(wire, b, layout, out),
+                )?;
+                previous = reconstruct_rows(cpu, words, shift, previous, chunk);
+            }
+        }
+        Ok(offset)
+    }
 }
 
 #[cfg(test)]

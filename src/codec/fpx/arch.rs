@@ -1,23 +1,9 @@
 //! Select FPX kernels once per operation, outside the block loop.
 use super::*;
 
-pub(super) const SIMD128: bool = cfg!(all(
-    target_arch = "wasm32",
-    target_feature = "simd128",
-    not(feature = "force-scalar")
-));
-
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
 #[allow(unsafe_code)]
 mod x86;
-
-#[cfg(all(
-    target_arch = "aarch64",
-    target_feature = "neon",
-    not(feature = "force-scalar")
-))]
-#[allow(unsafe_code)]
-mod neon;
 
 pub(super) fn reconstruct<T: Word>(
     words: &[T],
@@ -56,14 +42,15 @@ use reconstruct_bytes_scalar as reconstruct_bytes_baseline;
     not(feature = "force-scalar")
 )))]
 fn reconstruct_baseline<T: Word>(words: &[T], shift: u8, start: T, output: &mut [T]) -> Result<T> {
-    #[cfg(all(
-        target_arch = "aarch64",
-        target_feature = "neon",
-        not(feature = "force-scalar")
-    ))]
     if T::BITS == 32 {
         let output = validate_reconstruction(words, shift, output)?;
-        return Ok(neon::reconstruct_neon32(words, shift, start, output));
+        return Ok(reconstruct_rows(
+            crate::codec::rows::baseline::<T, 4>(),
+            words,
+            shift,
+            start,
+            output,
+        ));
     }
     reconstruct_scalar(words, shift, start, output)
 }
@@ -109,6 +96,10 @@ pub(super) fn encode<T: Word>(input: &[T], start: T, out: &mut [u8]) -> Result<u
 }
 
 pub(super) fn decode<T: Word>(input: &[u8], start: T, output: &mut [T]) -> Result<usize> {
+    if T::BITS == 32 {
+        return crate::codec::rows::dispatch(Decode32(input, start, output));
+    }
+
     #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
     {
         if let Some(avx2) = crate::codec::backend::Avx2::detect() {
@@ -118,17 +109,17 @@ pub(super) fn decode<T: Word>(input: &[u8], start: T, output: &mut [T]) -> Resul
             return ssse3.decode_fpx(input, start, output);
         }
     }
-    #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-    let unpack = packing::unpack_sse2::<T>;
-    #[cfg(not(all(target_arch = "x86_64", not(feature = "force-scalar"))))]
+    decode_baseline(input, start, output)
+}
+
+pub(super) fn decode_baseline<T: Word>(input: &[u8], start: T, output: &mut [T]) -> Result<usize> {
     let unpack = packing::unpack_portable::<T>;
-    decode_using::<T, false>(
+    decode_using::<T>(
         input,
         start,
         output,
         unpack,
         reconstruct_baseline::<T>,
         reconstruct_bytes_baseline::<T>,
-        |_, _, _, _| None,
     )
 }

@@ -201,3 +201,51 @@ fn grouped_positions_valid_sparse_subsets_and_overlapping_tails() {
         }
     }
 }
+
+#[test]
+fn short_literal_windows_ignore_positions_and_following_blocks() {
+    fn check<T: Word>() {
+        for b in 0..=T::BITS - 8 {
+            for k in 1..=8usize {
+                let mut wire = vec![0x40 | b, k as u8];
+                let start = 2 + bytes(128, b);
+                wire.resize(start, 0);
+                wire.extend_from_slice(&[176, 128, 1, 2, 4, 8, 16, 32][..k]);
+                wire.extend((0..k).map(|i| (i * 17) as u8));
+                let end = wire.len();
+                let mut high = [T::default(); 128];
+                for next in [None, Some(0), Some(255)] {
+                    wire.truncate(end);
+                    if let Some(byte) = next {
+                        wire.resize(end + 8, byte);
+                    }
+                    let block = vbyte::parse_vbyte(&wire, b, 128, &mut high).unwrap();
+                    assert_eq!(block.consumed, end);
+                    assert_eq!(block.positions, &wire[start + k..end]);
+                    assert_eq!(block.high.len(), k);
+                    for (word, &byte) in block.high.iter().zip(&wire[start..]) {
+                        assert_eq!(word.to_u64(), u64::from(byte));
+                    }
+                }
+                // Validate exception values before requesting positions.
+                assert!(matches!(
+                    vbyte::parse_vbyte(&wire[..end - 1], b, 128, &mut high),
+                    Err(Error::Truncated)
+                ));
+                for i in start..start + k {
+                    let old = wire[i];
+                    wire[i] = 0;
+                    for input in [&wire[..end - 1], &wire[..]] {
+                        assert!(matches!(
+                            vbyte::parse_vbyte(input, b, 128, &mut high),
+                            Err(Error::InvalidEncoding)
+                        ));
+                    }
+                    wire[i] = old;
+                }
+            }
+        }
+    }
+    check::<u16>();
+    check::<u32>();
+}

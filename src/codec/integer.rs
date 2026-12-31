@@ -64,6 +64,7 @@ fn be(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0, |x, &byte| (x << 8) | u64::from(byte))
 }
 
+#[inline(always)]
 pub fn decode_initial<T: Word>(input: &[u8]) -> Result<(T, usize)> {
     let first = *input.first().ok_or(Error::Truncated)?;
     if T::BITS == 8 {
@@ -123,6 +124,7 @@ pub fn encode_vbyte<T: Word>(value: T, output: &mut [u8]) -> Result<usize> {
     Ok(len)
 }
 
+#[inline(always)]
 pub fn decode_vbyte<T: Word>(input: &[u8]) -> Result<(T, usize)> {
     let first = *input.first().ok_or(Error::Truncated)?;
     if T::BITS == 8 || first < 177 {

@@ -27,7 +27,7 @@ impl BitmapBlock<'_> {
     }
 }
 
-#[inline]
+#[inline(always)]
 pub(super) fn parse_bitmap<T: Word>(input: &[u8], b: u8, count: usize) -> Result<BitmapBlock<'_>> {
     let e = *input.get(1).ok_or(Error::Truncated)?;
     if e == 0 || b >= T::BITS || e > T::BITS - b {
@@ -56,20 +56,22 @@ pub(super) fn parse_bitmap<T: Word>(input: &[u8], b: u8, count: usize) -> Result
     })
 }
 
-// Count whole bitmap words first. Native-width software popcount avoids
-// widening each byte separately on targets without a popcount instruction.
-#[inline]
+// Every block has at most 128 marks. For 8..=16 bytes, align the
+// last eight with the end of the bitmap. Overlapping bits agree.
+#[inline(always)]
+pub(super) fn bitmap_bits(bitmap: &[u8]) -> u128 {
+    debug_assert!((8..=16).contains(&bitmap.len()));
+    let first = u64::from_le_bytes(*bitmap.first_chunk().unwrap());
+    let last = u64::from_le_bytes(*bitmap.last_chunk().unwrap());
+    u128::from(first) | (u128::from(last) << (8 * (bitmap.len() - 8)))
+}
+
+#[inline(always)]
 pub(super) fn bitmap_count(bitmap: &[u8]) -> usize {
-    let (words, tail) = bitmap.as_chunks::<8>();
-    let count: usize = words
-        .iter()
-        .map(|&word| u64::from_le_bytes(word).count_ones() as usize)
-        .sum();
-    count
-        + tail
-            .iter()
-            .map(|byte| byte.count_ones() as usize)
-            .sum::<usize>()
+    if bitmap.len() >= 8 {
+        return bitmap_bits(bitmap).count_ones() as usize;
+    }
+    bitmap.iter().map(|b| b.count_ones() as usize).sum()
 }
 
 // Small exception words can be consumed directly while patching bitmap positions,
@@ -156,7 +158,7 @@ fn merge_small_word<T: Word, const E: usize, const FULL: bool>(
         all(target_arch = "aarch64", target_feature = "neon")
     )
 ))]
-pub(super) static EXPAND: [[u8; 16]; 256] = shuffle_table(false, 2).0;
+pub(in crate::codec) static EXPAND: [[u8; 16]; 256] = shuffle_table(false, 2).0;
 
 #[cfg(all(
     not(feature = "force-scalar"),
@@ -168,7 +170,7 @@ pub(super) static EXPAND: [[u8; 16]; 256] = shuffle_table(false, 2).0;
 ))]
 // Map marked lanes to their rank (expansion) or rank to lane (compaction).
 // Out-of-range indices zero the unused lanes in either direction.
-pub(super) const fn shuffle_table<const SIZE: usize, const MASKS: usize>(
+pub(in crate::codec) const fn shuffle_table<const SIZE: usize, const MASKS: usize>(
     compact: bool,
     bytes: usize,
 ) -> ([[u8; SIZE]; MASKS], [u8; MASKS]) {

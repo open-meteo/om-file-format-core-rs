@@ -8,13 +8,14 @@
 use crate::codec::{integer, packing, Error, Layout, Result, Word};
 
 mod arch;
-mod bitmap;
+pub(super) mod bitmap;
 mod block_decode;
 mod block_encode;
 mod selector;
 mod vbyte;
+pub(super) mod vertical;
 
-pub(super) use block_decode::{bitmap_runs, decode_block_using};
+pub(super) use block_decode::decode_block_using;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Transform {
@@ -30,10 +31,10 @@ pub enum Transform {
 
 // Stable const generics require primitive values. Derive the stream
 // specializations from the public transform instead of numbering them twice.
-const PLAIN: u8 = Transform::Plain as u8;
-const DELTA: u8 = Transform::Delta as u8;
-const DELTA1: u8 = Transform::Delta1 as u8;
-const ZIGZAG: u8 = Transform::Zigzag as u8;
+pub(super) const PLAIN: u8 = Transform::Plain as u8;
+pub(super) const DELTA: u8 = Transform::Delta as u8;
+pub(super) const DELTA1: u8 = Transform::Delta1 as u8;
+pub(super) const ZIGZAG: u8 = Transform::Zigzag as u8;
 
 fn mask(width: u8) -> u64 {
     u64::MAX >> (64 - width)
@@ -96,12 +97,10 @@ pub(super) fn block_encoder<T: Word>(layout: Layout) -> impl Fn(&[T], &mut [u8])
 
 /// Decode one externally sized block without reading padding beyond its end.
 pub fn decode_block<T: Word>(input: &[u8], layout: Layout, output: &mut [T]) -> Result<usize> {
-    let (unpack, avx2) = packing::select_unpacker::<T>();
-    if avx2.is_some() {
-        decode_block_using::<T, true>(input, layout, output, unpack)
-    } else {
-        decode_block_using::<T, false>(input, layout, output, unpack)
+    if output.len() == 128 && matches!(T::BITS, 16 | 32) && layout == Layout::Vertical128 {
+        return arch::decode_stream::<T, PLAIN>(input, layout, output);
     }
+    decode_block_using(input, layout, output, packing::select_unpacker::<T>())
 }
 
 /// Encode values, carrying the previous original value across block boundaries.
@@ -179,8 +178,22 @@ pub fn decode<T: Word>(
 type FusedResult = Option<Result<(usize, u64)>>;
 type FusedDecoder<T> = fn(&[u8], &mut [T], u64) -> FusedResult;
 
+/// Consume the predictor once. Plain streams start with a block header.
 #[inline(always)]
-fn decode_stream_using<T: Word, const TRANSFORM: u8, const AVX2: bool>(
+fn begin_decode<'a, T: Word, const MODE: u8>(
+    input: &[u8],
+    output: &'a mut [T],
+) -> Result<(usize, &'a mut [T], u64)> {
+    if MODE == PLAIN {
+        return Ok((0, output, 0));
+    }
+    let (value, used) = integer::decode_initial::<T>(input)?;
+    output[0] = value;
+    Ok((used, &mut output[1..], value.to_u64()))
+}
+
+#[inline(always)]
+fn decode_stream_using<T: Word, const TRANSFORM: u8>(
     input: &[u8],
     layout: Layout,
     output: &mut [T],
@@ -188,74 +201,35 @@ fn decode_stream_using<T: Word, const TRANSFORM: u8, const AVX2: bool>(
     reconstruct: impl Fn(&mut [T], u64) -> u64,
     fused_decode: Option<impl Fn(&[u8], &mut [T], u64) -> FusedResult>,
 ) -> Result<usize> {
-    let (mut offset, remaining, mut previous) = if TRANSFORM == PLAIN {
-        (0, output, 0)
-    } else {
-        let (value, consumed) = integer::decode_initial::<T>(input)?;
-        output[0] = value;
-        if output.len() == 1 {
-            return Ok(consumed);
-        }
-        (consumed, &mut output[1..], value.to_u64())
-    };
-    let kernels = block_decode::Kernels {
-        unpack,
-        reconstruct,
-        fused: fused_decode,
-    };
-    // Scratch belongs to this operation; initialized only if a block needs it.
-    let mut sparse_high = None;
-    // Separate the u16 tail so the sparse parser sees a constant full-block size.
-    if T::BITS != 16 {
-        for chunk in remaining.chunks_mut(128) {
-            let (consumed, carry) = kernels.decode::<T, TRANSFORM, AVX2>(
-                &input[offset..],
+    let (mut offset, remaining, mut previous) = begin_decode::<T, TRANSFORM>(input, output)?;
+    let mut high = [T::default(); 128];
+    for chunk in remaining.chunks_mut(128) {
+        let wire = &input[offset..];
+        let (consumed, carry) = if let Some(result) =
+            block_decode::simple::<T, TRANSFORM>(wire, chunk, previous, &mut high).or_else(|| {
+                fused_decode
+                    .as_ref()
+                    .and_then(|decode| decode(wire, chunk, previous))
+            }) {
+            result?
+        } else {
+            block_decode::ordinary::<T, TRANSFORM>(
+                wire,
                 layout,
                 chunk,
                 previous,
-                &mut sparse_high,
-            )?;
-            offset += consumed;
-            previous = carry;
-        }
-        return Ok(offset);
-    }
-    #[allow(
-        unknown_lints,
-        reason = "older Clippy versions lack chunks_exact_to_as_chunks"
-    )]
-    #[expect(
-        clippy::chunks_exact_to_as_chunks,
-        reason = "keep the slice iterator for efficient u16 edge reads"
-    )]
-    let mut chunks = remaining.chunks_exact_mut(128);
-    for chunk in &mut chunks {
-        let (consumed, carry) = kernels.decode::<T, TRANSFORM, AVX2>(
-            &input[offset..],
-            layout,
-            chunk,
-            previous,
-            &mut sparse_high,
-        )?;
+                unpack,
+                &reconstruct,
+            )?
+        };
         offset += consumed;
         previous = carry;
-    }
-    let tail = chunks.into_remainder();
-    if !tail.is_empty() {
-        let (consumed, _) = kernels.decode::<T, TRANSFORM, AVX2>(
-            &input[offset..],
-            layout,
-            tail,
-            previous,
-            &mut sparse_high,
-        )?;
-        offset += consumed;
     }
     Ok(offset)
 }
 
 #[inline]
-fn difference<const TRANSFORM: u8>(residual: u64) -> u64 {
+pub(super) fn difference<const TRANSFORM: u8>(residual: u64) -> u64 {
     match TRANSFORM {
         DELTA => residual,
         DELTA1 => residual.wrapping_add(1),

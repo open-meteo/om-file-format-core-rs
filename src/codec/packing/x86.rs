@@ -322,26 +322,6 @@ fn pack_vertical16<T: Word, const B: usize>(input: &[T], output: &mut [u8]) -> b
 }
 
 #[target_feature(enable = "sse2")]
-fn unpack_vertical16<T: Word, const B: usize>(input: &[u8], output: &mut [T]) {
-    let output: &mut [T; 128] = output.try_into().unwrap();
-    let input: &[[u8; 16]; B] = input.as_chunks().0.try_into().unwrap();
-    let mask = _mm_set1_epi16((u16::MAX >> (16 - B)) as i16);
-    rows!(16, |row| {
-        let bit = row * B;
-        let low = load128(&input[bit / 16]);
-        let mut value = _mm_srl_epi16(low, _mm_cvtsi32_si128((bit % 16) as i32));
-        if bit % 16 + B > 16 {
-            let high = load128(&input[bit / 16 + 1]);
-            value = _mm_or_si128(
-                value,
-                _mm_sll_epi16(high, _mm_cvtsi32_si128((16 - bit % 16) as i32)),
-            );
-        }
-        store128(&mut output[row * 8..], _mm_and_si128(value, mask));
-    });
-}
-
-#[target_feature(enable = "sse2")]
 fn pack_vertical32<T: Word, const B: usize>(input: &[T], output: &mut [u8]) -> bool {
     let input: &[T; 128] = input.try_into().unwrap();
     let output: &mut [[u8; 16]; B] = output.as_chunks_mut().0.try_into().unwrap();
@@ -384,49 +364,6 @@ fn pack_vertical32<T: Word, const B: usize>(input: &[T], output: &mut [u8]) -> b
     _mm_movemask_epi8(_mm_cmpeq_epi32(too_wide, zero)) == 0xffff
 }
 
-#[target_feature(enable = "sse2")]
-fn unpack_vertical32<T: Word, const B: usize>(input: &[u8], output: &mut [T]) {
-    let output: &mut [T; 128] = output.try_into().unwrap();
-    let input: &[[u8; 16]; B] = input.as_chunks().0.try_into().unwrap();
-    let zero = _mm_setzero_si128();
-    rows!(32, |row| {
-        let value = crate::codec::x86::vertical_row32(input, row);
-        let dst = &mut output[row * 4..];
-        if T::BITS == 64 {
-            store128(dst, _mm_unpacklo_epi32(value, zero));
-            store128(&mut dst[2..], _mm_unpackhi_epi32(value, zero));
-        } else {
-            store128(dst, value);
-        }
-    });
-}
-
-#[inline]
-pub(crate) fn unpack_sse2<T: Word>(
-    input: &[u8],
-    width: u8,
-    layout: super::Layout,
-    output: &mut [T],
-) -> crate::codec::Result<usize> {
-    let supported = layout == super::Layout::Vertical128
-        && width != 0
-        && match T::BITS {
-            16 => width <= 16,
-            32 | 64 => width <= 32,
-            _ => false,
-        };
-    if !supported {
-        return super::unpack_portable(input, width, layout, output);
-    }
-    let len = super::packed_len::<T>(output.len(), width, layout)?;
-    let input = input.get(..len).ok_or(crate::codec::Error::Truncated)?;
-    // SAFETY: SSE2 is mandatory on x86-64.
-    unsafe {
-        vertical_widths!(unpack_vertical16, unpack_vertical32, input, output, width).unwrap()
-    };
-    Ok(len)
-}
-
 impl Avx2 {
     #[inline]
     pub(crate) fn unpack<T: Word>(
@@ -441,16 +378,12 @@ impl Avx2 {
 }
 
 #[inline]
-pub(super) fn select_unpacker<T: Word>() -> (super::Unpacker<T>, Option<Avx2>) {
-    let avx2 = Avx2::detect();
-    // u16 uses SSE2 unpacking even when AVX2 handles its exceptions.
-    // u64 uses AVX2 unpacking but has no AVX2 exception merger.
-    let unpack: super::Unpacker<T> = if avx2.is_some() && matches!(T::BITS, 32 | 64) {
+pub(super) fn select_unpacker<T: Word>() -> super::Unpacker<T> {
+    if matches!(T::BITS, 32 | 64) && Avx2::detect().is_some() {
         unpack_selected::<T>
     } else {
-        unpack_sse2::<T>
-    };
-    (unpack, avx2.filter(|_| matches!(T::BITS, 16 | 32)))
+        super::unpack_portable::<T>
+    }
 }
 
 // This private function is reachable through the checked selector or an Avx2
@@ -472,9 +405,6 @@ fn unpack_selected<T: Word>(
         // both input and output spans are exact.
         unsafe { wide_full_block::unpack(input, width, output) };
         return Ok(len);
-    }
-    if layout == super::Layout::Vertical128 {
-        return unpack_sse2(input, width, layout, output);
     }
     let supported = match (T::BITS, layout) {
         (32, super::Layout::Horizontal) => (1..=31).contains(&width),

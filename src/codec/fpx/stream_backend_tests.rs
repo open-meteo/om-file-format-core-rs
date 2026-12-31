@@ -6,35 +6,49 @@ fn compare_all<T: Word>(input: &[u8], count: usize) {
     let mut expected = vec![sentinel; count + 2];
     let mut actual = expected.clone();
     let baseline = |unpack: packing::Unpacker<T>, dst: &mut [T]| {
-        decode_using::<T, false>(
+        decode_using::<T>(
             input,
             start,
             dst,
             unpack,
             reconstruct_scalar,
             reconstruct_bytes_scalar,
-            |_, _, _, _| None,
         )
     };
     let result = baseline(packing::unpack_portable, &mut expected[1..=count]);
     assert!(expected[0] == sentinel && expected[count + 1] == sentinel);
-    let mut check = |backend: &dyn Fn(&mut [T]) -> Result<usize>| {
+    let mut check = |name: &str, backend: &dyn Fn(&mut [T]) -> Result<usize>| {
         actual.fill(sentinel);
-        assert_eq!(backend(&mut actual[1..=count]), result);
+        assert_eq!(
+            backend(&mut actual[1..=count]),
+            result,
+            "{name} on {count} words"
+        );
         assert!(
             actual == expected,
-            "backend output differs for count={count}"
+            "{name} output differs for count={count}"
         );
     };
-    check(&|out| decode(input, start, out));
+    check("dispatch", &|out| decode(input, start, out));
+    check("baseline", &|out| arch::decode_baseline(input, start, out));
     #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
     {
-        check(&|out| baseline(packing::unpack_sse2, out));
-        if let Some(ssse3) = crate::codec::backend::Ssse3::detect() {
-            check(&|out| ssse3.decode_fpx(input, start, out));
-        }
-        if let Some(avx2) = crate::codec::backend::Avx2::detect() {
-            check(&|out| avx2.decode_fpx(input, start, out));
+        check("selected unpacker", &|out| {
+            baseline(packing::select_unpacker(), out)
+        });
+
+        use crate::codec::backend::{Avx2, Ssse3};
+        if T::BITS == 32 {
+            for (name, cpu) in crate::codec::test_backends::available() {
+                check(name, &|out| cpu.run(Decode32(input, start, out)));
+            }
+        } else {
+            if let Some(ssse3) = Ssse3::detect() {
+                check("SSSE3", &|out| ssse3.decode_fpx(input, start, out));
+            }
+            if let Some(avx2) = Avx2::detect() {
+                check("AVX2", &|out| avx2.decode_fpx(input, start, out));
+            }
         }
     }
 }
@@ -208,9 +222,9 @@ fn fpx_wide52_blocks_preserve_shift_carry_and_tail() {
 }
 
 #[test]
-fn bitmap_runs_match_residual_decode_at_sparse_cutoff() {
-    for width in [1u8, 7, 13, 31, 32] {
-        for count in [1usize, 32, 33, 128] {
+fn bitmap_highs_are_validated_before_the_block_is_written() {
+    for width in 1u8..=32 {
+        for count in [1usize, 7, 8, 9, 15, 16, 17, 32, 33, 127, 128] {
             // A preceding constant block checks carry and partial output on error.
             let mut wire = vec![0, 0, 5, 0x80, width];
             wire.resize(21, 0);
@@ -227,7 +241,33 @@ fn bitmap_runs_match_residual_decode_at_sparse_cutoff() {
                 packing::pack(&highs, width, Layout::Horizontal, &mut wire[21..]).unwrap();
                 compare_all::<u32>(&wire, 256);
                 compare_all::<u32>(&wire[..wire.len() - 1], 256);
+                // Borrowed bytes may supply the last vector load. They
+                // must never become additional validated lanes.
+                let mut padded = wire.clone();
+                padded.extend([0; 64]);
+                compare_all::<u32>(&padded, 256);
             }
         }
+    }
+}
+
+#[test]
+#[cfg(not(miri))]
+fn fpx32_pair_carry_across_all_shifts_and_plain_widths() {
+    for shift in 0..=32 {
+        let mut wire = Vec::new();
+        for b in 0u8..=32 {
+            let words: [u32; 128] = core::array::from_fn(|i| {
+                (i as u32)
+                    .wrapping_mul(0x9e37_79b9)
+                    .rotate_right(u32::from(shift))
+                    & ((1u64 << b) - 1) as u32
+            });
+            wire.extend([shift, b]);
+            let begin = wire.len();
+            wire.resize(begin + usize::from(b) * 16, 0);
+            packing::pack(&words, b, Layout::Vertical128, &mut wire[begin..]).unwrap();
+        }
+        compare_all::<u32>(&wire, 128 * 33);
     }
 }
