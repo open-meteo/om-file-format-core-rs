@@ -1,6 +1,7 @@
 //! Vertical blocks consist of 128 values in 16-byte rows. Extraction only
 //! knows the wire layout. Sinks apply exceptions and the predictor in order.
 use super::{packing::with_width, Word};
+pub(super) mod source;
 
 /// FPX predictor mode, distinct from the four VP4 transforms.
 pub(super) const XOR: u8 = 4;
@@ -66,7 +67,29 @@ pub(super) trait Simd<T: Word>: Copy {
     fn splat(self, x: T) -> Self::Vector;
     fn shr(self, x: Self::Vector, n: usize) -> Self::Vector;
     fn shl(self, x: Self::Vector, n: usize) -> Self::Vector;
+    #[inline(always)]
+    fn insert(self, word: Self::Vector, field: Self::Vector, offset: usize) -> Self::Vector {
+        self.or(word, self.shl(field, offset))
+    }
+    fn wire(self, output: &mut [u8; 16], x: Self::Vector);
     fn and(self, x: Self::Vector, y: Self::Vector) -> Self::Vector;
+    fn predict<const MODE: u8>(self, x: Self::Vector, previous: Self::Vector) -> Self::Vector;
+    #[inline(always)]
+    fn compact(self, high: Self::Vector) -> (u8, Self::Vector) {
+        source::compact::<T, Self>(self, high)
+    }
+    /// Compact four adjacent wire rows, returning their consecutive mask bits.
+    fn split_quad(self, _words: &[T], _b: u8, _low: &mut [T], _high: &mut [T]) -> u32 {
+        unreachable!()
+    }
+    /// Reverse 32-bit residuals with a shift below 32. The all-zero
+    /// case uses the unchanged predictor and bypasses this operation.
+    fn reverse_pair(
+        self,
+        x: Self::Vector,
+        y: Self::Vector,
+        shift: u8,
+    ) -> (Self::Vector, Self::Vector);
     fn or(self, x: Self::Vector, y: Self::Vector) -> Self::Vector;
     #[inline(always)]
     fn mask(self, x: Self::Vector, width: usize) -> Self::Vector {

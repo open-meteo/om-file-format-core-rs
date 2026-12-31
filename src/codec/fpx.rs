@@ -5,7 +5,7 @@
 //! stack scratch only. Output may be partially modified on any error.
 
 mod arch;
-use crate::codec::rows::{RowSink, Simd, Stream, XOR};
+use crate::codec::rows::{source, RowSink, Simd, Stream, XOR};
 use crate::codec::{packing, vp4, Error, Layout, Result, Word};
 use arch::{decode, encode, reconstruct};
 
@@ -269,6 +269,48 @@ fn reconstruct_rows<T: Word, B: Simd<T>>(
         cpu.store(&mut out[4..], second);
     }
     reconstruct_tail(tail, shift, cpu.finish(carry), rest)
+}
+
+#[inline(always)]
+fn transform32<T: Word, B: Simd<T>>(
+    cpu: B,
+    chunk: &[T],
+    previous: T,
+    scratch: &mut [T; 128],
+) -> (u8, source::Summary) {
+    let mut summary = source::collect::<T, B, XOR>(cpu, chunk, previous, scratch);
+    let shift = summary.combined.leading_zeros() as u8;
+    if shift != 32 {
+        source::reverse(cpu, &mut scratch[..chunk.len()], shift);
+        summary.combined = summary.combined.reverse_bits() >> shift;
+    }
+    (shift, summary)
+}
+
+struct Encode32<'a, T: Word>(&'a [T], T, &'a mut [u8]);
+impl<T: Word> Stream<T> for Encode32<'_, T> {
+    #[inline(always)]
+    fn run<B: Simd<T>>(self, cpu: B, scratch: &mut [T; 128]) -> Result<usize> {
+        let Encode32(input, mut previous, out) = self;
+        let mut encoder = vp4::Encoder::new();
+        debug_assert_eq!(T::BITS, 32);
+        let mut offset = 0;
+        for chunk in input.chunks(128) {
+            let (shift, summary) = transform32(cpu, chunk, previous, scratch);
+            previous = chunk[chunk.len() - 1];
+            *out.get_mut(offset).ok_or(Error::InsufficientOutput)? = shift;
+            offset += 1;
+            offset += encoder.encode_rows(
+                cpu,
+                scratch,
+                chunk.len(),
+                Layout::Vertical128,
+                summary,
+                &mut out[offset..],
+            )?;
+        }
+        Ok(offset)
+    }
 }
 
 struct Decode32<'a, T: Word>(&'a [u8], T, &'a mut [T]);

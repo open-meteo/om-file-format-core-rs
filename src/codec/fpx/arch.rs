@@ -86,10 +86,13 @@ fn reconstruction_spans<'a, 'b, T: Word>(
 }
 
 pub(super) fn encode<T: Word>(input: &[T], start: T, out: &mut [u8]) -> Result<usize> {
+    if T::BITS == 32 {
+        return crate::codec::rows::dispatch(Encode32(input, start, out));
+    }
     #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
     if let Some(avx2) = crate::codec::backend::Avx2::detect() {
         return encode_using(input, start, out, move |block, start, words| {
-            avx2.transform_fpx(block, start, words)
+            avx2.transform_fpx64(block, start, words)
         });
     }
     encode_using(input, start, out, transform_scalar::<T>)

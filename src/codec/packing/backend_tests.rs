@@ -6,10 +6,15 @@ fn vertical_agree<T: Word>(step: u64) {
             .map(|i| T::from_u64((i as u64).wrapping_mul(step) & ((1u64 << width) - 1)))
             .collect();
         let mut portable = vec![0; 16 * width as usize];
-        assert_eq!(
-            checked_vertical_pack(&expected, width, &mut portable),
-            Some(true)
-        );
+        let word_bits = usize::from(T::BITS.min(32));
+        let lanes = 128 / word_bits;
+        for (i, value) in expected.iter().enumerate() {
+            for bit in 0..usize::from(width) {
+                let field = (i / lanes) * usize::from(width) + bit;
+                let index = field / word_bits * 128 + (i % lanes) * word_bits + field % word_bits;
+                portable[index / 8] |= (((value.to_u64() >> bit) & 1) as u8) << (index % 8);
+            }
+        }
         let mut selected = vec![0; portable.len()];
         pack(&expected, width, Layout::Vertical128, &mut selected).unwrap();
         assert_eq!(selected, portable);
@@ -162,4 +167,32 @@ mod wide {
             }
         }
     }
+}
+
+#[test]
+fn rejected_overflow_keeps_the_targets_partial_packed_word() {
+    fn check<T: Word>() {
+        let lanes = if T::BITS == 16 { 8 } else { 4 };
+        let mut values = [T::default(); 128];
+        values[0] = T::from_u64(0b1101);
+        values[lanes] = T::from_u64(0b10);
+        let mut out = [0xa5; 34];
+        assert_eq!(
+            pack(&values, 2, Layout::Vertical128, &mut out[1..33]),
+            Err(Error::InvalidParameter)
+        );
+        let inserts = T::BITS != 64
+            && cfg!(all(
+                target_arch = "aarch64",
+                target_feature = "neon",
+                target_endian = "little",
+                not(feature = "force-scalar")
+            ));
+        assert_eq!(out[1], if inserts { 0b1001 } else { 0b1101 });
+        assert!(out[2..33].iter().all(|&b| b == 0));
+        assert_eq!([out[0], out[33]], [0xa5, 0xa5]);
+    }
+    check::<u16>();
+    check::<u32>();
+    check::<u64>();
 }

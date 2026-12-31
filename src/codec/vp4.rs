@@ -11,6 +11,7 @@ mod arch;
 pub(super) mod bitmap;
 mod block_decode;
 mod block_encode;
+pub(super) use block_encode::Encoder;
 mod selector;
 mod vbyte;
 pub(super) mod vertical;
@@ -83,16 +84,16 @@ pub fn max_encoded_len<T: Word>(count: usize) -> Result<usize> {
 
 /// Encode up to 128 untransformed residuals. Short blocks are horizontal.
 pub fn encode_block<T: Word>(values: &[T], layout: Layout, out: &mut [u8]) -> Result<usize> {
-    let pack = packing::select_packer::<T>(layout);
-    block_encode::encode_selected(values, layout, out, pack, arch::Splitter::Standard)
+    if !values.is_empty() && values.len() <= 128 && matches!(T::BITS, 16 | 32) {
+        return arch::encode(values, layout, Transform::Plain, out);
+    }
+    block_encode::encode_selected(values, layout, out, packing::select_packer::<T>(layout))
 }
 
-/// Select the packer and exception splitter once for the whole VP4 or FPX stream.
 #[inline]
 pub(super) fn block_encoder<T: Word>(layout: Layout) -> impl Fn(&[T], &mut [u8]) -> Result<usize> {
     let pack = packing::select_packer::<T>(layout);
-    let splitter = arch::Splitter::select::<T>();
-    move |values, out| block_encode::encode_selected(values, layout, out, pack, splitter)
+    move |values, out| block_encode::encode_selected(values, layout, out, pack)
 }
 
 /// Decode one externally sized block without reading padding beyond its end.
@@ -130,7 +131,6 @@ fn encode_stream<T: Word>(
         (integer::encode_initial(values[0], out)?, &values[1..])
     };
     let mut previous = values[0];
-    let word_mask = mask(T::BITS);
     let encode_block = block_encoder::<T>(layout);
     for chunk in remaining.chunks(128) {
         if transform == Transform::Plain {
@@ -138,22 +138,43 @@ fn encode_stream<T: Word>(
         } else {
             let mut residuals = [T::default(); 128];
             for (&value, residual) in chunk.iter().zip(&mut residuals) {
-                let difference = value.to_u64().wrapping_sub(previous.to_u64()) & word_mask;
-                let encoded = match transform {
-                    Transform::Delta => difference,
-                    Transform::Delta1 => difference.wrapping_sub(1),
-                    Transform::Zigzag => {
-                        (difference << 1) ^ 0u64.wrapping_sub(difference >> (T::BITS - 1))
-                    }
-                    Transform::Plain => unreachable!(),
-                };
-                *residual = T::from_u64(encoded);
+                *residual = crate::codec::rows::source::residual(value, previous, transform as u8);
                 previous = value;
             }
             offset += encode_block(&residuals[..chunk.len()], &mut out[offset..])?;
         }
     }
     Ok(offset)
+}
+
+struct EncodeRows<'a, T: Word, const MODE: u8>(&'a [T], Layout, &'a mut [u8]);
+
+impl<T: Word, const MODE: u8> crate::codec::rows::Stream<T> for EncodeRows<'_, T, MODE> {
+    #[inline(always)]
+    fn run<B: crate::codec::rows::Simd<T>>(self, cpu: B, scratch: &mut [T; 128]) -> Result<usize> {
+        use crate::codec::rows::source;
+        let EncodeRows(input, layout, out) = self;
+        let mut encoder = Encoder::new();
+        let mut previous = input[0];
+        let (mut offset, remaining) = if MODE == PLAIN {
+            (0, input)
+        } else {
+            (integer::encode_initial(previous, out)?, &input[1..])
+        };
+        for chunk in remaining.chunks(128) {
+            let summary = source::collect::<T, B, MODE>(cpu, chunk, previous, scratch);
+            previous = chunk[chunk.len() - 1];
+            offset += encoder.encode_rows(
+                cpu,
+                scratch,
+                chunk.len(),
+                layout,
+                summary,
+                &mut out[offset..],
+            )?;
+        }
+        Ok(offset)
+    }
 }
 
 /// Decode exactly `output.len()` values, returning only the represented bytes.

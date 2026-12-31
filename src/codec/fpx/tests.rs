@@ -1,5 +1,19 @@
 use super::*;
 
+fn check_rows<T: Word>(cpu: impl Simd<T>, input: &[T], start: T, shift: u8, expected: &[T]) {
+    let mut scratch = [T::from_u64(u64::MAX); 128];
+    let (actual, summary) = transform32(cpu, input, start, &mut scratch);
+    assert_eq!(actual, shift);
+    assert!(scratch[..input.len()] == *expected);
+    assert_eq!(
+        summary.combined,
+        expected.iter().fold(0, |all, w| all | w.to_u64() as u32)
+    );
+    if let Some(first) = expected.first() {
+        assert_eq!(summary.equal, expected.iter().all(|word| word == first));
+    }
+}
+
 fn check_transform<T: Word>() {
     let mut seed = 0x9e3779b97f4a7c15u64;
     let sentinel = T::from_u64(0xa5a5a5a5a5a5a5a5);
@@ -38,14 +52,27 @@ fn check_transform<T: Word>() {
                     expected_shift
                 );
                 assert!(actual == expected, "count={count} shift={shift}");
+                if T::BITS == 32 {
+                    check_rows(
+                        crate::codec::rows::baseline::<T, 4>(),
+                        input,
+                        start,
+                        expected_shift,
+                        &expected[1..=count],
+                    );
+                }
                 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
                 if let Some(avx2) = crate::codec::backend::Avx2::detect() {
-                    actual.fill(sentinel);
-                    assert_eq!(
-                        avx2.transform_fpx(input, start, &mut actual[1..=count]),
-                        expected_shift
-                    );
-                    assert!(actual == expected, "count={count} shift={shift}");
+                    if T::BITS == 32 {
+                        check_rows(avx2, input, start, expected_shift, &expected[1..=count]);
+                    } else {
+                        actual.fill(sentinel);
+                        assert_eq!(
+                            avx2.transform_fpx64(input, start, &mut actual[1..=count]),
+                            expected_shift
+                        );
+                        assert!(actual == expected, "count={count} shift={shift}");
+                    }
                 }
             }
         }

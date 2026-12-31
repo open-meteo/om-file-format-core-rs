@@ -218,21 +218,17 @@ fn check_zigzag_encoders<T: Word>() {
                 let result =
                     encode_stream(&input, layout, Transform::Zigzag, &mut reference[..cap]);
                 let mut actual = vec![0xa5; len + 1];
-                if let Some(cpu) = crate::codec::backend::Avx2::detect() {
-                    assert_eq!(
-                        cpu.encode_zigzag(&input, layout, &mut actual[..cap]),
-                        result
-                    );
-                    assert_eq!(actual, reference);
+                for (name, cpu) in crate::codec::test_backends::available() {
+                    let stream = EncodeRows::<T, ZIGZAG>(&input, layout, &mut actual[..cap]);
+                    assert_eq!(cpu.run(stream), result, "{name} with capacity {cap}");
+                    assert_eq!(actual, reference, "{name} with capacity {cap}");
                     actual.fill(0xa5);
                 }
-                if let Some(cpu) = crate::codec::backend::Avx512Bw::detect() {
-                    assert_eq!(
-                        cpu.encode_zigzag(&input, layout, &mut actual[..cap]),
-                        result
-                    );
-                    assert_eq!(actual, reference);
-                }
+                assert_eq!(
+                    encode(&input, layout, Transform::Zigzag, &mut actual[..cap]),
+                    result
+                );
+                assert_eq!(actual, reference);
             }
         }
     }
@@ -374,10 +370,14 @@ fn split_full_matches_scalar_with_scratch_canaries() {
 }
 
 fn check_split<T: Word + core::fmt::Debug>() {
-    let splitter = arch::Splitter::select::<T>();
-    if matches!(splitter, arch::Splitter::Standard) {
+    use crate::codec::{
+        backend::{Avx2, Avx512Vbmi2},
+        rows::{source, x86::Wide},
+    };
+    let (Some(wide), Some(avx2)) = (Avx512Vbmi2::detect(), Avx2::detect()) else {
         return;
-    }
+    };
+    let cpu = Wide(wide, avx2);
     for b in 0..T::BITS {
         for density in 0..=128 {
             let mask = (1u64 << b) - 1;
@@ -399,7 +399,15 @@ fn check_split<T: Word + core::fmt::Debug>() {
                 block_encode::split(&input, b, &mut expected.0, &mut expected.1, &mut expected.2);
             assert_eq!(count, density);
             assert_eq!(
-                splitter.split(&input, b, &mut actual.0, &mut actual.1, &mut actual.2),
+                source::split(
+                    cpu,
+                    &input,
+                    128,
+                    b,
+                    &mut actual.0,
+                    &mut actual.1,
+                    &mut actual.2
+                ),
                 count
             );
             assert_eq!(actual, expected);

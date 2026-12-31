@@ -42,6 +42,7 @@ pub(super) use with_width;
 
 // Divisors of eight form independent byte groups; whole-byte widths form
 // independent little-endian words. Const widths expose both loops to LLVM.
+#[inline(always)]
 fn horizontal_pack<T: Word, const B: usize>(input: &[T], output: &mut [u8]) {
     if !B.is_power_of_two() {
         return horizontal_general_pack::<T, B>(input, output);
@@ -128,6 +129,7 @@ fn pack_groups<T: Word, const B: usize>(full: &[T], bytes: &mut [u8]) -> u64 {
     validation
 }
 
+#[inline(always)]
 fn horizontal_general_pack<T: Word, const B: usize>(input: &[T], output: &mut [u8]) {
     let count = input.len() / 8 * 8;
     let (full, tail) = input.split_at(count);
@@ -149,6 +151,13 @@ fn horizontal_general_pack<T: Word, const B: usize>(input: &[T], output: &mut [u
     if bits != 0 {
         *bytes.next().unwrap() = pending as u8;
     }
+}
+
+/// The stream has already checked field fit and the exact output length.
+/// Compact exception spans have one to eight bits per field on the hot path.
+#[inline(always)]
+pub(super) fn pack_narrow<T: Word>(input: &[T], width: u8, output: &mut [u8]) {
+    with_width!(T, width, |N| horizontal_pack::<T, N>(input, output); 1, 2, 3, 4, 5, 6, 7, 8)
 }
 
 // The caller supplies exactly the meaningful bytes. A predictor can consume
@@ -197,40 +206,6 @@ pub(super) fn unpack_with<T: Word, const B: usize>(
     }
 }
 
-// Keep the exact B packed rows visible in both directions. A maximum-size
-// array and a runtime slice stop LLVM from vectorizing the lane operations.
-macro_rules! vertical {
-    ($pack:ident, $word:ty, $lanes:expr) => {
-        fn $pack<T: Word, const B: usize>(input: &[T], output: &mut [u8]) -> bool {
-            const S: usize = <$word>::BITS as usize;
-            const L: usize = $lanes;
-            let input: &[T; 128] = input.try_into().unwrap();
-            let rows: &mut [[u8; 16]; B] = output.as_chunks_mut::<16>().0.try_into().unwrap();
-            let mut words = [[0 as $word; L]; B];
-            let mut validation = [T::default(); L];
-            rows!(S, |row| {
-                let bit = row * B;
-                for lane in 0..L {
-                    let value = input[row * L + lane].to_u64();
-                    validation[lane] = T::from_u64(validation[lane].to_u64() | value);
-                    words[bit / S][lane] |= (value as $word) << (bit % S);
-                    if bit % S + B > S {
-                        words[bit / S + 1][lane] |= (value as $word) >> (S - bit % S);
-                    }
-                }
-            });
-            for (words, bytes) in words.iter().zip(rows) {
-                for (lane, target) in bytes.chunks_exact_mut(S / 8).enumerate() {
-                    target.copy_from_slice(&words[lane].to_le_bytes());
-                }
-            }
-            validation.iter().fold(0, |all, value| all | value.to_u64()) >> B == 0
-        }
-    };
-}
-vertical!(vertical16_pack, u16, 8);
-vertical!(vertical32_pack, u32, 4);
-
 #[inline]
 fn fast_pack<T: Word>(input: &[T], width: u8, output: &mut [u8]) {
     with_width!(T, width, |N| horizontal_pack::<T, N>(input, output))
@@ -241,31 +216,29 @@ fn fast_unpack<T: Word>(input: &[u8], width: u8, output: &mut [T]) {
     with_width!(T, width, |N| horizontal_unpack::<T, N>(input, output))
 }
 
-macro_rules! vertical_widths {
-    ($kernel:ident, $input:ident, $output:ident, $width:ident; $($b:literal),*) => {
-        match $width {
-            $($b => Some($kernel::<T, $b>($input, $output)),)*
-            _ => None,
-        }
-    };
-    ($short:ident, $long:ident, $input:ident, $output:ident, $width:ident) => {
-        if T::BITS == 16 {
-            vertical_widths!($short, $input, $output, $width; 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16)
-        } else {
-            vertical_widths!($long, $input, $output, $width;
-                1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,
-                17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32)
-        }
-    };
-}
-
-fn checked_vertical_pack<T: Word>(input: &[T], width: u8, output: &mut [u8]) -> Option<bool> {
-    vertical_widths!(vertical16_pack, vertical32_pack, input, output, width)
-}
-
 // Narrow u64 fields use the same four 32-bit lanes as u32. Convert at the
 // row boundary, without allocating a temporary block or changing lane order.
-use super::rows::{self, Reconstruct, RowSink, Simd};
+use super::rows::{self, source, Reconstruct, RowSink, Simd};
+
+struct Narrow<'a, T>(&'a [T], u64);
+
+impl<T: Word, B: Simd<u32>> source::RowSource<u32, B> for &mut Narrow<'_, T> {
+    #[inline(always)]
+    fn take(&mut self, cpu: B, row: usize) -> B::Vector {
+        let lanes = self.0.as_chunks::<4>().0[row].map(|v| {
+            self.1 |= v.to_u64();
+            v.to_u64() as u32
+        });
+        cpu.words(&lanes)
+    }
+
+    // The u64 packer combines fields by OR on every target, including
+    // partial output left by a rejected high bit.
+    #[inline(always)]
+    fn insert(&self, cpu: B, word: B::Vector, field: B::Vector, offset: usize) -> B::Vector {
+        cpu.or(word, cpu.shl(field, offset))
+    }
+}
 
 struct Widen<'a, T, B>(B, &'a mut [T]);
 
@@ -276,6 +249,30 @@ impl<T: Word, B: Simd<u32>> RowSink<u32, B> for Widen<'_, T, B> {
         self.0.store(&mut words, x);
         self.0.store(&mut words[4..], y);
         self.1.as_chunks_mut::<8>().0[pair] = words.map(|v| T::from_u64(v.into()));
+    }
+}
+
+fn pack_vertical<T: Word>(input: &[T], width: u8, output: &mut [u8]) -> bool {
+    let input: &[T; 128] = input.try_into().unwrap();
+    match T::BITS {
+        16 => source::pack_rows(
+            rows::baseline::<T, 8>(),
+            source::Words(input),
+            width,
+            output,
+        ),
+        32 => source::pack_rows(
+            rows::baseline::<T, 4>(),
+            source::Words(input),
+            width,
+            output,
+        ),
+        64 => {
+            let mut narrow = Narrow(input, 0);
+            let valid = source::pack_rows(rows::baseline::<u32, 4>(), &mut narrow, width, output);
+            valid && narrow.1 <= u32::MAX.into()
+        }
+        _ => unreachable!(),
     }
 }
 
@@ -360,7 +357,7 @@ fn select<T: Word, const CHECK_FIT: bool>(preferred_layout: Layout) -> Packer<T>
 
 #[cfg_attr(target_arch = "aarch64", inline(always))]
 #[cfg_attr(not(target_arch = "aarch64"), inline)]
-fn pack_portable<T: Word, const CHECK_FIT: bool>(
+pub(super) fn pack_portable<T: Word, const CHECK_FIT: bool>(
     input: &[T],
     width: u8,
     layout: Layout,
@@ -369,28 +366,13 @@ fn pack_portable<T: Word, const CHECK_FIT: bool>(
     let len = packed_len::<T>(input.len(), width, layout)?;
     let output = output.get_mut(..len).ok_or(Error::InsufficientOutput)?;
     let checked_len = |valid: bool| valid.then_some(len).ok_or(Error::InvalidParameter);
-    #[cfg(all(
-        target_arch = "aarch64",
-        target_feature = "neon",
-        target_endian = "little",
-        not(feature = "force-scalar")
-    ))]
-    if matches!(T::BITS, 16 | 32) && layout == Layout::Vertical128 {
-        return checked_len(neon::pack(input, width, output));
-    }
-    #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-    if layout == Layout::Vertical128 && (1..=32).contains(&width) {
-        return checked_len(x86::pack_vertical(input, width, output));
-    }
     if T::BITS == 64 && (33..=63).contains(&width) {
         return checked_len(wide64::pack(input, width, output));
     }
     // Validation can share each lane load with packing. Partial output on a
     // rejected value is permitted by the bounded API contract.
-    if layout == Layout::Vertical128 && width != 0 {
-        if let Some(valid) = checked_vertical_pack(input, width, output) {
-            return checked_len(valid);
-        }
+    if layout == Layout::Vertical128 && (1..=32).contains(&width) {
+        return checked_len(pack_vertical(input, width, output));
     }
     // VP4 selects the plain width and explicitly splits exception fields.
     // Only arbitrary input to the public packer needs a separate fit scan.
@@ -473,15 +455,6 @@ fn unpack_short_tail<T: Word, const B: usize>(
 }
 
 // Architecture kernels follow the public wrapper's exact-length validation.
-#[cfg(all(
-    target_arch = "aarch64",
-    target_feature = "neon",
-    target_endian = "little",
-    not(feature = "force-scalar")
-))]
-#[allow(unsafe_code)]
-mod neon;
-
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
 #[allow(unsafe_code)]
 mod x86;

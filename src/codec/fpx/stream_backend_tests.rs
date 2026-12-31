@@ -271,3 +271,29 @@ fn fpx32_pair_carry_across_all_shifts_and_plain_widths() {
         compare_all::<u32>(&wire, 128 * 33);
     }
 }
+
+#[test]
+fn encode32_preserves_shift_and_short_outputs_after_a_full_block() {
+    let start = 0xffc0_1234;
+    let input: Vec<u32> = (0..256_u32)
+        .map(|i| match i {
+            0..=127 => i.wrapping_mul(0x9e37_79b9),
+            128..=143 => 0x8000_0000,
+            _ if i % 23 == 0 => 0xffc0_4321,
+            _ => 0x8000_0000 | (i & 7),
+        })
+        .collect();
+    let mut reference = vec![0xa5; max_encoded_len32(input.len()).unwrap() + 1];
+    let mut actual = reference.clone();
+    for end in 128..=256 {
+        let input = &input[..end];
+        let len = encode_using(input, start, &mut reference, transform_scalar).unwrap();
+        for cap in [len / 2, len - 1, len] {
+            reference.fill(0xa5);
+            actual.fill(0xa5);
+            let expected = encode_using(input, start, &mut reference[..cap], transform_scalar);
+            assert_eq!(encode32(input, start, &mut actual[..cap]), expected);
+            assert_eq!(actual, reference, "end={end}, capacity={cap}");
+        }
+    }
+}
