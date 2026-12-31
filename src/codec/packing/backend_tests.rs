@@ -78,6 +78,12 @@ fn horizontal_backends_agree_at_group_edges() {
             }
         }
     }
+    for width in 1..u8::BITS as u8 {
+        check::<u8>(width, 0x9b);
+    }
+    for width in 1..u16::BITS as u8 {
+        check::<u16>(width, 0x9e37);
+    }
     for width in 1..=31 {
         check::<u32>(width, 0x9e3779b9);
     }
