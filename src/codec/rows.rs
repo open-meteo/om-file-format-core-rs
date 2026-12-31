@@ -411,7 +411,9 @@ pub(super) fn grouped<T: Word, B: Simd<T>, const GROUPS: bool>(
 /// the target-feature entry so the stream loop can reuse it without clearing.
 pub(super) trait Stream<T: Word>: Sized {
     #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-    const WIDE: bool = true;
+    // Paired FPX32 always uses AVX2 lanes on this tier. GFNI is optional.
+    // Other streams can use the wider VBMI2 instructions.
+    const PREFER_GFNI: bool = false;
     fn run<B: Simd<T>>(self, cpu: B, scratch: &mut [T; 128]) -> super::Result<usize>;
 }
 
@@ -422,12 +424,14 @@ pub(super) fn dispatch<T: Word, S: Stream<T>>(stream: S) -> super::Result<usize>
     let scratch = &mut [T::default(); 128];
     #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
     {
-        use super::backend::{Avx2, Avx512Vbmi2, Popcnt, Ssse3};
+        use super::backend::{Avx2, Avx512Vbmi2, Gfni, Popcnt, Ssse3};
         if let (Some(cpu), Some(popcnt)) = (Avx2::detect(), Popcnt::detect()) {
-            if S::WIDE {
-                if let Some(wide) = Avx512Vbmi2::detect() {
-                    return x86::Wide(wide, cpu).run_rows(stream, scratch);
+            if S::PREFER_GFNI {
+                if let Some(gfni) = Gfni::detect() {
+                    return gfni.run_rows(cpu, popcnt, stream, scratch);
                 }
+            } else if let Some(wide) = Avx512Vbmi2::detect() {
+                return x86::Wide(wide, cpu).run_rows(stream, scratch);
             }
             return cpu.run_rows(popcnt, stream, scratch);
         }

@@ -1,3 +1,4 @@
+//! Exercise the narrower row kernels even when dispatch prefers VBMI2 or GFNI.
 use super::backend::{Avx2, Popcnt, Ssse3};
 use super::rows::{x86::Sse2, Stream};
 use super::{Result, Word};
