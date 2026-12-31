@@ -20,9 +20,32 @@ pub fn packed_len<T: Word>(count: usize, width: u8, layout: Layout) -> Result<us
     Ok(bits / 8 + usize::from(bits % 8 != 0))
 }
 
+// The caller validates the width. Only instantiate kernels that fit the
+// word. Widths 33 through 63 use the separate wide-word representation.
+macro_rules! with_width {
+    ($word:ty, $width:expr, |$n:ident| $kernel:expr; $($bits:literal),*) => {
+        match $width {
+            $($bits if const { $bits <= <$word as $crate::codec::Word>::BITS } => {
+                const $n: usize = $bits;
+                $kernel
+            },)*
+            _ => unreachable!("validated field width"),
+        }
+    };
+    ($word:ty, $width:expr, |$n:ident| $kernel:expr) => {
+        with_width!($word, $width, |$n| $kernel;
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+            17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 64)
+    };
+}
+pub(super) use with_width;
+
 // Divisors of eight form independent byte groups; whole-byte widths form
 // independent little-endian words. Const widths expose both loops to LLVM.
 fn horizontal_pack<T: Word, const B: usize>(input: &[T], output: &mut [u8]) {
+    if !B.is_power_of_two() {
+        return horizontal_general_pack::<T, B>(input, output);
+    }
     if B < 8 {
         let groups = input.len() / (8 / B);
         let (full, tail) = input.split_at(groups * (8 / B));
@@ -48,6 +71,9 @@ fn horizontal_pack<T: Word, const B: usize>(input: &[T], output: &mut [u8]) {
 }
 
 fn horizontal_unpack<T: Word, const B: usize>(input: &[u8], output: &mut [T]) {
+    if !B.is_power_of_two() {
+        return unpack_with::<T, B>(input, output, T::from_u64);
+    }
     if B < 8 {
         let groups = output.len() / (8 / B);
         let (full, tail) = output.split_at_mut(groups * (8 / B));
@@ -125,10 +151,6 @@ fn horizontal_general_pack<T: Word, const B: usize>(input: &[T], output: &mut [u
     }
 }
 
-fn horizontal_general_unpack<T: Word, const B: usize>(input: &[u8], output: &mut [T]) {
-    unpack_with::<T, B>(input, output, T::from_u64)
-}
-
 // The caller supplies exactly the meaningful bytes. A predictor can consume
 // each field as it is unpacked without staging a block of residuals.
 #[inline]
@@ -178,7 +200,7 @@ pub(super) fn unpack_with<T: Word, const B: usize>(
 // Keep the exact B packed rows visible in both directions. A maximum-size
 // array and a runtime slice stop LLVM from vectorizing the lane operations.
 macro_rules! vertical {
-    ($pack:ident, $unpack:ident, $word:ty, $lanes:expr) => {
+    ($pack:ident, $word:ty, $lanes:expr) => {
         fn $pack<T: Word, const B: usize>(input: &[T], output: &mut [u8]) -> bool {
             const S: usize = <$word>::BITS as usize;
             const L: usize = $lanes;
@@ -204,69 +226,20 @@ macro_rules! vertical {
             }
             validation.iter().fold(0, |all, value| all | value.to_u64()) >> B == 0
         }
-        fn $unpack<T: Word, const B: usize>(input: &[u8], output: &mut [T]) {
-            const S: usize = <$word>::BITS as usize;
-            const L: usize = $lanes;
-            let output: &mut [T; 128] = output.try_into().unwrap();
-            let rows: &[[u8; 16]; B] = input.as_chunks::<16>().0.try_into().unwrap();
-            let mut words = [[0 as $word; L]; B];
-            for (words, bytes) in words.iter_mut().zip(rows) {
-                for (lane, source) in bytes.chunks_exact(S / 8).enumerate() {
-                    words[lane] = <$word>::from_le_bytes(source.try_into().unwrap());
-                }
-            }
-            rows!(S, |row| {
-                let bit = row * B;
-                for lane in 0..L {
-                    let mut value = words[bit / S][lane] >> (bit % S);
-                    if bit % S + B > S {
-                        value |= words[bit / S + 1][lane] << (S - bit % S);
-                    }
-                    output[row * L + lane] =
-                        T::from_u64((value & (<$word>::MAX >> (S - B))) as u64);
-                }
-            });
-        }
     };
 }
-vertical!(vertical16_pack, vertical16_unpack, u16, 8);
-vertical!(vertical32_pack, vertical32_unpack, u32, 4);
+vertical!(vertical16_pack, u16, 8);
+vertical!(vertical32_pack, u32, 4);
 
-macro_rules! choose {
-    ($kernel:ident, $input:ident, $output:ident, $width:ident; $($b:literal),*) => {
-        // Prune widths outside this word before instantiating the kernels.
-        match $width {
-            $($b if const { $b <= T::BITS } => { $kernel::<T, $b>($input, $output); },)*
-            _ => unreachable!(),
-        }
-    }
+#[inline]
+fn fast_pack<T: Word>(input: &[T], width: u8, output: &mut [u8]) {
+    with_width!(T, width, |N| horizontal_pack::<T, N>(input, output))
 }
-macro_rules! horizontal_dispatch {
-    ($name:ident, $input:ty, $output:ty, $kernel:ident, $general:ident) => {
-        #[inline]
-        fn $name<T: Word>(input: $input, width: u8, output: $output) {
-            if matches!(width,1|2|4|8|16|32|64) {
-                choose!($kernel, input, output, width; 1, 2, 4, 8, 16, 32, 64);
-            } else {
-                choose!($general, input, output, width; 3,5,6,7,9,10,11,12,13,14,15,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31);
-            }
-        }
-    };
+
+#[inline]
+fn fast_unpack<T: Word>(input: &[u8], width: u8, output: &mut [T]) {
+    with_width!(T, width, |N| horizontal_unpack::<T, N>(input, output))
 }
-horizontal_dispatch!(
-    fast_pack,
-    &[T],
-    &mut [u8],
-    horizontal_pack,
-    horizontal_general_pack
-);
-horizontal_dispatch!(
-    fast_unpack,
-    &[u8],
-    &mut [T],
-    horizontal_unpack,
-    horizontal_general_unpack
-);
 
 macro_rules! vertical_widths {
     ($kernel:ident, $input:ident, $output:ident, $width:ident; $($b:literal),*) => {
@@ -288,6 +261,43 @@ macro_rules! vertical_widths {
 
 fn checked_vertical_pack<T: Word>(input: &[T], width: u8, output: &mut [u8]) -> Option<bool> {
     vertical_widths!(vertical16_pack, vertical32_pack, input, output, width)
+}
+
+// Narrow u64 fields use the same four 32-bit lanes as u32. Convert at the
+// row boundary, without allocating a temporary block or changing lane order.
+use super::rows::{self, Reconstruct, RowSink, Simd};
+
+struct Widen<'a, T, B>(B, &'a mut [T]);
+
+impl<T: Word, B: Simd<u32>> RowSink<u32, B> for Widen<'_, T, B> {
+    #[inline(always)]
+    fn emit_pair(&mut self, pair: usize, x: B::Vector, y: B::Vector) {
+        let mut words = [0; 8];
+        self.0.store(&mut words, x);
+        self.0.store(&mut words[4..], y);
+        self.1.as_chunks_mut::<8>().0[pair] = words.map(|v| T::from_u64(v.into()));
+    }
+}
+
+fn unpack_vertical<T: Word>(input: &[u8], width: u8, output: &mut [T]) {
+    let output: &mut [T; 128] = output.try_into().unwrap();
+    match T::BITS {
+        16 => {
+            let cpu = rows::baseline::<T, 8>();
+            let mut sink = Reconstruct::<T, _, { super::vp4::PLAIN }>::new(cpu, output, 0);
+            rows::unpack_fields(cpu, input, width, &mut sink);
+        }
+        32 => {
+            let cpu = rows::baseline::<T, 4>();
+            let mut sink = Reconstruct::<T, _, { super::vp4::PLAIN }>::new(cpu, output, 0);
+            rows::unpack_fields(cpu, input, width, &mut sink);
+        }
+        64 => {
+            let cpu = rows::baseline::<u32, 4>();
+            rows::unpack_fields(cpu, input, width, &mut Widen(cpu, output));
+        }
+        _ => unreachable!(),
+    }
 }
 
 // On u64, widening all 128 values in one unrolled kernel increases register
@@ -312,15 +322,6 @@ fn unpack_narrow64<T: Word, const B: usize>(input: &[u8], output: &mut [T]) {
     }
 }
 
-#[inline]
-fn vertical_unpack<T: Word>(input: &[u8], width: u8, output: &mut [T]) -> bool {
-    if T::BITS == 64 && width <= 32 && width.is_power_of_two() {
-        choose!(unpack_narrow64, input, output, width; 1,2,4,8,16,32);
-        return true;
-    }
-    vertical_widths!(vertical16_unpack, vertical32_unpack, input, output, width).is_some()
-}
-
 /// Pack values; out-of-range values are invalid parameters.
 #[inline]
 pub fn pack<T: Word>(input: &[T], width: u8, layout: Layout, output: &mut [u8]) -> Result<usize> {
@@ -330,7 +331,7 @@ pub fn pack<T: Word>(input: &[T], width: u8, layout: Layout, output: &mut [u8]) 
 /// Unpack exactly `output.len()` values and return consumed bytes.
 #[inline]
 pub fn unpack<T: Word>(input: &[u8], width: u8, layout: Layout, output: &mut [T]) -> Result<usize> {
-    let (unpack, _) = select_unpacker::<T>();
+    let unpack = select_unpacker::<T>();
     unpack(input, width, layout, output)
 }
 
@@ -419,19 +420,14 @@ fn pack_portable<T: Word, const CHECK_FIT: bool>(
 /// A bounded decoder selected once before a stream's block loop.
 pub(crate) type Unpacker<T> = fn(&[u8], u8, Layout, &mut [T]) -> Result<usize>;
 
-#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-use super::backend::Avx2;
-#[cfg(not(all(target_arch = "x86_64", not(feature = "force-scalar"))))]
-type Avx2 = core::convert::Infallible;
-
-/// Select unpacking and AVX2 exception handling together before the block loop.
+/// Select the general unpacker before the block loop.
 #[inline]
-pub(crate) fn select_unpacker<T: Word>() -> (Unpacker<T>, Option<Avx2>) {
+pub(crate) fn select_unpacker<T: Word>() -> Unpacker<T> {
     #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
     if T::BITS != 8 {
         return x86::select_unpacker::<T>();
     }
-    (unpack_portable::<T>, None)
+    unpack_portable::<T>
 }
 
 #[inline]
@@ -451,7 +447,12 @@ pub(crate) fn unpack_portable<T: Word>(
         wide64::unpack(input, width, output);
         return Ok(len);
     }
-    if layout == Layout::Vertical128 && vertical_unpack(input, width, output) {
+    if layout == Layout::Vertical128 && width <= 32 {
+        if !cfg!(target_arch = "wasm32") && T::BITS == 64 && width.is_power_of_two() {
+            with_width!(T, width, |N| unpack_narrow64::<T, N>(input, output); 1, 2, 4, 8, 16, 32);
+        } else {
+            unpack_vertical(input, width, output);
+        }
         return Ok(len);
     }
     fast_unpack(input, width, output);
@@ -484,9 +485,6 @@ mod neon;
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
 #[allow(unsafe_code)]
 mod x86;
-
-#[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
-pub(crate) use x86::unpack_sse2;
 
 #[cfg(test)]
 mod backend_tests;

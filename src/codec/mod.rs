@@ -66,7 +66,17 @@
 // handwritten codec SIMD is disabled.
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 pub(crate) mod backend;
+// Unoptimized builds keep separate stack slots for inlined temporaries.
+// Iterate normally there so the frame stays bounded by one row group.
+#[cfg(debug_assertions)]
+macro_rules! rows {
+    ($limit:expr, |$row:ident| $body:block) => {
+        for $row in 0..$limit $body
+    };
+}
+
 // Expand rows at compile time to expose constant wire offsets and shifts.
+#[cfg(not(debug_assertions))]
 macro_rules! rows {
     ($limit:expr, |$row:ident| $body:block; $($index:literal),*) => {
         $(if $index < $limit { let $row = $index; $body })*
@@ -81,6 +91,9 @@ mod error;
 pub mod fpx;
 pub mod integer;
 pub mod packing;
+mod rows;
+#[cfg(all(test, target_arch = "x86_64", not(feature = "force-scalar")))]
+mod test_backends;
 pub mod vp4;
 #[cfg(all(
     target_arch = "wasm32",

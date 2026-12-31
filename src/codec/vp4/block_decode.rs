@@ -8,7 +8,7 @@ use super::vbyte::{parse_vbyte, VbyteBlock};
 use super::*;
 
 #[inline]
-pub(in crate::codec) fn decode_block_using<T: Word, const AVX2: bool>(
+pub(in crate::codec) fn decode_block_using<T: Word>(
     input: &[u8],
     layout: Layout,
     output: &mut [T],
@@ -48,10 +48,7 @@ pub(in crate::codec) fn decode_block_using<T: Word, const AVX2: bool>(
         }
         2 => {
             let block = parse_bitmap::<T>(input, b, output.len())?;
-            if arch::try_bitmap(&block, b, layout, output)? {
-                return Ok(block.consumed);
-            }
-            block.decode::<T, AVX2>(b, layout, output, unpack)
+            block.decode::<T>(b, layout, output, unpack)
         }
         1 => {
             let mut high = [T::default(); 128];
@@ -72,7 +69,7 @@ impl BitmapBlock<'_> {
     // declined fused scan may already have written speculative results.
     // Wider exceptions are validated in scratch before touching output.
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    pub(in crate::codec) fn decode<T: Word, const AVX2: bool>(
+    pub(in crate::codec) fn decode<T: Word>(
         self,
         b: u8,
         layout: Layout,
@@ -88,13 +85,7 @@ impl BitmapBlock<'_> {
             consumed: len,
         } = self;
         if e <= 8 {
-            if arch::try_expand::<T, AVX2>(&self, b, output) {
-                return Ok(len);
-            }
             unpack(low, b, layout, output)?;
-            if arch::try_merge::<T, AVX2>(&self, b, output, layout, &unpack)? {
-                return Ok(len);
-            }
             self.merge(b, output)?;
             return Ok(len);
         }
@@ -116,9 +107,6 @@ impl BitmapBlock<'_> {
         if invalid {
             return Err(Error::InvalidEncoding);
         }
-        if arch::try_expand_wide(bitmap, &high, b, output) {
-            return Ok(len);
-        }
         unpack(low, b, layout, output)?;
         let mut j = 0;
         for (byte_index, &byte) in bitmap.iter().enumerate() {
@@ -135,68 +123,24 @@ impl BitmapBlock<'_> {
     }
 }
 
-/// Operation-selected helpers. Concrete function/closure types allow LLVM to
-/// specialize fusion and fallback together without a virtual backend table.
-pub(super) struct Kernels<U, R, F> {
-    pub unpack: U,
-    pub reconstruct: R,
-    pub fused: Option<F>,
-}
-
-impl<U, R, F> Kernels<U, R, F> {
-    /// Decode one nonempty block (at most 128 values), returning bytes and carry.
-    /// Scratch is initialized lazily and reused by the stream. Output may be
-    /// partially modified on error, like the public `decode` operation.
-    // Inline into the stream loop to keep short run fills next to extraction.
-    #[inline(always)]
-    pub(super) fn decode<T: Word, const TRANSFORM: u8, const AVX2: bool>(
-        &self,
-        input: &[u8],
-        layout: Layout,
-        output: &mut [T],
-        mut previous: u64,
-        sparse_high: &mut Option<[T; 128]>,
-    ) -> Result<(usize, u64)>
-    where
-        U: Fn(&[u8], u8, Layout, &mut [T]) -> Result<usize>,
-        R: Fn(&mut [T], u64) -> u64,
-        F: Fn(&[u8], &mut [T], u64) -> FusedResult,
-    {
-        if T::BITS == 16 && TRANSFORM != PLAIN && input.first() == Some(&0x40) {
-            let high = sparse_high.get_or_insert_with(|| [T::default(); 128]);
-            let block = parse_vbyte(input, 0, output.len(), high)?;
-            previous = reconstruct_zero_vbyte::<T, TRANSFORM>(&block, output, previous);
-            return Ok((block.consumed, previous));
-        }
-        if let Some(decode) = &self.fused {
-            if let Some(result) = decode(input, output, previous) {
-                return result;
-            }
-        }
-        // A plain width-zero block represents only zero residuals. Reconstruct
-        // directly, including short blocks, without writing and rereading zeros.
-        if input.first() == Some(&0) {
-            if TRANSFORM == DELTA1 {
-                for value in output {
-                    previous = previous.wrapping_add(1);
-                    *value = T::from_u64(previous);
-                }
-            } else {
-                output.fill(T::from_u64(previous));
-            }
-            return Ok((1, previous));
-        }
-        if let Some(result) =
-            self.try_fused::<T, TRANSFORM, AVX2>(input, layout, output, previous, sparse_high)?
-        {
-            return Ok(result);
-        }
-        let consumed = decode_block_using::<T, AVX2>(input, layout, output, &self.unpack)?;
-        if TRANSFORM != PLAIN {
-            previous = (self.reconstruct)(output, previous);
-        }
-        Ok((consumed, previous))
-    }
+/// Decode residuals before applying the predictor. Also used for replay:
+/// an invalid bitmap may leave some residuals in the caller's destination.
+#[inline]
+pub(super) fn ordinary<T: Word, const MODE: u8>(
+    input: &[u8],
+    layout: Layout,
+    output: &mut [T],
+    previous: u64,
+    unpack: impl Fn(&[u8], u8, Layout, &mut [T]) -> Result<usize>,
+    reconstruct: impl FnOnce(&mut [T], u64) -> u64,
+) -> Result<(usize, u64)> {
+    let used = decode_block_using(input, layout, output, unpack)?;
+    let carry = if MODE == PLAIN {
+        previous
+    } else {
+        reconstruct(output, previous)
+    };
+    Ok((used, carry))
 }
 
 // A validated width-zero block changes the running value only at exceptions
@@ -283,80 +227,6 @@ fn fill_run<T: Word>(output: &mut [T], start: usize, end: usize, value: T) {
     }
 }
 
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-#[cfg_attr(target_arch = "x86_64", inline(always))]
-pub(in crate::codec) fn bitmap_runs<T: Word>(
-    input: &[u8],
-    output: &mut [T],
-    previous: u32,
-    combine: impl Fn(u32, u32) -> u32,
-    dense: impl FnOnce(BitmapBlock<'_>, &mut [T]) -> Result<u32>,
-) -> Result<(usize, u32)> {
-    // Only zero low bits make unmarked positions repeat the predictor.
-    // Leave dense maps to the regular vector reconstruction path.
-    debug_assert_eq!(input.first(), Some(&0x80));
-    debug_assert_eq!(output.len(), 128);
-    let block = parse_bitmap::<u32>(input, 0, 128)?;
-    if block.k > 32 {
-        return Ok((block.consumed, dense(block, output)?));
-    }
-
-    // Validate all highs before writing anything. Full-width exceptions
-    // already have the required representation, even on unaligned input.
-    let carry = if block.e == 32 {
-        let words = block.upper.as_chunks::<4>().0;
-        if words.contains(&[0; 4]) {
-            return Err(Error::InvalidEncoding);
-        }
-        expand_runs(
-            block.bitmap,
-            output,
-            previous,
-            words.iter().map(|&v| u32::from_le_bytes(v)),
-            combine,
-        )
-    } else {
-        let mut scratch = [0u32; 32];
-        let words = &mut scratch[..block.k];
-        packing::unpack_portable(block.upper, block.e, Layout::Horizontal, words)?;
-        if words.contains(&0) {
-            return Err(Error::InvalidEncoding);
-        }
-        expand_runs(
-            block.bitmap,
-            output,
-            previous,
-            words.iter().copied(),
-            combine,
-        )
-    };
-    Ok((block.consumed, carry))
-}
-
-#[inline]
-fn expand_runs<T: Word>(
-    bitmap: &[u8],
-    output: &mut [T],
-    mut value: u32,
-    mut values: impl Iterator<Item = u32>,
-    combine: impl Fn(u32, u32) -> u32,
-) -> u32 {
-    let mut start = 0;
-    for (i, &bits) in bitmap.as_chunks::<8>().0.iter().enumerate() {
-        let mut mask = u64::from_le_bytes(bits);
-        while mask != 0 {
-            let position = i * 64 + mask.trailing_zeros() as usize;
-            fill_run(output, start, position, T::from_u64(value.into()));
-            // parse_bitmap counts the set bits to size the high stream.
-            value = combine(value, values.next().expect("one high per set bit"));
-            start = position;
-            mask &= mask - 1;
-        }
-    }
-    fill_short_run(&mut output[start..], T::from_u64(value.into()));
-    value
-}
-
 // Plain horizontal u64 deltas in the common LUT widths. Leave other block
 // types and truncated streams to the ordinary decoder.
 #[inline]
@@ -379,4 +249,37 @@ pub(super) fn delta<T: Word>(input: &[u8], output: &mut [T], mut previous: u64) 
         _ => unreachable!(),
     }
     Some(Ok((end, previous)))
+}
+
+#[inline(always)]
+pub(super) fn simple<T: Word, const TRANSFORM: u8>(
+    input: &[u8],
+    output: &mut [T],
+    mut previous: u64,
+    sparse_high: &mut [T; 128],
+) -> FusedResult {
+    if matches!(T::BITS, 16 | 32) && TRANSFORM != PLAIN && input.first() == Some(&0x40) {
+        let high = sparse_high;
+        let block = match parse_vbyte(input, 0, output.len(), high) {
+            Ok(block) => block,
+            Err(e) => return Some(Err(e)),
+        };
+        previous = reconstruct_zero_vbyte::<T, TRANSFORM>(&block, output, previous);
+        return Some(Ok((block.consumed, previous)));
+    }
+    // A plain width-zero block represents only zero residuals. Reconstruct
+    // directly, including short blocks, without writing and rereading zeros.
+    if input.first() == Some(&0) {
+        if TRANSFORM == DELTA1 {
+            for value in output {
+                previous = previous.wrapping_add(1);
+                *value = T::from_u64(previous);
+            }
+        } else {
+            output.fill(T::from_u64(previous));
+        }
+        return Some(Ok((1, previous)));
+    }
+
+    None
 }

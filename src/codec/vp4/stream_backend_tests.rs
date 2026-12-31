@@ -1,3 +1,4 @@
+use super::reconstruction_tests::check_vertical;
 use super::*;
 
 fn delta(
@@ -6,7 +7,7 @@ fn delta(
     output: &mut [u64],
     unpack: packing::Unpacker<u64>,
 ) -> Result<usize> {
-    decode_stream_using::<u64, DELTA, false>(
+    decode_stream_using::<u64, DELTA>(
         input,
         layout,
         output,
@@ -38,7 +39,7 @@ fn check(wire: &[u8], expected: &[u64], layout: Layout, truncate: bool) {
             result
         };
         let reference = run(Some(packing::unpack_portable));
-        assert_eq!(run(Some(packing::unpack_sse2)), reference);
+        assert_eq!(run(Some(packing::select_unpacker())), reference);
         assert_eq!(run(None), reference);
     }
 }
@@ -185,7 +186,7 @@ fn sse2_stream_exception_modes_share_validation() {
         let mut a = [0u64; 129];
         let mut b = a;
         assert_eq!(
-            delta(&wire, Layout::Horizontal, &mut a, packing::unpack_sse2),
+            delta(&wire, Layout::Horizontal, &mut a, packing::unpack_portable),
             decode(&wire, Layout::Horizontal, Transform::Delta, &mut b)
         );
     }
@@ -264,7 +265,7 @@ fn u16_bitmap_matches_portable_including_partial_errors() {
                 let check = |input: &[u8]| {
                     let mut expected = [0xcafeu16; 130];
                     let mut actual = expected;
-                    let result = vp4::decode_block_using::<u16, false>(
+                    let result = vp4::decode_block_using::<u16>(
                         input,
                         Layout::Vertical128,
                         &mut expected[1..129],
@@ -290,24 +291,7 @@ fn u16_bitmap_matches_portable_including_partial_errors() {
                         if result.is_ok() {
                             stream.push(0);
                         }
-                        let mut scalar = [0xcafeu16; 132];
-                        let mut selected = scalar;
-                        let reference = vp4::decode_stream_using::<u16, { vp4::ZIGZAG }, false>(
-                            &stream[1..],
-                            Layout::Vertical128,
-                            &mut scalar[1..131],
-                            packing::unpack_portable,
-                            vp4::reconstruct_scalar::<u16, { vp4::ZIGZAG }>,
-                            None::<vp4::FusedDecoder<u16>>,
-                        );
-                        let decoded = vp4::decode(
-                            &stream[1..],
-                            Layout::Vertical128,
-                            vp4::Transform::Zigzag,
-                            &mut selected[1..131],
-                        );
-                        assert_eq!(decoded, reference);
-                        assert_eq!(selected, scalar);
+                        check_vertical(&stream[1..], 130, 0xcafeu16);
                     }
                 };
                 check(&wire[1..]);
@@ -355,45 +339,7 @@ fn vertical_bitmap_zigzag_planes_match_scalar() {
                 wire.extend(
                     (0..usize::from(width) * 16).map(|i| seed.wrapping_add((i * 73) as u8)),
                 );
-                let check = |input: &[u8], n: usize| {
-                    let mut expected = [0xcafeu16; 132];
-                    let mut actual = expected;
-                    let reference = decode_stream_using::<u16, ZIGZAG, false>(
-                        input,
-                        Layout::Vertical128,
-                        &mut expected[1..=n],
-                        packing::unpack_portable,
-                        reconstruct_scalar::<u16, ZIGZAG>,
-                        None::<FusedDecoder<u16>>,
-                    );
-                    let result = decode(
-                        input,
-                        Layout::Vertical128,
-                        Transform::Zigzag,
-                        &mut actual[1..=n],
-                    );
-                    assert_eq!(result, reference);
-                    assert_eq!(actual, expected);
-                    // Exercise AVX2 even on hosts that normally choose VBMI2.
-                    if let (Some(cpu), Some(popcnt)) = (
-                        crate::codec::backend::Avx2::detect(),
-                        crate::codec::backend::Popcnt::detect(),
-                    ) {
-                        actual.fill(0xcafe);
-                        let result = decode_stream_using::<u16, ZIGZAG, true>(
-                            input,
-                            Layout::Vertical128,
-                            &mut actual[1..=n],
-                            packing::unpack_sse2,
-                            reconstruct_scalar::<u16, ZIGZAG>,
-                            Some(|wire: &[u8], dest: &mut [u16], carry| {
-                                cpu.bitmap_zigzag(popcnt, wire, dest, carry)
-                            }),
-                        );
-                        assert_eq!(result, reference);
-                        assert_eq!(actual, expected);
-                    }
-                };
+                let check = |input: &[u8], n| check_vertical(input, n, 0xcafeu16);
                 let block_end = wire.len();
                 check(&wire, 129);
                 check(&wire[..block_end - 1], 129);
@@ -402,8 +348,8 @@ fn vertical_bitmap_zigzag_planes_match_scalar() {
                 // The low payload already contributes 16 bytes per base bit.
                 // Exercise both sides of the borrowed-window boundary.
                 if width == 0 {
-                    check(&wire[..end + 7], 129);
-                    check(&wire[..end + 8], 129);
+                    check(&wire[..end + 15], 129);
+                    check(&wire[..end + 16], 129);
                 }
                 if width <= 1 {
                     check(&wire[..end + 31], 129);
@@ -457,6 +403,187 @@ fn check_split<T: Word + core::fmt::Debug>() {
                 count
             );
             assert_eq!(actual, expected);
+        }
+    }
+}
+
+#[test]
+fn fused_u32_sse2_and_avx2_match_wire_math_and_exception_positions() {
+    fn check<const B: usize, const PATCH: bool>() {
+        let mut random = 0x1357_2468u32;
+        for trial in 0..32 {
+            let initial = [0u32, 1, 1 << 31, u32::MAX][trial % 4];
+            let mut previous = initial;
+            let mut wire = vec![0u8; 1 + B * 16];
+            wire[0] = 0xa5;
+            let mut high = Vec::new();
+            let mut positions = Vec::new();
+            let mut expected = [0xcafe_beefu32; 130];
+            for i in 0..128 {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                let mut residual = random & (u32::MAX >> (32 - B));
+                for bit in 0..B {
+                    let lane_bit = (i / 4) * B + bit;
+                    let byte = 1 + (lane_bit / 32) * 16 + (i % 4) * 4 + (lane_bit % 32) / 8;
+                    wire[byte] |= (((residual >> bit) & 1) as u8) << (lane_bit % 8);
+                }
+                let patch = match (trial / 4) % 4 {
+                    0 => true,
+                    1 => i % 2 == 0,
+                    2 => i % 11 == 0,
+                    _ => [0, 63, 64, 127].contains(&i),
+                };
+                if PATCH && patch {
+                    let upper = 1 + random % u32::MAX.checked_shr(B as u32).unwrap_or(0);
+                    high.push(upper);
+                    positions.push(i as u8);
+                    residual |= upper << B;
+                }
+                let delta = i64::from(residual >> 1) ^ -i64::from(residual & 1);
+                previous = (i64::from(previous) + delta) as u32;
+                expected[i + 1] = previous;
+            }
+            // Give the shared parser an unaligned wire and raw upper words.
+            let mut block = vec![B as u8 | if PATCH { 64 } else { 0 }];
+            if PATCH {
+                block.push(high.len() as u8);
+            }
+            block.extend_from_slice(&wire[1..]);
+            if PATCH {
+                block.push(255);
+                block.extend(high.iter().flat_map(|x| x.to_le_bytes()));
+                block.extend(positions);
+            }
+            fn check_backend<B: crate::codec::rows::Simd<u32>>(
+                cpu: B,
+                block: &[u8],
+                initial: u32,
+                previous: u32,
+                expected: &[u32],
+            ) {
+                let mut out = [0xcafe_beefu32; 130];
+                let result =
+                    crate::codec::vp4::vertical::integer::<_, _, { crate::codec::vp4::ZIGZAG }>(
+                        cpu,
+                        block,
+                        out[1..].first_chunk_mut().unwrap(),
+                        initial as u64,
+                        &mut [0; 128],
+                    );
+                assert_eq!(result, Some(Ok((block.len(), previous as u64))));
+                assert_eq!(&out, expected);
+            }
+            use crate::codec::rows::x86::Sse2;
+            check_backend(Sse2, &block, initial, previous, &expected);
+            if let Some(cpu) = crate::codec::backend::Avx2::detect() {
+                check_backend(cpu, &block, initial, previous, &expected);
+            }
+        }
+    }
+    check::<2, false>();
+    check::<5, false>();
+    check::<32, false>();
+    check::<2, true>();
+}
+
+#[test]
+fn u32_scans_match_math_for_all_tails_and_wrapping_boundaries() {
+    use super::{DELTA, DELTA1, ZIGZAG};
+    fn check<const TRANSFORM: u8>() {
+        let mut random = 0x1357_2468u32;
+        for len in 0..=257 {
+            for initial in [0u32, 1, i32::MAX as u32, 1 << 31, u32::MAX - 1, u32::MAX] {
+                let mut actual = vec![0xcafe_beef; len + 2];
+                for (i, value) in actual[1..len + 1].iter_mut().enumerate() {
+                    random ^= random << 13;
+                    random ^= random >> 17;
+                    random ^= random << 5;
+                    *value = match i % 5 {
+                        0 => 0,
+                        1 => 1,
+                        2 => u32::MAX,
+                        _ => random,
+                    };
+                }
+                let mut expected = actual.clone();
+                let mut previous = initial;
+                for value in &mut expected[1..len + 1] {
+                    let delta = match TRANSFORM {
+                        DELTA => i64::from(*value),
+                        DELTA1 => i64::from(*value) + 1,
+                        ZIGZAG => i64::from(*value >> 1) ^ -i64::from(*value & 1),
+                        _ => unreachable!(),
+                    };
+                    previous = (i64::from(previous) + delta) as u32;
+                    *value = previous;
+                }
+                assert_eq!(
+                    super::arch::reconstruct::<u32, TRANSFORM>(
+                        &mut actual[1..len + 1],
+                        u64::from(initial),
+                    ),
+                    u64::from(previous)
+                );
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+    check::<DELTA>();
+    check::<DELTA1>();
+    check::<ZIGZAG>();
+}
+
+#[test]
+fn fused_plain2_matches_wire_bit_equations() {
+    fn check_backend(
+        cpu: impl crate::codec::rows::Simd<u16>,
+        wire: &[u8],
+        initial: u16,
+        expected: &[u16; 128],
+    ) {
+        let mut output = [0xfaceu16; 130];
+        let result = vertical::integer::<_, _, ZIGZAG>(
+            cpu,
+            wire,
+            output[1..].first_chunk_mut().unwrap(),
+            u64::from(initial),
+            &mut [0; 128],
+        );
+        assert_eq!(result, Some(Ok((wire.len(), u64::from(expected[127])))));
+        assert_eq!([output[0], output[129]], [0xface; 2]);
+        assert_eq!(&output[1..129], expected);
+    }
+    let mut random = 0x7654_3210_1234_5678u64;
+    for initial in [0u16, 1, 32767, 32768, 65534, 65535] {
+        for _ in 0..32 {
+            let mut wire = [0u8; 32];
+            let mut expected = [0u16; 128];
+            let mut previous = initial;
+            for (i, value) in expected.iter_mut().enumerate() {
+                random ^= random << 13;
+                random ^= random >> 7;
+                random ^= random << 17;
+                let residual = (random & 3) as u8;
+                let bit = (i / 8) * 2;
+                let byte = (bit / 16) * 16 + (i % 8) * 2 + (bit % 16) / 8;
+                wire[byte] |= residual << (bit % 8);
+                let delta = ((residual >> 1) as i32) ^ -((residual & 1) as i32);
+                previous = (i32::from(previous) + delta) as u16;
+                *value = previous;
+            }
+            let mut unaligned = [2u8; 33];
+            unaligned[1..].copy_from_slice(&wire);
+            check_backend(
+                crate::codec::rows::x86::Sse2,
+                &unaligned,
+                initial,
+                &expected,
+            );
+            if let Some(cpu) = crate::codec::backend::Avx2::detect() {
+                check_backend(cpu, &unaligned, initial, &expected);
+            }
         }
     }
 }
