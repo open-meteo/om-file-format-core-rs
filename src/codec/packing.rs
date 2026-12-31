@@ -234,8 +234,9 @@ vertical!(vertical32_pack, vertical32_unpack, u32, 4);
 
 macro_rules! choose {
     ($kernel:ident, $input:ident, $output:ident, $width:ident; $($b:literal),*) => {
+        // Prune widths outside this word before instantiating the kernels.
         match $width {
-            $($b => { $kernel::<T, $b>($input, $output); },)*
+            $($b if const { $b <= T::BITS } => { $kernel::<T, $b>($input, $output); },)*
             _ => unreachable!(),
         }
     }
