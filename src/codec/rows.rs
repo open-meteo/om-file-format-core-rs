@@ -392,6 +392,9 @@ pub(super) trait Stream<T: Word>: Sized {
     fn run<B: Simd<T>>(self, cpu: B, scratch: &mut [T; 128]) -> super::Result<usize>;
 }
 
+// Let unoptimized callers reuse the core's native stream kernels.
+// Generating all unrolled widths in the caller can exhaust a 1 MiB stack.
+#[cfg_attr(not(target_arch = "wasm32"), inline(never))]
 pub(super) fn dispatch<T: Word, S: Stream<T>>(stream: S) -> super::Result<usize> {
     let scratch = &mut [T::default(); 128];
     #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
