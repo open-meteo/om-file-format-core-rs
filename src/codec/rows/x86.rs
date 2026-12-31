@@ -246,6 +246,8 @@ impl<T: Word, B: X86> Simd<T> for B {
         if T::BITS != 32 || !B::AVX {
             return super::unpack_high(self, wire, bits, count, out);
         }
+        debug_assert!((1..=32).contains(&bits));
+        debug_assert!((1..=128).contains(&count));
         let fields = &FIELDS[usize::from(bits) - 1];
         let mask = (u32::MAX >> (32 - bits)) as i32;
         let mut bad = 0;
