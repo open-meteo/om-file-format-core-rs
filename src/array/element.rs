@@ -149,16 +149,16 @@ impl Samples {
     #[allow(unsafe_code)]
     pub fn store<T: Element>(
         &self,
-        region: &Region<impl Axes + ?Sized>,
+        transfer: super::geometry::Transfer<'_, impl Axes + ?Sized>,
         src: &[T],
         dst: &mut [u8],
     ) {
-        self.check_chunk(region, src, Some(dst));
+        self.check_chunk(transfer.region, src, Some(dst));
         // SAFETY: the sealed input type matches the encoding. Both disjoint
         // spans cover the complete cube and aligned scratch rectangle.
         unsafe {
             self.encoding.encode_runs(
-                region,
+                transfer,
                 self.scale,
                 self.offset,
                 src.as_ptr().cast(),
@@ -171,16 +171,16 @@ impl Samples {
     #[allow(unsafe_code)]
     pub fn restore<T: Element>(
         &self,
-        region: &Region<impl Axes + ?Sized>,
+        transfer: super::geometry::Transfer<'_, impl Axes + ?Sized>,
         src: Option<&[u8]>,
         dst: &mut [T],
     ) {
-        self.check_chunk(region, dst, src);
+        self.check_chunk(transfer.region, dst, src);
         // SAFETY: the checked spans cover the aligned rectangle and a separate
         // cube of the matching primitive type. All written bit patterns are valid.
         unsafe {
             self.encoding.decode_runs(
-                region,
+                transfer,
                 self.scale,
                 self.offset,
                 src,

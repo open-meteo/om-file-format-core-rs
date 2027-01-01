@@ -1,5 +1,6 @@
 //! Map an OM array to its scratch representation and row conversions.
 //! Integer and FPX data cross the row boundary as uninterpreted bytes.
+use super::geometry::Transfer;
 use crate::array::{Axes, Region};
 use crate::codec::{self, vp4::Transform};
 use crate::codec_adapter::Chunk;
@@ -83,7 +84,7 @@ impl Encoding {
     #[allow(unsafe_code)]
     pub(crate) unsafe fn encode_runs(
         self,
-        region: &Region<impl Axes + ?Sized>,
+        transfer: Transfer<'_, impl Axes + ?Sized>,
         scale: f32,
         offset: f32,
         src: *const u8,
@@ -91,24 +92,45 @@ impl Encoding {
     ) {
         // SAFETY: each pair uses the source and scratch types selected above.
         unsafe {
-            match self {
-                Self::Quantized16 => {
-                    let kernel = conversion::om_common_copy_float_to_int16(scale, offset);
-                    convert::<_, i16, false>(region, src, dst, 1, kernel)
+            let region = transfer.region;
+            match (self, transfer.deltas) {
+                (Self::Quantized16, true) => {
+                    convert::<f32, i16, false>(transfer, src, dst, 1, |input, output| {
+                        region.quantize(
+                            input,
+                            output,
+                            |a, b| common::copy_float_to_int16_impl(a, b, scale, offset),
+                            i16::wrapping_sub,
+                        )
+                    })
                 }
-                Self::Log16 => convert::<_, _, false>(region, src, dst, 1, |s, d| {
+                (Self::Quantized32, true) => {
+                    convert::<f32, i32, false>(transfer, src, dst, 1, |input, output| {
+                        region.quantize(
+                            input,
+                            output,
+                            |a, b| common::copy_float_to_int32_impl(a, b, scale, offset),
+                            i32::wrapping_sub,
+                        )
+                    })
+                }
+                (Self::Quantized16, _) => {
+                    let kernel = conversion::om_common_copy_float_to_int16(scale, offset);
+                    convert::<_, i16, false>(transfer, src, dst, 1, kernel)
+                }
+                (Self::Log16, _) => convert::<_, _, false>(transfer, src, dst, 1, |s, d| {
                     common::om_common_copy_float_to_int16_log10(s, d, scale)
                 }),
-                Self::Quantized32 => {
+                (Self::Quantized32, _) => {
                     let kernel = conversion::om_common_copy_float_to_int32(scale, offset);
-                    convert::<_, i32, false>(region, src, dst, 1, kernel)
+                    convert::<_, i32, false>(transfer, src, dst, 1, kernel)
                 }
-                Self::Quantized64 => {
+                (Self::Quantized64, _) => {
                     let kernel = conversion::om_common_copy_double_to_int64(scale, offset);
-                    convert::<_, i64, false>(region, src, dst, 1, kernel)
+                    convert::<_, i64, false>(transfer, src, dst, 1, kernel)
                 }
                 _ => convert::<MaybeUninit<u8>, _, false>(
-                    region,
+                    transfer,
                     src,
                     dst,
                     usize::from(self.width()),
@@ -125,7 +147,7 @@ impl Encoding {
     #[allow(unsafe_code)]
     pub(crate) unsafe fn decode_runs(
         self,
-        region: &Region<impl Axes + ?Sized>,
+        transfer: Transfer<'_, impl Axes + ?Sized>,
         scale: f32,
         offset: f32,
         src: Option<&[u8]>,
@@ -134,6 +156,7 @@ impl Encoding {
         // SAFETY: the encoding selects the destination type. Only selected
         // runs are written, and the rest of the cube may be uninitialized.
         unsafe {
+            let region = transfer.region;
             let Some(src) = src else {
                 let len = region.cube_len();
                 return match self {
@@ -147,24 +170,46 @@ impl Encoding {
                 };
             };
             let src = src.as_ptr();
-            match self {
-                Self::Quantized16 => {
+            match (self, transfer.deltas) {
+                (Self::Quantized16, true) => {
+                    convert::<i16, _, true>(transfer, src, dst, 1, |input, output| {
+                        if scale == 1. && offset == 0. {
+                            region.reconstruct(input, output, i16::wrapping_add, |a, b| {
+                                common::copy_int16_to_float_impl(a, b, 1., 0.)
+                            })
+                        } else {
+                            region.reconstruct(input, output, i16::wrapping_add, |a, b| {
+                                common::scaled_int16(a, b, scale, offset)
+                            })
+                        }
+                    })
+                }
+                (Self::Quantized32, true) => {
+                    convert::<i32, _, true>(transfer, src, dst, 1, |input, output| {
+                        region.reconstruct(input, output, i32::wrapping_add, |a, b| {
+                            common::copy_int32_to_float_impl(a, b, scale, offset)
+                        })
+                    })
+                }
+                (Self::Quantized16, _) => {
                     let kernel = conversion::om_common_copy_int16_to_float(scale, offset);
-                    convert::<_, MaybeUninit<f32>, true>(region, src, dst, 1, kernel)
+                    convert::<_, MaybeUninit<f32>, true>(transfer, src, dst, 1, kernel)
                 }
-                Self::Log16 => convert::<_, MaybeUninit<f32>, true>(region, src, dst, 1, |s, d| {
-                    common::restore_log10(s, d, scale)
-                }),
-                Self::Quantized32 => {
+                (Self::Log16, _) => {
+                    convert::<_, MaybeUninit<f32>, true>(transfer, src, dst, 1, |s, d| {
+                        common::restore_log10(s, d, scale)
+                    })
+                }
+                (Self::Quantized32, _) => {
                     let kernel = conversion::om_common_copy_int32_to_float(scale, offset);
-                    convert::<_, MaybeUninit<f32>, true>(region, src, dst, 1, kernel)
+                    convert::<_, MaybeUninit<f32>, true>(transfer, src, dst, 1, kernel)
                 }
-                Self::Quantized64 => {
+                (Self::Quantized64, _) => {
                     let kernel = conversion::om_common_copy_int64_to_double(scale, offset);
-                    convert::<_, MaybeUninit<f64>, true>(region, src, dst, 1, kernel)
+                    convert::<_, MaybeUninit<f64>, true>(transfer, src, dst, 1, kernel)
                 }
                 _ => convert::<MaybeUninit<u8>, _, true>(
-                    region,
+                    transfer,
                     src,
                     dst,
                     usize::from(self.width()),
@@ -185,12 +230,13 @@ fn fill_runs<T: Copy>(region: &Region<impl Axes + ?Sized>, cube: &mut [MaybeUnin
 #[inline(always)]
 #[allow(unsafe_code)]
 unsafe fn convert<S, D, const DECODE: bool>(
-    region: &Region<impl Axes + ?Sized>,
+    transfer: Transfer<'_, impl Axes + ?Sized>,
     src: *const u8,
     dst: *mut u8,
     units: usize,
     mut f: impl FnMut(&[S], &mut [D]),
 ) {
+    let region = transfer.region;
     let (input, output) = if DECODE {
         (region.elements(), region.cube_len())
     } else {
@@ -203,6 +249,11 @@ unsafe fn convert<S, D, const DECODE: bool>(
             slice::from_raw_parts_mut(dst.cast(), output * units),
         )
     };
+    // A predictor spans the entire chunk. Its kernel walks the strided cube
+    // itself so it can carry the previous row across run boundaries.
+    if transfer.deltas {
+        return f(src, dst);
+    }
     // Keep slicing in the strided loop even when LLVM inlines the CPU kernel.
     region.for_each_run(
         #[inline(always)]
