@@ -129,7 +129,7 @@ fn has_zero(word: u64) -> bool {
 // Width-zero u16 and u32 exceptions need only nonzero validation after the integer
 // decoder's range check. Inspect a bounded literal window once; mixed windows
 // consume their literal prefix before the existing decoder handles one value.
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 pub(super) fn decode_literal_highs<T: Word>(
     input: &[u8],
     mut offset: usize,
@@ -217,7 +217,7 @@ pub(super) fn valid_positions(positions: &[u8], count: usize) -> bool {
     valid_position_groups(positions, count)
 }
 
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn valid_position_groups(positions: &[u8], count: usize) -> bool {
     debug_assert!(positions.len() >= 8);
     let mut start = 0;
