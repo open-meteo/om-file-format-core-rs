@@ -66,8 +66,8 @@ fn quantize_int16(scaled: f32) -> i16 {
     unsafe { clamped.round().to_int_unchecked::<i32>() as i16 }
 }
 
-#[inline(always)]
-fn copy_float_to_int16_impl(
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub(crate) fn copy_float_to_int16_impl(
     src: &[f32],
     dst: &mut [impl Store<i16>],
     scale_factor: f32,
@@ -78,9 +78,9 @@ fn copy_float_to_int16_impl(
     }
 }
 
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 #[allow(unsafe_code)]
-fn copy_float_to_int32_impl(
+pub(crate) fn copy_float_to_int32_impl(
     src: &[f32],
     dst: &mut [impl Store<i32>],
     scale_factor: f32,
@@ -160,7 +160,7 @@ pub fn om_common_copy_float_to_int16_log10(src: &[f32], dst: &mut [i16], scale_f
 }
 
 #[inline(always)]
-fn copy_int16_to_float_impl(
+pub(crate) fn copy_int16_to_float_impl(
     src: &[i16],
     dst: &mut [impl Store<f32>],
     scale_factor: f32,
@@ -178,6 +178,16 @@ fn copy_int16_to_float_impl(
         }
         return;
     }
+    scaled_int16(src, dst, scale_factor, add_offset);
+}
+
+#[inline(always)]
+pub(crate) fn scaled_int16(
+    src: &[i16],
+    dst: &mut [impl Store<f32>],
+    scale_factor: f32,
+    add_offset: f32,
+) {
     for (s, d) in src.iter().zip(dst.iter_mut()) {
         let val = *s;
         d.store(if val == i16::MAX {
@@ -189,7 +199,7 @@ fn copy_int16_to_float_impl(
 }
 
 #[inline(always)]
-fn copy_int32_to_float_impl(
+pub(crate) fn copy_int32_to_float_impl(
     src: &[i32],
     dst: &mut [impl Store<f32>],
     scale_factor: f32,
@@ -227,6 +237,31 @@ pub(crate) fn restore_log10(src: &[i16], dst: &mut [impl Store<f32>], scale_fact
     for (&value, out) in src.iter().zip(dst) {
         out.store(expand_log10(value, scale_factor));
     }
+}
+
+// Select once for the complete strip loop. The conversion and predictor
+// must inline into the same target-feature context.
+#[inline]
+#[allow(unsafe_code)]
+pub(crate) fn with_conversion_features(f: impl FnOnce()) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        macro_rules! tier {
+            ($cpu:ident, $features:literal) => {
+                if crate::codec::backend::$cpu::detect().is_some() {
+                    #[target_feature(enable = $features)]
+                    fn run(f: impl FnOnce()) {
+                        f()
+                    }
+                    // SAFETY: detection proves the features for this tier.
+                    return unsafe { run(f) };
+                }
+            };
+        }
+        tier!(Avx512Conversions, "avx512f,avx512dq,avx512bw,avx512vl");
+        tier!(Avx2, "avx2");
+    }
+    f();
 }
 
 // Compile the same readable loops for each supported CPU tier. A globally
